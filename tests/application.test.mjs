@@ -144,9 +144,38 @@ test("connection primitives converge state under duplicate, delayed, and out-of-
   assert.equal(connection.shouldResubscribe("TIMED_OUT"), true);
   assert.equal(connection.shouldResubscribe("SUBSCRIBED"), false);
 
-  const backoffs = [0, 1, 2, 10].map((attempt) => connection.nextBackoffMs(attempt, 100, 5_000));
-  assert.deepEqual(backoffs.map((ms) => ms >= 0 && ms <= 5_000), [true, true, true, true]);
-  assert.ok(backoffs[3] >= backoffs[1], "backoff grows with attempts");
+  // nextBackoffMs applies FULL jitter -- it returns a uniform sample from
+  // [0, ceiling), where the ceiling is the capped exponential. Comparing two
+  // such samples is not a property that holds: attempt 10 draws from [0, 5000)
+  // and attempt 1 from [0, 200), so attempt 10 comes out lower roughly 2% of
+  // the time. Measured over 200k runs: 1.99%, which is exactly 200/(2*5000).
+  // That is what made this test fail intermittently in CI.
+  //
+  // Assert the two properties that are actually guaranteed, and pin the
+  // ceiling deterministically instead of sampling it.
+  const attempts = [0, 1, 2, 10];
+
+  const realRandom = Math.random;
+  let ceilings;
+  try {
+    // Math.random() is in [0, 1), so the largest representable draw recovers
+    // the ceiling to within one millisecond after the floor.
+    Math.random = () => 1 - Number.EPSILON / 2;
+    ceilings = attempts.map((attempt) => connection.nextBackoffMs(attempt, 100, 5_000) + 1);
+  } finally {
+    Math.random = realRandom;
+  }
+
+  assert.deepEqual(ceilings, [100, 200, 400, 5_000], "ceiling doubles per attempt, capped");
+  assert.ok(ceilings[3] > ceilings[1], "backoff ceiling grows with attempts");
+
+  // And the jittered sample always lands inside that ceiling.
+  for (const attempt of attempts) {
+    for (let i = 0; i < 100; i += 1) {
+      const ms = connection.nextBackoffMs(attempt, 100, 5_000);
+      assert.ok(ms >= 0 && ms <= 5_000, `backoff ${ms} out of range for attempt ${attempt}`);
+    }
+  }
 
   assert.equal(connection.isRetryableWriteError("Fetch failed: network down"), true);
   assert.equal(connection.isRetryableWriteError("item text must be between 1 and 280"), false);
