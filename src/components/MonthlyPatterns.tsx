@@ -8,17 +8,20 @@ const MAX_THEME_BARS = 6;
 const MAX_RECURRING_SHOWN = 4;
 
 type ThemePerson = { name: string; count: number; color?: string | null };
+type MonthlyTheme = {
+  id: string;
+  label: string;
+  count: number;
+  people: ThemePerson[];
+};
 type MonthlyReview = {
-  themes: {
-    id: string;
-    label: string;
-    count: number;
-    people: ThemePerson[];
-  }[];
+  themes: MonthlyTheme[];
   recurringOpen: {
     text: string;
     occurrences: number;
     bounced: boolean;
+    firstSeen?: string;
+    weeksBack?: number;
     noticedBy: [string, number][];
   }[];
   insights: { id: string; kind: string; sentence: string; starter: string }[];
@@ -90,12 +93,16 @@ export default function MonthlyPatterns({ items }: { items: Item[] }) {
                 </span>
               </div>
               <div
-                aria-hidden="true"
+                role="img"
+                aria-label={`${theme.label}: ${theme.people
+                  .map((person) => `${person.name} ${person.count}`)
+                  .join(", ")}`}
                 className="flex h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
               >
                 {theme.people.map((person) => (
                   <span
                     key={person.name}
+                    aria-hidden="true"
                     title={`${person.name}: ${person.count}`}
                     style={{
                       width: `${Math.round((person.count / theme.count) * 100)}%`,
@@ -127,7 +134,10 @@ export default function MonthlyPatterns({ items }: { items: Item[] }) {
                   {entry.text}
                 </span>
                 <span className="ml-2 whitespace-nowrap text-xs text-zinc-500 dark:text-zinc-400">
-                  &times;{entry.occurrences} &middot;{" "}
+                  &times;{entry.occurrences}
+                  {typeof entry.weeksBack === "number" &&
+                    ` · ${entry.weeksBack} wk`}
+                  {" · "}
                   {entry.noticedBy.map(([name]) => name).join(", ")}
                 </span>
               </li>

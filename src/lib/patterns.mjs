@@ -5,8 +5,8 @@
  * remembered, anticipated and followed up — and who was noticing it. This
  * module derives those patterns entirely on-device from the household's own
  * history: theme × person concentration, how evenly noticing was shared
- * compared with last month, and recurring responsibilities that keep coming
- * back without sticking.
+ * compared with last month, who ends up closing each theme's items, and
+ * recurring responsibilities that keep coming back without sticking.
  *
  * Everything surfaced here is a plain observation. Nothing becomes a score,
  * a leaderboard, or an assignment; the only action offered is words — a
@@ -27,6 +27,11 @@ export const CONCENTRATION_MIN_SHARE = 0.7;
 export const TREND_MIN_PREV_COUNT = 2;
 /** Balance must move at least this much month-over-month to be called. */
 export const BALANCE_TREND_DELTA = 0.15;
+/** Noticing-and-closing alone needs real volume before it is claimed. */
+export const SOLO_CARRY_MIN_NOTICES = 4;
+export const SOLO_CARRY_MIN_RESOLUTIONS = 2;
+
+const WEEK_MS = 7 * 86_400_000;
 
 function monthStart(date, offsetMonths = 0) {
   return new Date(date.getFullYear(), date.getMonth() - offsetMonths, 1);
@@ -43,22 +48,52 @@ export function balanceFromShares(topShare) {
 
 function aggregateThemes(items, startMs, endMs) {
   const themes = new Map();
+
+  function ensureTheme(category) {
+    let entry = themes.get(category.id);
+    if (!entry) {
+      entry = {
+        ...category,
+        count: 0,
+        resolutions: 0,
+        byPerson: new Map(),
+        byResolver: new Map(),
+      };
+      themes.set(category.id, entry);
+    }
+    return entry;
+  }
+
+  // Pass one: what was noticed this month, and by whom.
   for (const item of items) {
     const createdAt = new Date(item.created_at ?? 0).getTime();
     if (!(createdAt >= startMs && createdAt < endMs)) continue;
     const category = inferCategory(item.text);
     if (!category) continue;
 
-    const entry =
-      themes.get(category.id) ??
-      { ...category, count: 0, byPerson: new Map() };
+    const entry = ensureTheme(category);
     entry.count += 1;
     const person = String(item.noticed_by ?? "Someone");
     const personEntry =
       entry.byPerson.get(person) ?? { count: 0, color: item.noticed_by_color };
     personEntry.count += 1;
     entry.byPerson.set(person, personEntry);
-    themes.set(category.id, entry);
+  }
+
+  // Pass two: who ended up closing each theme's items this month. Noticing
+  // is the invisible half of a responsibility; attributing the resolution
+  // too is what makes "who carries this" visible as one whole loop.
+  for (const item of items) {
+    if (!item.resolved || !item.resolved_at) continue;
+    const resolvedAt = new Date(item.resolved_at).getTime();
+    if (!(resolvedAt >= startMs && resolvedAt < endMs)) continue;
+    const category = inferCategory(item.text);
+    if (!category) continue;
+
+    const entry = ensureTheme(category);
+    entry.resolutions += 1;
+    const resolver = String(item.resolved_by ?? item.noticed_by ?? "Someone");
+    entry.byResolver.set(resolver, (entry.byResolver.get(resolver) ?? 0) + 1);
   }
 
   return Array.from(themes.values())
@@ -68,6 +103,13 @@ function aggregateThemes(items, startMs, endMs) {
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
       const total = people.reduce((sum, p) => sum + p.count, 0) || 1;
       const topShare = people[0] ? people[0].count / total : 0;
+
+      const resolvers = Array.from(theme.byResolver.entries()).sort(
+        (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+      );
+      const resolutionTotal =
+        resolvers.reduce((sum, [, count]) => sum + count, 0) || 1;
+
       return {
         id: theme.id,
         label: theme.label,
@@ -76,6 +118,9 @@ function aggregateThemes(items, startMs, endMs) {
         topName: people[0]?.name ?? null,
         topShare,
         balance: balanceFromShares(topShare),
+        resolutions: theme.resolutions,
+        resolveTopName: resolvers[0]?.[0] ?? null,
+        resolveTopShare: resolvers.length ? resolvers[0][1] / resolutionTotal : 0,
       };
     })
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
@@ -87,7 +132,7 @@ function aggregateThemes(items, startMs, endMs) {
  * multiple notices. Both are the signature of a responsibility with no clear
  * shared expectation yet.
  */
-export function findRecurringOpen(items, endMs) {
+export function findRecurringOpen(items, endMs, now = new Date()) {
   const groups = new Map();
   for (const item of items) {
     if (item.pending) continue;
@@ -130,11 +175,17 @@ export function findRecurringOpen(items, endMs) {
       byPerson.set(person, (byPerson.get(person) ?? 0) + 1);
     }
 
+    const firstSeenMs = Math.min(
+      ...ordered.map((item) => new Date(item.created_at ?? 0).getTime()),
+    );
+
     recurring.push({
       text: latest.text,
       occurrences: ordered.length,
       bounced,
       lastSeen: latest.created_at,
+      firstSeen: new Date(firstSeenMs).toISOString(),
+      weeksBack: Math.max(1, Math.round((now.getTime() - firstSeenMs) / WEEK_MS)),
       noticedBy: Array.from(byPerson.entries()).sort((a, b) => b[1] - a[1]),
     });
   }
@@ -145,31 +196,63 @@ export function findRecurringOpen(items, endMs) {
 }
 
 /**
- * Turn measured patterns into at most a handful of gated, plain sentences.
+ * Turn measured patterns into at most three gated, plain sentences.
  * Every gate exists so silence is preferred to a shaky claim.
+ *
+ * Priority per slot:
+ *   1. theme observation — solo-carry (notices AND closes alone) beats
+ *      plain concentration, because it describes the whole loop
+ *   2. share-balance trend vs last month
+ *   3. recurring responsibilities that never stick
  */
 export function buildInsights(themes, recurringOpen) {
   const insights = [];
 
+  let themeObservation = null;
   for (const theme of themes) {
+    const soloCarry =
+      theme.count >= SOLO_CARRY_MIN_NOTICES &&
+      theme.topShare >= CONCENTRATION_MIN_SHARE &&
+      theme.people.length >= 2 &&
+      theme.resolutions >= SOLO_CARRY_MIN_RESOLUTIONS &&
+      theme.resolveTopName === theme.topName &&
+      theme.resolveTopShare >= CONCENTRATION_MIN_SHARE;
+
+    if (soloCarry) {
+      const closedCount = Math.round(
+        theme.resolveTopShare * theme.resolutions,
+      );
+      const allOrMost = theme.topShare === 1 ? "all" : "most";
+      themeObservation = {
+        id: `solo-carry:${theme.id}`,
+        kind: "solo-carry",
+        sentence: `${theme.label} starts and ends with ${theme.topName} right now: ${theme.topName} noticed ${allOrMost} of the ${theme.count}, and closed ${closedCount} of the ${theme.resolutions}.`,
+        starter: `Most ${theme.label.toLowerCase()} things seem to begin and finish with you, ${theme.topName}. Is that the split you want?`,
+      };
+      break; // solo-carry is the strongest claim available; stop looking
+    }
+
     if (
+      !themeObservation &&
       theme.count >= CONCENTRATION_MIN_NOTICES &&
       theme.topShare >= CONCENTRATION_MIN_SHARE &&
       theme.people.length >= 2
     ) {
-      insights.push({
+      themeObservation = {
         id: `concentration:${theme.id}`,
         kind: "concentration",
         sentence: `${theme.label} was noticed ${theme.count} times this month — mostly by ${theme.topName}.`,
         starter: `${theme.topName} has been noticing most of the ${theme.label.toLowerCase()} things lately. Is that the split you both want?`,
-      });
-      break; // one concentration observation is enough per review
+      };
+      // keep scanning: a later theme may still qualify for solo-carry
     }
   }
+  if (themeObservation) insights.push(themeObservation);
 
   for (const theme of themes) {
     if (
       theme.previousCount >= TREND_MIN_PREV_COUNT &&
+      typeof theme.previousBalance === "number" &&
       Math.abs(theme.balance - theme.previousBalance) >= BALANCE_TREND_DELTA
     ) {
       const moreShared = theme.balance > theme.previousBalance;
@@ -190,16 +273,20 @@ export function buildInsights(themes, recurringOpen) {
   if (recurringOpen.length > 0) {
     const n = recurringOpen.length;
     const first = recurringOpen[0];
+    const age =
+      first.weeksBack === 1
+        ? "for over a week"
+        : `for ${first.weeksBack} weeks`;
     insights.push({
       id: "recurring-open",
       kind: "recurring-open",
       sentence:
         n === 1
-          ? `One recurring responsibility is still unresolved — “${first.text}”.`
+          ? `One recurring responsibility is still unresolved — “${first.text}”, back ${age}.`
           : `${n} recurring responsibilities keep coming back without sticking.`,
       starter:
         n === 1
-          ? `“${first.text}” has come back more than once. What would make it stick for good?`
+          ? `“${first.text}” has come back more than once now. What would make it stick for good?`
           : `A few things keep coming back — “${first.text}” among them. What would make them stick?`,
     });
   }
@@ -235,7 +322,7 @@ export function buildMonthlyReview(items, now = new Date()) {
     theme.previousBalance = prior?.balance ?? null;
   }
 
-  const recurringOpen = findRecurringOpen(list, nextStart.getTime());
+  const recurringOpen = findRecurringOpen(list, nextStart.getTime(), now);
 
   return { themes, recurringOpen, insights: buildInsights(themes, recurringOpen) };
 }

@@ -100,5 +100,14 @@ The weekly in-app view remains deliberately small: no scores, leaderboard,
 notifications, or historical analytics. Category labels are inferred locally
 from each item's own words (`src/lib/categories.mjs`) — pure keyword matching,
 no model call, no manual tagging, and unmatched items simply carry no label.
+
+The review panel adds month-scale patterns (`src/lib/patterns.mjs`), all
+derived on-device from the household's own history: which themes one person
+keeps noticing (or noticing *and* closing alone), how evenly sharing moved
+compared with last month, and recurring responsibilities that bounce back
+after being marked done. Each pattern is a plain observation with a copyable
+conversation starter — never a score, ranking, or assignment; redistribution
+stays a conversation between the people involved.
+
 Authentication, membership, invitation, and revocation exist only to make that
 shared board safe to use.

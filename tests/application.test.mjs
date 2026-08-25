@@ -471,3 +471,80 @@ test("the monthly patterns name who carries what, trends, and loose ends", async
   );
   assert.ok(!solo.insights.some((insight) => insight.kind === "concentration"));
 });
+
+test("solo-carry outranks concentration and recurrences show their age", async () => {
+  const { buildMonthlyReview } = await import("../src/lib/patterns.mjs");
+
+  const now = new Date("2026-08-26T12:00:00Z");
+  const daysAgo = (days) =>
+    new Date(now.getTime() - days * 86_400_000).toISOString();
+
+  let nextId = 0;
+  const item = (text, noticed_by, createdDaysAgo, over) => ({
+    household_id: "h",
+    id: `item-${(nextId += 1)}`,
+    text,
+    noticed_by,
+    noticed_by_color: noticed_by === "Alex" ? "#6366f1" : "#ec4899",
+    created_at: daysAgo(createdDaysAgo),
+    ...over,
+  });
+  const resolvedBy = (name, atDaysAgo) => ({
+    resolved: true,
+    resolved_by: name,
+    resolved_at: daysAgo(atDaysAgo),
+  });
+
+  const items = [
+    // School: Alex notices nearly everything and closes it all himself.
+    item("School photos on Monday", "Alex", 16, resolvedBy("Alex", 7)),
+    item("Uniform swap at school", "Alex", 14, resolvedBy("Alex", 6)),
+    item("Nursery fees due", "Alex", 12, resolvedBy("Alex", 5)),
+    item("Homework diaries need signing", "Alex", 10),
+    item("Sports day kit list from school", "Sam", 8),
+
+    // Meal planning: balanced this month, all Alex last month.
+    item("Plan meals for the week", "Alex", 4),
+    item("Cooking tonight after work", "Sam", 3),
+    item("Meal planning Sunday session", "Alex", 36),
+    item("Meal plan before shopping run", "Alex", 34),
+
+    // A bounced recurrence first noticed a month ago.
+    item("Chase the pharmacy repeat prescription", "Alex", 30, resolvedBy("Sam", 28)),
+    item("Chase the pharmacy repeat prescription", "Sam", 2),
+  ];
+
+  const review = buildMonthlyReview(items, now);
+
+  // The whole-loop observation replaces plain concentration.
+  assert.equal(review.insights[0].kind, "solo-carry");
+  assert.ok(!review.insights.some((i) => i.kind === "concentration"));
+  assert.match(
+    review.insights[0].sentence,
+    /^School & kids starts and ends with Alex right now: Alex noticed most of the 5, and closed 3 of the 3\.$/,
+  );
+
+  // Trend slot still filled independently.
+  const trend = review.insights.find((i) => i.kind === "trend");
+  assert.match(trend.sentence, /Meals & cooking looks more evenly shared than last month\./);
+
+  // Aging: a month-old bouncing responsibility reports its weeks back.
+  const looseEnds = review.insights.find((i) => i.kind === "recurring-open");
+  assert.match(looseEnds.sentence, /back for 4 weeks/);
+  assert.equal(review.recurringOpen[0].weeksBack, 4);
+
+  // A one-person household never gets the solo-carry claim either: there is
+  // nobody to redistribute to.
+  const soloHousehold = buildMonthlyReview(
+    [
+      item("School photos order", "Alex", 3, resolvedBy("Alex", 2)),
+      item("School club payment", "Alex", 3, resolvedBy("Alex", 2)),
+      item("School trip payment", "Alex", 2, resolvedBy("Alex", 1)),
+      item("School uniform order", "Alex", 1),
+    ],
+    now,
+  );
+  assert.ok(
+    !soloHousehold.insights.some((i) => i.kind === "solo-carry"),
+  );
+});
