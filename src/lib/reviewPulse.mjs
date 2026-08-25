@@ -24,7 +24,7 @@ export const PULSE_SCALE = ["No", "A little", "Mostly", "Yes"];
 // Stamped onto every submitted observation so history remembers which
 // engines produced it, independent of whatever runs at export time.
 import { STUDY_VERSION, PATTERN_ENGINE_VERSION } from "./study.mjs";
-export const PULSE_QUESTION_VERSION = "pulse-questions-v2";
+export const PULSE_QUESTION_VERSION = "pulse-questions-v3";
 
 function startOfWeek(now) {
   const d = new Date(now);
@@ -121,7 +121,7 @@ function clampScale(value) {
  */
 export function submitCheckIn(
   storage,
-  { clarity, followThrough, awarenessCorrect } = {},
+  { clarity, followThrough, awareness } = {},
   now = new Date(),
 ) {
   const valid = (v) =>
@@ -140,10 +140,20 @@ export function submitCheckIn(
   }
   entry.clarity = clampScale(clarity);
   entry.followThrough = clampScale(followThrough);
+  // Probe states: offered/answered/skipped stay distinct; a skipped probe is
+  // not a wrong one.
+  entry.awarenessOffered =
+    typeof awareness?.offered === "boolean" ? awareness.offered : false;
   entry.awarenessCorrect =
-    typeof awarenessCorrect === "boolean" ? awarenessCorrect : null;
+    typeof awareness?.correct === "boolean" ? awareness.correct : null;
+  if (entry.awarenessOffered && entry.awarenessCorrect === null) {
+    entry.awarenessSkipped = true;
+  }
+  if (typeof awareness?.type === "string") entry.probeType = awareness.type;
+  if (typeof awareness?.version === "string") {
+    entry.awarenessQuestionVersion = awareness.version;
+  }
   entry.submittedAt = new Date(now).toISOString();
-  // Frozen at exposure time; exports must keep these even after engines bump.
   entry.studyVersion = STUDY_VERSION;
   entry.pulseQuestionVersion = PULSE_QUESTION_VERSION;
   entry.patternEngineVersion = PATTERN_ENGINE_VERSION;

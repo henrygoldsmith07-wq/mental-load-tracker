@@ -21,6 +21,8 @@ type PulseRecords = {
 }[];
 
 export type AwarenessQuiz = {
+  type?: string;
+  questionVersion?: string;
   id: string;
   prompt: string;
   options: { id: string; label: string }[];
@@ -191,10 +193,18 @@ export default function ReviewPulse({
                   const next = submitCheckIn(window.localStorage, {
                     clarity: clarity ?? 0,
                     followThrough: followThrough ?? 0,
-                    awarenessCorrect:
+                    awareness:
                       quiz === undefined
                         ? undefined
-                        : scoreAwarenessAnswer(quiz ?? null, quizChoice),
+                        : {
+                            offered: quiz != null,
+                            correct: scoreAwarenessAnswer(
+                              quiz ?? null,
+                              quizChoice,
+                            ),
+                            type: quiz?.type,
+                            version: quiz?.questionVersion,
+                          },
                   });
                   setRecords(next as PulseRecords);
                 } catch {

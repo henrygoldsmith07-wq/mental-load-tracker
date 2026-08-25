@@ -650,7 +650,7 @@ test("the check-in is atomic: missing never becomes zero, skip is durable", asyn
   const entry = records.find((r) => r.week === pulse.weekKey(weekTwo));
   assert.equal(entry.clarity, 3);
   assert.equal(entry.followThrough, 0); // genuine zero, preserved
-  assert.equal(entry.studyVersion, "noticed-review-v1");
+  assert.equal(entry.studyVersion, "noticed-review-v2");
   assert.ok(typeof entry.patternEngineVersion === "string");
   assert.ok(!pulse.needsPulse(records, weekTwo));
   // Reload simulation: the submitted week does not reappear.
@@ -689,7 +689,7 @@ test("the check-in is atomic: missing never becomes zero, skip is durable", asyn
   );
   assert.ok(!injected.includes("SECRET"));
   assert.ok(!injected.includes("rawItem"));
-  assert.ok(injected.includes('"schemaVersion":2'));
+  assert.ok(injected.includes('"schemaVersion":3'));
 });
 
 test("the product stays a scoreboard-free zone", async () => {
@@ -870,78 +870,132 @@ test("the awareness quiz has deterministic ground truth or stays silent", async 
 
 test("the study layer gates claims and exports without content leakage", async () => {
   const study = await import("../src/lib/study.mjs");
-  assert.equal(study.STUDY_VERSION, "noticed-review-v1");
-
-  assert.equal(study.gateFor(0), "notEnoughHistory");
-  assert.equal(study.gateFor(2), "notEnoughHistory");
-  assert.equal(study.gateFor(3), "earlyPatternOnly");
-  assert.equal(study.gateFor(5), "earlyPatternOnly");
-  assert.equal(study.gateFor(6), "longitudinalSummary");
+  assert.equal(study.STUDY_VERSION, "noticed-review-v2");
 
   const week = (offsetWeeks) =>
     new Date(Date.UTC(2026, 6, 5 + offsetWeeks * 7, 12)).toISOString().slice(0, 10);
+  const at = new Date(Date.UTC(2026, 7, 16));
 
-  // Two answered weeks with a dramatic jump still gate to no claim.
-  const shortRun = [0, 1].map((i) => ({
+  // REQUIRED #1: six self-report weeks, ZERO probes → primary insufficient.
+  const selfReportOnly = Array.from({ length: 6 }, (_, i) => ({
     week: week(i),
-    clarity: 1 + i * 2,
-    followThrough: 1,
+    clarity: Math.min(3, i + 1),
+    followThrough: Math.min(3, i + 1),
   }));
-  const shortTimeline = study.buildStudyTimeline(shortRun, new Date(Date.UTC(2026, 6, 19)));
-  assert.equal(
-    shortTimeline.weeks.filter((w) => w.state === "answered").length,
-    2,
-  );
-  assert.equal(study.conclude(shortTimeline), "notEnoughData");
+  const noProbes = study.analyseEvidence(study.buildStudyTimeline(selfReportOnly, at));
+  assert.equal(noProbes.objectiveAwareness.verdict, "insufficient");
+  assert.equal(noProbes.overall, "insufficient");
 
-  // Six answered weeks rising on BOTH measures → supported.
-  const rising = Array.from({ length: 6 }, (_, i) => ({
+  // REQUIRED #2: subjective up + objective down = mixed, never "supported".
+  const mixedRun = Array.from({ length: 6 }, (_, i) => ({
     week: week(i),
     clarity: Math.min(3, i),
     followThrough: Math.min(3, i),
+    awarenessCorrect: i < 3, // early correct, late wrong
+    awarenessOffered: true,
   }));
-  const at = new Date(Date.UTC(2026, 7, 16));
-  assert.equal(study.conclude(study.buildStudyTimeline(rising, at)), "supported");
+  const mixed = study.analyseEvidence(study.buildStudyTimeline(mixedRun, at));
+  assert.equal(mixed.subjectiveClarity.verdict, "improved");
+  assert.equal(mixed.objectiveAwareness.verdict, "worsened");
+  assert.equal(mixed.overall, "mixed");
+  assert.ok(!["supported"].includes(study.conclude(study.buildStudyTimeline(mixedRun, at))));
 
-  // One measure flat while the other rises → inconclusive, by design.
-  const mixed = rising.map((r, i) =>
-    i === 5 ? { ...r, followThrough: 0 } : r,
+  // REQUIRED #3: objective improvement with flat self-reports stays visible.
+  const objectiveOnly = Array.from({ length: 6 }, (_, i) => ({
+    week: week(i),
+    clarity: 2,
+    followThrough: 2,
+    awarenessCorrect: i >= 3,
+    awarenessOffered: true,
+  }));
+  const objUp = study.analyseEvidence(study.buildStudyTimeline(objectiveOnly, at));
+  assert.equal(objUp.objectiveAwareness.verdict, "improved");
+  assert.equal(objUp.subjectiveClarity.verdict, "unchanged");
+  assert.equal(objUp.overall, "consistent");
+
+  // REQUIRED #4/#5: middle weeks matter; one anomalous latest cannot dominate.
+  const stableThenBlip = Array.from({ length: 6 }, (_, i) => ({
+    week: week(i),
+    clarity: 1,
+    followThrough: 1,
+    awarenessCorrect: i === 5,
+    awarenessOffered: true,
+  }));
+  const blip = study.analyseEvidence(study.buildStudyTimeline(stableThenBlip, at));
+  // Early half all wrong (acc 0), late half has one lucky hit (acc 0.5).
+  assert.equal(blip.objectiveAwareness.earlyAccuracy, 0);
+  assert.equal(blip.objectiveAwareness.lateAccuracy, 1 / 3); // window mean of six probes, not the last value
+  const smooth = Array.from({ length: 6 }, (_, i) => ({
+    week: week(i),
+    clarity: [0, 0, 0, 1, 1, 1][i],
+    followThrough: 1,
+    awarenessOffered: false,
+  }));
+  assert.equal(
+    study.analyseEvidence(study.buildStudyTimeline(smooth, at)).subjectiveClarity.verdict,
+    "improved",
   );
-  assert.equal(study.conclude(study.buildStudyTimeline(mixed, at)), "inconclusive");
+  const frontLoaded = Array.from({ length: 6 }, (_, i) => ({
+    week: week(i),
+    clarity: [3, 1, 1, 1, 1, 1][i], // high first week only
+    followThrough: 1,
+    awarenessOffered: false,
+  }));
+  assert.equal(
+    study.analyseEvidence(study.buildStudyTimeline(frontLoaded, at)).subjectiveClarity.verdict,
+    "worsened",
+  );
 
-  // Both flat/down → notSupported.
-  const falling = rising.map((r, i) => ({ ...r, clarity: 3 - Math.min(3, i), followThrough: 3 - Math.min(3, i) }));
-  assert.equal(study.conclude(study.buildStudyTimeline(falling, at)), "notSupported");
-
-  // Missingness is preserved as three distinct states.
+  // REQUIRED #6/#44: probe states stay distinct — skipped ≠ wrong ≠ notOffered.
   const gappy = [
-    { week: week(0), openedAt: week(0), clarity: 1, followThrough: 1 },
-    { week: week(2), openedAt: week(2) }, // opened but skipped
+    { week: week(0), openedAt: week(0), clarity: 2, followThrough: 2, awarenessOffered: true, awarenessCorrect: true },
+    { week: week(1), openedAt: week(1), clarity: 2, followThrough: 2, awarenessOffered: true, awarenessCorrect: null, awarenessSkipped: true },
+    { week: week(2), openedAt: week(2), clarity: 2, followThrough: 2 }, // no quiz generated
   ];
   const gapTimeline = study.buildStudyTimeline(gappy, new Date(Date.UTC(2026, 6, 26)));
   assert.deepEqual(
-    gapTimeline.weeks.map((w) => w.state),
-    ["answered", "notOpened", "skipped", "notOpened"],
+    gapTimeline.weeks.map((w) => w.probe),
+    // answered / participant-skipped / no-quiz-generated / never-opened
+    ["answered", "skipped", "notOffered", "notOffered"],
   );
 
-  // Research-safe export: derived fields only, whatever junk rides along.
+  // Denominators in the export summary.
+  const exported = study.buildResearchExport(gappy, new Date(Date.UTC(2026, 6, 26)), {
+    participantId: "PARTICIPANT-1",
+    householdId: "HOUSEHOLD-1",
+    arm: "insight",
+  });
+  assert.equal(exported.summary.probeAnsweredWeeks, 1);
+  assert.equal(exported.summary.selfReportAnsweredWeeks, 3);
+  assert.equal(exported.evidence.objectiveAwareness.verdict, "insufficient");
+
+  // REQUIRED #7: v1-stamped history keeps its version under a v2 export.
+  assert.equal(exported.weeks[0].studyVersion, "legacy"); // unstamped → legacy
+  const legacyV1 = [{ week: week(0), openedAt: week(0), clarity: 2, followThrough: 2, studyVersion: "noticed-review-v1", patternEngineVersion: "patterns-v2" }];
+  const v2Export = study.buildResearchExport(legacyV1, new Date(Date.UTC(2026, 7, 16)));
+  assert.equal(v2Export.weeks[0].studyVersion, "noticed-review-v1", "history relabelled as v2");
+
+  // REQUIRED #10/#11: aggregate counts participants and households separately.
+  const agg = study.aggregateStudyExports([
+    exported,
+    { ...exported, participantId: "PARTICIPANT-2", arm: "control" },
+    { ...exported, participantId: null, householdId: "HOUSEHOLD-1" },
+  ]);
+  assert.equal(agg.participants, 2);
+  assert.equal(agg.households, 1);
+  assert.deepEqual(agg.armSizes, { insight: 2, control: 1 });
+
+  // Injection guard still holds under the richer schema.
   const poisoned = [
     {
-      week: week(0),
-      openedAt: week(0),
-      clarity: 2,
-      followThrough: 2,
-      awarenessCorrect: true,
+      week: week(0), openedAt: week(0), clarity: 2, followThrough: 2,
       itemText: "call school about SECRET-CHILD",
       householdName: "The SECRET-HOUSEHOLD family",
+      probeQuestion: "SECRET-QUESTION-TEXT",
     },
   ];
-  const exported = JSON.stringify(
-    study.buildResearchExport(poisoned, new Date(Date.UTC(2026, 6, 12))),
-  );
-  assert.ok(!exported.includes("SECRET-CHILD"), "raw item text leaked into research export");
-  assert.ok(!exported.includes("SECRET-HOUSEHOLD"), "household name leaked into research export");
-  assert.ok(!exported.includes("itemText"));
-  // One answered week gates honestly to "not enough data".
-  assert.equal(exported.includes('"conclusion":"notEnoughData"'), true);
+  const leaky = JSON.stringify(study.buildResearchExport(poisoned, at, { rawItem: "SECRET-EXTRA" }));
+  for (const secret of ["SECRET-CHILD", "SECRET-HOUSEHOLD", "SECRET-QUESTION-TEXT", "SECRET-EXTRA", "itemText"]) {
+    assert.ok(!leaky.includes(secret), `${secret} leaked into research export`);
+  }
 });

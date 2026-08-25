@@ -18,6 +18,7 @@
 
 import { inferCategory } from "./categories.mjs";
 import { normalizeNoticedText } from "./weekly.mjs";
+import { AWARENESS_QUESTION_VERSION } from "./study.mjs";
 
 /** Below this many notices a concentration claim is noise, not a pattern. */
 export const CONCENTRATION_MIN_NOTICES = 3;
@@ -442,6 +443,8 @@ export function makeAwarenessQuestion(review, reviewerName = null) {
       ranked[0].occurrences >= 2
     ) {
       return {
+        type: "recurring-partner",
+        questionVersion: AWARENESS_QUESTION_VERSION,
         id: `partner-recurring:${top}:${ranked[0].text.length}`,
         prompt:
           "Which responsibility has your partner had to bring up repeatedly?",
@@ -459,6 +462,10 @@ export function makeAwarenessQuestion(review, reviewerName = null) {
     const ranked = recurring.sort((a, b) => b.occurrences - a.occurrences);
     if (ranked[0].occurrences > ranked[1].occurrences) {
       return {
+        type: "recurring-household",
+        questionVersion: AWARENESS_QUESTION_VERSION,
+        type: "recurring-household",
+        questionVersion: AWARENESS_QUESTION_VERSION,
         id: `recurring:${ranked[0].text.length}:${ranked[0].occurrences}`,
         prompt:
           "Which responsibility has needed the most reminders this month?",
@@ -487,6 +494,8 @@ export function makeAwarenessQuestion(review, reviewerName = null) {
     if (scored[0].s < 2 || scored[0].s <= scored[1].s) return null;
     const top = scored[0].t;
     return {
+      type: "theme-carried",
+      questionVersion: AWARENESS_QUESTION_VERSION,
       id: `theme:${top.id}`,
       prompt: reviewer
         ? "Which kind of thing has your partner been noticing most this month?"

@@ -1,61 +1,88 @@
 ﻿/**
  * Prospective validation layer for Noticed's weekly review.
  *
- * The validation question is "does using the weekly review improve shared
- * awareness and coordination around invisible household work?" Answering it
- * honestly requires more than counting opens:
+ * noticed-review-v2: the PRE-REVEAL AWARENESS PROBE is the primary outcome.
+ * Self-reported clarity/follow-through are secondary. Evidence is reported
+ * in three separate lanes — objectiveAwareness, subjectiveClarity,
+ * subjectiveFollowThrough — plus an overall consistency label. Lanes never
+ * collapse into one ambiguous verdict, and the primary gate depends on the
+ * number of ANSWERED PROBES, not self-reports: six self-report weeks with
+ * zero probes cannot support the primary outcome.
  *
- *  - a baseline taken before patterns can bias the answer;
- *  - outcomes measured repeatedly, with missing weeks kept missing;
- *  - sample-size gates so two weeks never read as "improved";
- *  - a version stamped on every record so analysis knows what ran;
- *  - a research-safe export that cannot leak household content.
+ * Longitudinal use: every eligible observation participates. Probes split
+ * into early/late halves (accuracies compared); ordinal self-reports compare
+ * early-half vs late-half means descriptively, never as percentages. One
+ * anomalous latest week therefore cannot dominate.
  *
- * This module is deliberately pure and local-only: it consumes the review
- * pulse records already on the device and produces gated conclusions plus an
- * export schema. It never sees item text and never uploads anything.
- *
- * What this CANNOT do (documented, not hidden):
- *  - it cannot prove causation; at best it shows within-household change
- *    alongside the intervention over time;
- *  - single-household samples describe that household only;
- *  - people who stop answering drop out of the comparison, and no imputation
- *    can fully undo that bias.
+ * Privacy: pure, local-only, whitelist export. Household content structurally
+ * cannot enter it. Uncontrolled data describes change alongside the
+ * intervention — it never supports causal claims.
  */
 
-/** Version of this outcome protocol. Bump when questions or gates change. */
-export const STUDY_VERSION = "noticed-review-v1";
-/** Version of the pattern engine whose output the review displays. */
+/** Bumped from v1: primary outcome, denominators, and probe family changed.
+ *  v1-era records keep their own stamps and remain analysable under v1. */
+export const STUDY_VERSION = "noticed-review-v2";
 export const PATTERN_ENGINE_VERSION = "patterns-v3";
+export const AWARENESS_QUESTION_VERSION = "awareness-v2";
+
+/** Primary gate: minimum ANSWERED probes, split across two windows. */
+export const PRIMARY_MIN_PROBES = 4;
+export const PROBE_WINDOW_MIN = 2;
+/** Secondary descriptive summaries need this many answered self-reports. */
+export const SECONDARY_MIN_WEEKS = 3;
 
 /**
- * Classify one pulse record's evidence state for a week identified by its
- * canonical key ("YYYY-MM-DD" of the Sunday starting the week, local time).
- *
- * Missing data is preserved as missing. The three states are deliberately
- * distinct because collapsing them fabricates results:
- *   answered   — the household completed the check-in that week
- *   skipped    — the review was opened but no answers were given
- *   notOpened  — the review was never opened that week
+ * Classify one week's evidence states. Missing stays missing:
+ *   selfReport: answered | skipped | notOpened
+ *   probe:      answered | skipped(participant declined) | notOffered
+ *               (no valid question — ambiguous ground truth is NOT decline)
  */
 export function classifyWeek(records, weekKey) {
   const record = (Array.isArray(records) ? records : []).find(
     (r) => r.week === weekKey,
   );
-  if (!record) return { week: weekKey, state: "notOpened" };
-  if (typeof record.clarity === "number") {
+  if (!record) {
     return {
       week: weekKey,
-      state: "answered",
-      clarity: record.clarity,
-      followThrough: record.followThrough ?? null,
-      awarenessCorrect:
-        typeof record.awarenessCorrect === "boolean"
-          ? record.awarenessCorrect
-          : null,
+      state: "notOpened",
+      selfReport: "notOpened",
+      probe: "notOffered",
+      clarity: null,
+      followThrough: null,
+      awarenessCorrect: null,
     };
   }
-  return { week: weekKey, state: "skipped" };
+  const openedOrSettled = Boolean(record.openedAt || record.skippedAt);
+  const selfReport =
+    typeof record.clarity === "number"
+      ? "answered"
+      : openedOrSettled
+        ? "skipped"
+        : "notOpened";
+  let probe;
+  if (typeof record.awarenessCorrect === "boolean") probe = "answered";
+  else if (record.awarenessOffered === true) probe = "skipped";
+  // No quiz generated (ambiguous ground truth / legacy) is not a decline.
+  else probe = "notOffered";
+  return {
+    week: weekKey,
+    state: selfReport,
+    selfReport,
+    probe,
+    clarity: typeof record.clarity === "number" ? record.clarity : null,
+    followThrough:
+      typeof record.followThrough === "number" ? record.followThrough : null,
+    awarenessCorrect:
+      typeof record.awarenessCorrect === "boolean"
+        ? record.awarenessCorrect
+        : null,
+    studyVersion:
+      typeof record.studyVersion === "string" ? record.studyVersion : "legacy",
+    patternEngineVersion:
+      typeof record.patternEngineVersion === "string"
+        ? record.patternEngineVersion
+        : "legacy",
+  };
 }
 
 function pad(n) {
@@ -66,8 +93,6 @@ function formatKey(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-/** Next Sunday-start week key, computed in local civil time so daylight-
- *  saving transitions step exactly one week, never six or eight days. */
 function nextWeekKey(key) {
   const [y, m, d] = key.split("-").map(Number);
   return formatKey(new Date(y, m - 1, d + 7));
@@ -80,21 +105,17 @@ function weekStartKeyOf(ms) {
   return formatKey(date);
 }
 
-/**
- * Build the prospective week sequence for a household: every Sunday-start
- * week from the first recorded activity through `now`, each classified.
- */
 export function buildStudyTimeline(records, now = new Date()) {
   const at = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const list = Array.isArray(records) ? records : [];
-  if (list.length === 0) return { studyVersion: STUDY_VERSION, weeks: [] };
+  if (list.length === 0)
+    return { studyVersion: STUDY_VERSION, weeks: [] };
 
   const keys = list
     .map((r) => (typeof r.week === "string" ? r.week : ""))
     .filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(key));
   if (keys.length === 0) return { studyVersion: STUDY_VERSION, weeks: [] };
 
-  // ISO week keys sort lexicographically; the last key is the latest week.
   let key = keys.reduce((a, b) => (a < b ? a : b));
   const currentKey = weekStartKeyOf(at.getTime());
 
@@ -107,56 +128,159 @@ export function buildStudyTimeline(records, now = new Date()) {
   return { studyVersion: STUDY_VERSION, weeks };
 }
 
-/**
- * Sample-size gates. Chosen so early movement can be named without being
- * celebrated:
- *   0–2 answered weeks  → notEnoughHistory
- *   3–5 answered weeks  → earlyPatternOnly
- *   6+ answered weeks   → longitudinalSummary
- */
-export const GATE_THRESHOLDS = { earlyPatternOnly: 3, longitudinalSummary: 6 };
+function splitHalves(values) {
+  const cut = Math.ceil(values.length / 2);
+  return [values.slice(0, cut), values.slice(cut)];
+}
 
-export function gateFor(answeredCount) {
-  if (answeredCount < GATE_THRESHOLDS.earlyPatternOnly)
-    return "notEnoughHistory";
-  if (answeredCount < GATE_THRESHOLDS.longitudinalSummary)
-    return "earlyPatternOnly";
-  return "longitudinalSummary";
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
+
+function direction(lateMean, earlyMean) {
+  if (lateMean > earlyMean) return "improved";
+  if (lateMean < earlyMean) return "worsened";
+  return "unchanged";
 }
 
 /**
- * The honest conclusion for a timeline. Returns one of:
- *   notEnoughData | earlyPatternOnly | supported | notSupported | inconclusive
+ * The three evidence lanes plus an overall consistency label.
  *
- * "supported"/"notSupported" require the longitudinal gate AND consistent
- * movement across BOTH primary self-reports from baseline to latest. A single
- * question moving is inconclusive, by design. These describe within-
- * household change alongside the intervention; they are not causal claims.
+ * objectiveAwareness uses EVERY answered probe, gated on probe count
+ * (PRIMARY_MIN_PROBES, halves >= PROBE_WINDOW_MIN) — self-report volume can
+ * never satisfy it. Secondary lanes use early/late-half mean movement over
+ * answered ordinal self-reports and stay descriptive.
+ *
+ * Verdict vocabulary per lane: improved | unchanged | worsened |
+ * earlyPatternOnly | insufficient. Overall: consistent | mixed |
+ * insufficient — "consistent" additionally requires the objective lane to be
+ * decisive; disagreement between lanes is always visible, never averaged away.
+ */
+export function analyseEvidence(timeline) {
+  const weeks = timeline?.weeks ?? [];
+  const answeredSelfReports = weeks.filter(
+    (w) => w.selfReport === "answered",
+  );
+  const probes = weeks.filter((w) => w.probe === "answered");
+  const probesOffered = weeks.filter(
+    (w) => w.probe === "answered" || w.probe === "skipped",
+  ).length;
+
+  // --- primary: objective awareness -------------------------------------
+  let objective;
+  if (
+    probes.length < PRIMARY_MIN_PROBES ||
+    splitHalves(probes.map(() => 1))[0].length < PROBE_WINDOW_MIN ||
+    probes.length - Math.ceil(probes.length / 2) < PROBE_WINDOW_MIN
+  ) {
+    objective = {
+      verdict: "insufficient",
+      probesAnswered: probes.length,
+      probesOffered,
+      reason:
+        probes.length < PRIMARY_MIN_PROBES
+          ? "fewer than the minimum answered awareness probes"
+          : "too few probes in one window",
+    };
+  } else {
+    const [early, late] = splitHalves(
+      probes.map((p) => (p.awarenessCorrect ? 1 : 0)),
+    );
+    const earlyAcc = mean(early);
+    const lateAcc = mean(late);
+    objective = {
+      verdict: direction(lateAcc, earlyAcc),
+      probesAnswered: probes.length,
+      probesOffered,
+      earlyAccuracy: earlyAcc,
+      lateAccuracy: lateAcc,
+      difference: lateAcc - earlyAcc,
+    };
+  }
+
+  // --- secondary: ordinal self-reports (descriptive) ---------------------
+  function secondary(field) {
+    if (answeredSelfReports.length === 0)
+      return { verdict: "insufficient", weeks: 0 };
+    if (answeredSelfReports.length < SECONDARY_MIN_WEEKS)
+      return {
+        verdict: "earlyPatternOnly",
+        weeks: answeredSelfReports.length,
+      };
+    const [earlyW, lateW] = splitHalves(answeredSelfReports);
+    const earlyMean = mean(
+      earlyW.map((w) => w[field]).filter((v) => v !== null),
+    );
+    const lateMean = mean(
+      lateW.map((w) => w[field]).filter((v) => v !== null),
+    );
+    return {
+      verdict: direction(lateMean, earlyMean),
+      weeks: answeredSelfReports.length,
+      earlyMean,
+      lateMean,
+    };
+  }
+  const subjectiveClarity = secondary("clarity");
+  const subjectiveFollowThrough = secondary("followThrough");
+
+  // --- overall -----------------------------------------------------------
+  let overall;
+  if (objective.verdict === "insufficient") overall = "insufficient";
+  else {
+    const dirs = [
+      objective.verdict !== "unchanged" ? objective.verdict : null,
+      subjectiveClarity.verdict !== "unchanged" &&
+      subjectiveClarity.verdict !== "earlyPatternOnly"
+        ? subjectiveClarity.verdict
+        : null,
+      subjectiveFollowThrough.verdict !== "unchanged" &&
+      subjectiveFollowThrough.verdict !== "earlyPatternOnly"
+        ? subjectiveFollowThrough.verdict
+        : null,
+    ].filter(Boolean);
+    const hasImproved = dirs.includes("improved");
+    const hasWorsened = dirs.includes("worsened");
+    overall =
+      hasImproved && hasWorsened
+        ? "mixed"
+        : hasImproved || hasWorsened
+          ? "consistent"
+          : "insufficient";
+  }
+
+  return {
+    objectiveAwareness: objective,
+    subjectiveClarity,
+    subjectiveFollowThrough,
+    overall,
+  };
+}
+
+/**
+ * Back-compatible single-label view of the evidence, derived strictly from
+ * analyseEvidence: the objective lane leads; self-reports can never upgrade
+ * an insufficient primary outcome, and disagreement yields "mixed".
  */
 export function conclude(timeline) {
-  const weeks = timeline?.weeks ?? [];
-  const answered = weeks.filter((w) => w.state === "answered");
-  const gate = gateFor(answered.length);
+  const evidence = analyseEvidence(timeline);
+  const o = evidence.objectiveAwareness.verdict;
+  const s = evidence.subjectiveClarity.verdict;
+  const f = evidence.subjectiveFollowThrough.verdict;
+  if (evidence.overall === "insufficient") {
+    const anyData =
+      evidence.objectiveAwareness.probesAnswered > 0 ||
+      answeredCount(evidence) > 0;
+    return anyData && (o !== "insufficient" || s !== "insufficient")
+      ? "earlyPatternOnly"
+      : "notEnoughData";
+  }
+  if (evidence.overall === "mixed") return "inconclusive";
+  return o === "improved" ? "supported" : o === "worsened" ? "notSupported" : "inconclusive";
 
-  if (gate === "notEnoughHistory") return "notEnoughData";
-  if (gate === "earlyPatternOnly") return "earlyPatternOnly";
-
-  const first = answered[0];
-  const latest = answered[answered.length - 1];
-  const clarityImproved =
-    typeof first.clarity === "number" && latest.clarity > first.clarity;
-  const followThroughImproved =
-    typeof first.followThrough === "number" &&
-    latest.followThrough > first.followThrough;
-
-  if (clarityImproved && followThroughImproved) return "supported";
-  if (!clarityImproved && !followThroughImproved) return "notSupported";
-  return "inconclusive";
+  function answeredCount(ev) {
+    return ev.subjectiveClarity.weeks ?? 0;
+  }
 }
 
-/**
- * Human sentence for the conclusion — descriptive, never causal.
- */
 export function describeConclusion(conclusion) {
   switch (conclusion) {
     case "notEnoughData":
@@ -164,79 +288,101 @@ export function describeConclusion(conclusion) {
     case "earlyPatternOnly":
       return "Early days — this is a hint, not a result.";
     case "supported":
-      return "Over your answered weeks, both clarity and follow-through were rated higher recently than at baseline.";
+      return "Objective awareness probes improved from the earlier to the later half of your answered weeks.";
     case "notSupported":
-      return "Across your answered weeks, ratings have not moved upward.";
+      return "Objective awareness probes were more accurate earlier than recently.";
     default:
-      return "The signals point in different directions — not conclusive.";
+      return "The measures disagree or did not move — not conclusive.";
   }
 }
 
+const str = (v, max = 64) =>
+  typeof v === "string" && v.length > 0 && v.length <= max ? v : null;
+
 /**
- * Research-safe export. Structurally private: every field below is an
- * explicit whitelist pick — arbitrary properties on records or options can
- * never reach the payload, and no caller spread exists at all.
- *
- * Per answered week, the versions stamped at submission time are preserved
- * verbatim; weeks recorded before version stamping report "legacy" rather
- * than borrowing today's constants.
+ * Research-safe export. Fixed whitelist; arbitrary caller fields structurally
+ * cannot enter. Optional opaque study identifiers (participant/household/arm)
+ * are validated strings — never household content.
  */
-export function buildResearchExport(pulseRecords, now = new Date()) {
+export function buildResearchExport(pulseRecords, now = new Date(), meta = {}) {
   const timeline = buildStudyTimeline(pulseRecords, now);
-  const when = now instanceof Date && !Number.isNaN(now) ? now : new Date();
-  const answeredCount = timeline.weeks.filter(
-    (w) => w.state === "answered",
-  ).length;
+  const evidence = analyseEvidence(timeline);
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     studyVersion: STUDY_VERSION,
     patternEngineVersion: PATTERN_ENGINE_VERSION,
-    generatedAt: new Date(when).toISOString(),
-    weeks: timeline.weeks.map((week) => {
-      if (week.state !== "answered") {
-        return {
-          week: week.week,
-          state: week.state,
-          clarity: null,
-          followThrough: null,
-          awarenessCorrect: null,
-          studyVersion: null,
-          pulseQuestionVersion: null,
-          patternEngineVersion: null,
-        };
-      }
-      const record = (Array.isArray(pulseRecords) ? pulseRecords : []).find(
-        (r) => r.week === week.week,
-      );
-      return {
-        week: week.week,
-        state: week.state,
-        clarity: week.clarity,
-        followThrough: week.followThrough,
-        awarenessCorrect: week.awarenessCorrect,
-        // History keeps the engines that produced it; never today's constants.
-        studyVersion:
-          typeof record?.studyVersion === "string"
-            ? record.studyVersion
-            : "legacy",
-        pulseQuestionVersion:
-          typeof record?.pulseQuestionVersion === "string"
-            ? record.pulseQuestionVersion
-            : "legacy",
-        patternEngineVersion:
-          typeof record?.patternEngineVersion === "string"
-            ? record.patternEngineVersion
-            : "legacy",
-      };
-    }),
+    awarenessQuestionVersion: AWARENESS_QUESTION_VERSION,
+    generatedAt: new Date(
+      now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date(),
+    ).toISOString(),
+    participantId: str(meta.participantId),
+    householdId: str(meta.householdId),
+    arm: str(meta.arm),
+    weeks: timeline.weeks.map((week) => ({
+      week: week.week,
+      state: week.state,
+      selfReport: week.selfReport,
+      probe: week.probe,
+      clarity: week.clarity,
+      followThrough: week.followThrough,
+      awarenessCorrect: week.awarenessCorrect,
+      studyVersion: week.studyVersion,
+      patternEngineVersion: week.patternEngineVersion,
+    })),
     summary: {
       eligibleWeeks: timeline.weeks.length,
-      answeredWeeks: answeredCount,
+      selfReportAnsweredWeeks: timeline.weeks.filter(
+        (w) => w.selfReport === "answered",
+      ).length,
+      probeOfferedWeeks: timeline.weeks.filter(
+        (w) => w.probe === "answered" || w.probe === "skipped",
+      ).length,
+      probeAnsweredWeeks: timeline.weeks.filter(
+        (w) => w.probe === "answered",
+      ).length,
+      probeCorrectCount: timeline.weeks.filter(
+        (w) => w.awarenessCorrect === true,
+      ).length,
       skippedWeeks: timeline.weeks.filter((w) => w.state === "skipped").length,
       notOpenedWeeks: timeline.weeks.filter((w) => w.state === "notOpened")
         .length,
     },
-    gate: gateFor(answeredCount),
-    conclusion: conclude(timeline),
+    evidence,
+  };
+}
+
+/**
+ * Study-level aggregate over privacy-safe exports. Participants and
+ * households are counted separately (partners are correlated, not
+ * independent); no efficacy claim is produced here.
+ */
+export function aggregateStudyExports(exports_) {
+  const list = Array.isArray(exports_) ? exports_ : [];
+  const uniq = (xs) => new Set(xs.filter(Boolean)).size;
+  return {
+    exports: list.length,
+    participants: uniq(list.map((e) => e?.participantId)),
+    households: uniq(list.map((e) => e?.householdId)),
+    armSizes: list.reduce((acc, e) => {
+      if (e?.arm) acc[e.arm] = (acc[e.arm] ?? 0) + 1;
+      return acc;
+    }, {}),
+    probeAnsweredWeeks: list.reduce(
+      (sum, e) => sum + (e?.summary?.probeAnsweredWeeks ?? 0),
+      0,
+    ),
+    selfReportAnsweredWeeks: list.reduce(
+      (sum, e) => sum + (e?.summary?.selfReportAnsweredWeeks ?? 0),
+      0,
+    ),
+    missingness: list.reduce(
+      (acc, e) => {
+        acc.skipped += e?.summary?.skippedWeeks ?? 0;
+        acc.notOpened += e?.summary?.notOpenedWeeks ?? 0;
+        return acc;
+      },
+      { skipped: 0, notOpened: 0 },
+    ),
+    note: "descriptive registry only — efficacy analysis requires the pre-specified multi-household design (docs/eval-protocol.md)",
   };
 }

@@ -129,7 +129,7 @@ review shows the per-person counts behind each claim.
 deterministic awareness question answered *before* patterns are revealed)
 records repeated measures on-device (`src/lib/reviewPulse.mjs`), sequenced
 into a study timeline with missing weeks preserved as missing
-(`src/lib/study.mjs`, `noticed-review-v1`).
+(`src/lib/study.mjs`, `noticed-review-v2`).
 
 **Not yet known:** whether using the weekly review actually improves
 awareness. Sample gates (0–2 weeks: no claim; 3–5: early pattern only; 6+:
