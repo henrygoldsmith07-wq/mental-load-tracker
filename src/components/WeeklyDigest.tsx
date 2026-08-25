@@ -50,12 +50,18 @@ function StatBlock({ label, value }: { label: string; value: number }) {
   );
 }
 
-export default function WeeklyDigest({ items }: { items: Item[] }) {
+export default function WeeklyDigest({
+  items,
+  currentName,
+}: {
+  items: Item[];
+  currentName?: string;
+}) {
   const summary = summarizeWeek(items);
   const review = useMemo(() => buildMonthlyReview(items), [items]);
   const quiz = useMemo(
-    () => makeAwarenessQuestion(review) as AwarenessQuiz,
-    [review],
+    () => makeAwarenessQuestion(review, currentName ?? null) as AwarenessQuiz,
+    [review, currentName],
   );
   const [pulsePending, setPulsePending] = useState(false);
 

@@ -405,21 +405,46 @@ export function buildMonthlyReview(items, now = new Date()) {
  * derived from the household's own recorded history. Offered BEFORE the
  * monthly patterns are revealed so the answer cannot be read off them.
  *
- * Ambiguity rule: if the evidence does not single out one correct answer
- * (ties, too few candidates), return null — never guess, never quiz.
+ * When `reviewerName` is given (the signed-in member), ground truth is that
+ * member's PARTNER's recorded activity — "which responsibility has your
+ * partner had to bring up repeatedly" — not generic board memory. With no
+ * reviewer, prompts stay household-generic and never claim partner semantics.
+ *
+ * Ambiguity rule: ties or thin evidence return null — never guess, never quiz.
  *
  * @returns {{ id, prompt, options: [{id,label}], correctId } | null}
  */
-export function makeAwarenessQuestion(review) {
+/**
+ * ...
+ * @param {object} review
+ * @param {string|null} [reviewerName] signed-in member; enables partner semantics
+ * @returns {{ id: string, prompt: string, options: {id:string,label:string}[], correctId: string } | null}
+ */
+export function makeAwarenessQuestion(review, reviewerName = null) {
+  const reviewer = typeof reviewerName === "string" ? reviewerName : null;
   const recurring = Array.isArray(review?.recurringOpen)
     ? [...review.recurringOpen]
     : [];
-  if (recurring.length >= 3) {
-    const ranked = recurring.sort((a, b) => b.occurrences - a.occurrences);
-    if (ranked[0].occurrences > ranked[1].occurrences) {
+
+  const othersCount = (entry, name) =>
+    (entry.noticedBy ?? [])
+      .filter(([person]) => person !== name)
+      .reduce((sum, [, n]) => sum + n, 0);
+
+  if (recurring.length >= 3 && reviewer) {
+    const ranked = [...recurring].sort(
+      (a, b) => othersCount(b, reviewer) - othersCount(a, reviewer),
+    );
+    const top = othersCount(ranked[0], reviewer);
+    if (
+      top >= 2 &&
+      top > othersCount(ranked[1], reviewer) &&
+      ranked[0].occurrences >= 2
+    ) {
       return {
-        id: `recurring:${ranked[0].text.length}:${ranked[0].occurrences}`,
-        prompt: "Which responsibility has needed the most reminders this month?",
+        id: `partner-recurring:${top}:${ranked[0].text.length}`,
+        prompt:
+          "Which responsibility has your partner had to bring up repeatedly?",
         options: ranked.slice(0, 3).map((entry) => ({
           id: entry.text,
           label: entry.text,
@@ -427,23 +452,50 @@ export function makeAwarenessQuestion(review) {
         correctId: ranked[0].text,
       };
     }
-    return null; // tied evidence — not quizzable
+    return null;
+  }
+
+  if (recurring.length >= 3) {
+    const ranked = recurring.sort((a, b) => b.occurrences - a.occurrences);
+    if (ranked[0].occurrences > ranked[1].occurrences) {
+      return {
+        id: `recurring:${ranked[0].text.length}:${ranked[0].occurrences}`,
+        prompt:
+          "Which responsibility has needed the most reminders this month?",
+        options: ranked.slice(0, 3).map((entry) => ({
+          id: entry.text,
+          label: entry.text,
+        })),
+        correctId: ranked[0].text,
+      };
+    }
+    return null;
   }
 
   const themes = Array.isArray(review?.themes) ? review.themes : [];
-  if (
-    themes.length >= 3 &&
-    themes[0].count > themes[1].count &&
-    themes[0].count >= 2
-  ) {
+  const themeScore = (theme) =>
+    reviewerName
+      ? theme.people
+          .filter((p) => p.name !== reviewer)
+          .reduce((sum, p) => sum + p.count, 0)
+      : theme.count;
+
+  if (themes.length >= 3 && themes[0].count >= 2) {
+    const scored = [...themes]
+      .map((t) => ({ t, s: themeScore(t) }))
+      .sort((a, b) => b.s - a.s);
+    if (scored[0].s < 2 || scored[0].s <= scored[1].s) return null;
+    const top = scored[0].t;
     return {
-      id: `theme:${themes[0].id}`,
-      prompt: "Which kind of thing was recorded most this month?",
-      options: themes.slice(0, 3).map((theme) => ({
-        id: theme.id,
-        label: theme.label,
+      id: `theme:${top.id}`,
+      prompt: reviewer
+        ? "Which kind of thing has your partner been noticing most this month?"
+        : "Which kind of thing was recorded most this month?",
+      options: scored.slice(0, 3).map(({ t }) => ({
+        id: t.id,
+        label: t.label,
       })),
-      correctId: themes[0].id,
+      correctId: top.id,
     };
   }
   return null;

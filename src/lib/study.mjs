@@ -85,6 +85,7 @@ function weekStartKeyOf(ms) {
  * week from the first recorded activity through `now`, each classified.
  */
 export function buildStudyTimeline(records, now = new Date()) {
+  const at = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const list = Array.isArray(records) ? records : [];
   if (list.length === 0) return { studyVersion: STUDY_VERSION, weeks: [] };
 
@@ -95,7 +96,7 @@ export function buildStudyTimeline(records, now = new Date()) {
 
   // ISO week keys sort lexicographically; the last key is the latest week.
   let key = keys.reduce((a, b) => (a < b ? a : b));
-  const currentKey = weekStartKeyOf(now.getTime());
+  const currentKey = weekStartKeyOf(at.getTime());
 
   const weeks = [];
   while (true) {
@@ -172,11 +173,17 @@ export function describeConclusion(conclusion) {
 }
 
 /**
- * Research-safe export: counts, versions, gates, and self-reports only.
- * Item text, question wording, names, and identifiers must never appear.
+ * Research-safe export. Structurally private: every field below is an
+ * explicit whitelist pick — arbitrary properties on records or options can
+ * never reach the payload, and no caller spread exists at all.
+ *
+ * Per answered week, the versions stamped at submission time are preserved
+ * verbatim; weeks recorded before version stamping report "legacy" rather
+ * than borrowing today's constants.
  */
-export function buildResearchExport(pulseRecords, extra = {}, now = new Date()) {
+export function buildResearchExport(pulseRecords, now = new Date()) {
   const timeline = buildStudyTimeline(pulseRecords, now);
+  const when = now instanceof Date && !Number.isNaN(now) ? now : new Date();
   const answeredCount = timeline.weeks.filter(
     (w) => w.state === "answered",
   ).length;
@@ -184,17 +191,52 @@ export function buildResearchExport(pulseRecords, extra = {}, now = new Date()) 
     schemaVersion: 2,
     studyVersion: STUDY_VERSION,
     patternEngineVersion: PATTERN_ENGINE_VERSION,
-    generatedAt: new Date(now).toISOString(),
-    weeks: timeline.weeks.map((week) => ({
-      week: week.week,
-      state: week.state,
-      clarity: week.clarity ?? null,
-      followThrough: week.followThrough ?? null,
-      awarenessCorrect: week.awarenessCorrect ?? null,
-    })),
-    answeredWeeks: answeredCount,
+    generatedAt: new Date(when).toISOString(),
+    weeks: timeline.weeks.map((week) => {
+      if (week.state !== "answered") {
+        return {
+          week: week.week,
+          state: week.state,
+          clarity: null,
+          followThrough: null,
+          awarenessCorrect: null,
+          studyVersion: null,
+          pulseQuestionVersion: null,
+          patternEngineVersion: null,
+        };
+      }
+      const record = (Array.isArray(pulseRecords) ? pulseRecords : []).find(
+        (r) => r.week === week.week,
+      );
+      return {
+        week: week.week,
+        state: week.state,
+        clarity: week.clarity,
+        followThrough: week.followThrough,
+        awarenessCorrect: week.awarenessCorrect,
+        // History keeps the engines that produced it; never today's constants.
+        studyVersion:
+          typeof record?.studyVersion === "string"
+            ? record.studyVersion
+            : "legacy",
+        pulseQuestionVersion:
+          typeof record?.pulseQuestionVersion === "string"
+            ? record.pulseQuestionVersion
+            : "legacy",
+        patternEngineVersion:
+          typeof record?.patternEngineVersion === "string"
+            ? record.patternEngineVersion
+            : "legacy",
+      };
+    }),
+    summary: {
+      eligibleWeeks: timeline.weeks.length,
+      answeredWeeks: answeredCount,
+      skippedWeeks: timeline.weeks.filter((w) => w.state === "skipped").length,
+      notOpenedWeeks: timeline.weeks.filter((w) => w.state === "notOpened")
+        .length,
+    },
     gate: gateFor(answeredCount),
     conclusion: conclude(timeline),
-    ...extra,
   };
 }

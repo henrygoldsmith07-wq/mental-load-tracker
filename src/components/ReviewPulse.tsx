@@ -6,7 +6,8 @@ import {
   formatPulseHistory,
   needsPulse,
   recordReviewOpened,
-  savePulseAnswers,
+  skipCheckIn,
+  submitCheckIn,
   summarizePulse,
 } from "@/lib/reviewPulse.mjs";
 import { scoreAwarenessAnswer } from "@/lib/patterns.mjs";
@@ -52,6 +53,9 @@ export default function ReviewPulse({
   const [copied, setCopied] = useState(false);
   const [quizAnswered, setQuizAnswered] = useState(false);
   const [quizChoice, setQuizChoice] = useState<string | null>(null);
+  // Local-only until BOTH self-reports exist — missing stays null, never 0.
+  const [clarity, setClarity] = useState<number | null>(null);
+  const [followThrough, setFollowThrough] = useState<number | null>(null);
 
   useEffect(() => {
     try {
@@ -76,19 +80,21 @@ export default function ReviewPulse({
   }, [ask, onPendingChange]);
 
   function answer(key: "clarity" | "followThrough", value: number) {
-    const current = readStored();
-    const next = savePulseAnswers(window.localStorage, {
-      clarity: key === "clarity" ? value : current.at(-1)?.clarity ?? 0,
-      followThrough: key === "followThrough" ? value : current.at(-1)?.followThrough ?? 0,
-      // Undefined quiz (none offered) leaves the field absent; an answered
-      // or skipped quiz records true/false — null means skipped.
-      awarenessCorrect:
-        quiz === undefined
-          ? undefined
-          : scoreAwarenessAnswer(quiz ?? null, quizChoice),
-    });
-    setRecords(next as PulseRecords);
+    // Selection is temporary component state; nothing persists until an
+    // atomic submit with BOTH self-reports.
+    if (key === "clarity") setClarity(value);
+    else setFollowThrough(value);
   }
+
+  function deferWeek() {
+    try {
+      setRecords(skipCheckIn(window.localStorage) as PulseRecords);
+    } catch {
+      setDismissed(true);
+    }
+  }
+
+  const bothAnswered = clarity !== null && followThrough !== null;
 
   async function copyHistory() {
     try {
@@ -112,13 +118,10 @@ export default function ReviewPulse({
           </h3>
           <button
             type="button"
-            onClick={() => {
-              setQuizAnswered(true);
-              setDismissed(true);
-            }}
+            onClick={deferWeek}
             className="text-xs text-zinc-500 underline hover:text-zinc-700 dark:hover:text-zinc-300"
           >
-            Skip
+            Not this week
           </button>
         </div>
         {showQuiz ? (
@@ -155,14 +158,24 @@ export default function ReviewPulse({
             {QUESTIONS.map((question) => (
               <fieldset key={question.key} className="flex flex-col gap-1.5">
                 <legend className="text-sm">{question.text}</legend>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={question.text}>
                   {PULSE_SCALE.map((label, value) => (
                     <button
                       key={label}
                       type="button"
+                      role="radio"
+                      aria-checked={
+                        (question.key === "clarity"
+                          ? clarity
+                          : followThrough) === value
+                      }
                       onClick={() => answer(question.key, value)}
                       aria-label={`${question.text} — ${label}`}
-                      className="min-h-9 rounded-md border border-zinc-200 px-3 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900 dark:focus-visible:outline-zinc-100"
+                      className={`min-h-9 rounded-md border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
+                        (question.key === "clarity" ? clarity : followThrough) === value
+                          ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                          : "border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
+                      }`}
                     >
                       {label}
                     </button>
@@ -170,6 +183,33 @@ export default function ReviewPulse({
                 </div>
               </fieldset>
             ))}
+            <button
+              type="button"
+              disabled={!bothAnswered}
+              onClick={() => {
+                try {
+                  const next = submitCheckIn(window.localStorage, {
+                    clarity: clarity ?? 0,
+                    followThrough: followThrough ?? 0,
+                    awarenessCorrect:
+                      quiz === undefined
+                        ? undefined
+                        : scoreAwarenessAnswer(quiz ?? null, quizChoice),
+                  });
+                  setRecords(next as PulseRecords);
+                } catch {
+                  // Unreachable while the button is gated on bothAnswered.
+                }
+              }}
+              className="self-start min-h-11 rounded-md bg-zinc-900 px-4 text-sm font-semibold text-white transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 dark:focus-visible:outline-zinc-100"
+            >
+              Submit check-in
+            </button>
+            {!bothAnswered && (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Answer both questions to save this week.
+              </p>
+            )}
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               Stays on this device. No accounts, no analytics.
             </p>

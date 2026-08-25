@@ -56,7 +56,10 @@ export default function Board({ membership, onSignOut }: Props) {
           We could not sync this household. Your access may have been removed; sign out and sign in again.
         </p>
       )}
-      <WeeklyDigest items={items.filter((item) => !item.pending)} />
+        <WeeklyDigest
+          items={items.filter((item) => !item.pending)}
+          currentName={membership.display_name}
+        />
       {loading ? (
         <p className="text-sm text-zinc-500" role="status">
           Loading board…

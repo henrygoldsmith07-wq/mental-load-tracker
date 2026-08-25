@@ -21,6 +21,11 @@
 const KEY = "noticed.review-pulse.v1";
 export const PULSE_SCALE = ["No", "A little", "Mostly", "Yes"];
 
+// Stamped onto every submitted observation so history remembers which
+// engines produced it, independent of whatever runs at export time.
+import { STUDY_VERSION, PATTERN_ENGINE_VERSION } from "./study.mjs";
+export const PULSE_QUESTION_VERSION = "pulse-questions-v2";
+
 function startOfWeek(now) {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
@@ -57,7 +62,8 @@ function writeAll(storage, records) {
 /** Mark that the weekly review panel was rendered this week. Idempotent. */
 export function recordReviewOpened(storage, now = new Date()) {
   const records = readAll(storage);
-  const week = weekKey(now);  if (!records.some((record) => record.week === week && record.openedAt)) {
+  const week = weekKey(now);
+  if (!records.some((record) => record.week === week && record.openedAt)) {
     records.push({ week, openedAt: new Date(now).toISOString() });
     writeAll(storage, records);
   }
@@ -65,38 +71,82 @@ export function recordReviewOpened(storage, now = new Date()) {
 }
 
 /**
- * Should the pulse questions be offered this week? Only when the review was
- * actually opened this week and not already answered for it.
+ * Should the check-in be offered this week? Only when the review was opened
+ * this week and the week is neither completed nor explicitly deferred.
  */
 export function needsPulse(records, now = new Date()) {
   const week = weekKey(now);
   const opened = records.some((r) => r.week === week && r.openedAt);
-  const answered = records.some(
-    (r) => r.week === week && typeof r.clarity === "number",
+  const settled = records.some(
+    (r) =>
+      r.week === week &&
+      (typeof r.clarity === "number" || Boolean(r.skippedAt)),
   );
-  return opened && !answered;
+  return opened && !settled;
 }
 
-/** Persist this week's answers; scores are clamped integers on a 0–3 scale.
- *  `awarenessCorrect` (boolean | null) records the pre-reveal accuracy
- *  question outcome; null means skipped, not wrong. */
-export function savePulseAnswers(storage, answers, now = new Date()) {
-  const clamp = (value) =>
-    Math.min(3, Math.max(0, Math.round(Number(value ?? 0))));
+/**
+ * Explicitly defer this week's check-in. The choice is durable: after a
+ * reload the questions do not reappear, and the study classifies the week as
+ * `skipped` — distinct from answered and from not-opened.
+ */
+export function skipCheckIn(storage, now = new Date()) {
   const records = readAll(storage);
   const week = weekKey(now);
   const existing = records.find((r) => r.week === week);
-  const entry = existing ?? { week, openedAt: new Date(now).toISOString() };
-  entry.clarity = clamp(answers?.clarity);
-  entry.followThrough = clamp(answers?.followThrough);
-  if (
-    typeof answers?.awarenessCorrect === "boolean" ||
-    answers?.awarenessCorrect === null
-  ) {
-    entry.awarenessCorrect = answers.awarenessCorrect;
+  if (existing) {
+    if (!existing.skippedAt) existing.skippedAt = new Date(now).toISOString();
+  } else {
+    records.push({ week, skippedAt: new Date(now).toISOString() });
   }
-  entry.answeredAt = new Date(now).toISOString();
-  if (!existing) records.push(entry);
+  writeAll(storage, records);
+  return records;
+}
+
+function clampScale(value) {
+  return Math.min(3, Math.max(0, Math.round(Number(value))));
+}
+
+/**
+ * Atomically persist a completed weekly observation.
+ *
+ * Both self-reports are required real values on the 0–3 scale — a missing
+ * answer must never be defaulted to 0, because zero is a genuine response
+ * ("no clarity at all") while missing means missing. A partial submission
+ * throws and writes nothing. Versions are stamped at submission time so a
+ * record permanently remembers which engines produced its experience.
+ *
+ * @returns {Array} updated records
+ * @throws {TypeError} when either self-report is missing/out of range
+ */
+export function submitCheckIn(
+  storage,
+  { clarity, followThrough, awarenessCorrect } = {},
+  now = new Date(),
+) {
+  const valid = (v) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 3;
+  if (!valid(clarity) || !valid(followThrough)) {
+    throw new TypeError(
+      "a weekly observation requires both clarity and follow-through (0-3); missing answers must stay missing",
+    );
+  }
+  const records = readAll(storage);
+  const week = weekKey(now);
+  let entry = records.find((r) => r.week === week);
+  if (!entry) {
+    entry = { week, openedAt: new Date(now).toISOString() };
+    records.push(entry);
+  }
+  entry.clarity = clampScale(clarity);
+  entry.followThrough = clampScale(followThrough);
+  entry.awarenessCorrect =
+    typeof awarenessCorrect === "boolean" ? awarenessCorrect : null;
+  entry.submittedAt = new Date(now).toISOString();
+  // Frozen at exposure time; exports must keep these even after engines bump.
+  entry.studyVersion = STUDY_VERSION;
+  entry.pulseQuestionVersion = PULSE_QUESTION_VERSION;
+  entry.patternEngineVersion = PATTERN_ENGINE_VERSION;
   writeAll(storage, records);
   return records;
 }

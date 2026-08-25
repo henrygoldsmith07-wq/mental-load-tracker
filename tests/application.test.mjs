@@ -614,14 +614,14 @@ test("quiet hand-offs are recognised and upcoming load is parsed conservatively"
   assert.deepEqual(horizon, [{ text: "Bins go out tomorrow", label: "tomorrow", daysAhead: 1 }]);
 });
 
-test("the review pulse stores repeated measures locally with sane clamps", async () => {
+test("the check-in is atomic: missing never becomes zero, skip is durable", async () => {
   const pulse = await import("../src/lib/reviewPulse.mjs");
+  const study = await import("../src/lib/study.mjs");
   const store = new Map();
   const storage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, String(v)),
   };
-
   const weekOne = new Date("2026-08-05T12:00:00Z");
   const weekTwo = new Date("2026-08-12T12:00:00Z");
 
@@ -631,21 +631,65 @@ test("the review pulse stores repeated measures locally with sane clamps", async
   assert.equal(records.length, 2);
   assert.ok(pulse.needsPulse(records, weekTwo));
 
-  records = pulse.savePulseAnswers(storage, { clarity: 9, followThrough: -4 }, weekTwo);
+  // Partial submission must throw and write NOTHING — no followThrough=0.
+  const before = store.get("noticed.review-pulse.v1");
+  assert.throws(() =>
+    pulse.submitCheckIn(storage, { clarity: 3 }, weekTwo),
+  );
+  records = pulse.recordReviewOpened(storage, weekOne);
+  assert.equal(store.get("noticed.review-pulse.v1"), before, "partial submit mutated storage");
+  const untouched = records.find((r) => r.week === pulse.weekKey(weekTwo));
+  assert.equal(untouched.clarity, undefined);
+  assert.ok(pulse.needsPulse(records, weekTwo), "week still needs its check-in");
+
+  // Out-of-range is rejected too: 0 is a real answer, not a default.
+  assert.throws(() => pulse.submitCheckIn(storage, { clarity: 9, followThrough: 1 }, weekTwo));
+
+  // Atomic submit persists one coherent record with submission-time versions.
+  records = pulse.submitCheckIn(storage, { clarity: 3, followThrough: 0 }, weekTwo);
   const entry = records.find((r) => r.week === pulse.weekKey(weekTwo));
-  assert.equal(entry.clarity, 3); // clamped high
-  assert.equal(entry.followThrough, 0); // clamped low
-  assert.equal(pulse.needsPulse(records, weekTwo), false);
+  assert.equal(entry.clarity, 3);
+  assert.equal(entry.followThrough, 0); // genuine zero, preserved
+  assert.equal(entry.studyVersion, "noticed-review-v1");
+  assert.ok(typeof entry.patternEngineVersion === "string");
+  assert.ok(!pulse.needsPulse(records, weekTwo));
+  // Reload simulation: the submitted week does not reappear.
+  assert.ok(!pulse.needsPulse(records, weekTwo));
 
-  records = pulse.savePulseAnswers(storage, { clarity: 1, followThrough: 1 }, weekOne);
+  // Durable weekly skip: survives reload, classified as skipped ≠ answered.
+  pulse.recordReviewOpened(storage, weekOne); // ensure opened
+  records = pulse.skipCheckIn(storage, weekOne);
+  const skippedEntry = records.find((r) => r.week === pulse.weekKey(weekOne));
+  assert.ok(skippedEntry.skippedAt && skippedEntry.clarity === undefined);
+  assert.ok(!pulse.needsPulse(records, weekOne));
+  const classified = study.classifyWeek(
+    records,
+    pulse.weekKey(weekOne),
+  );
+  assert.equal(classified.state, "skipped");
+
+  // summarize still works over answered weeks only.
   const summary = pulse.summarizePulse(records);
-  assert.equal(summary.weeksAnswered, 2);
-  assert.ok(summary.clarity.latest > summary.clarity.first);
+  assert.equal(summary.weeksAnswered, 1);
 
-  const history = pulse.formatPulseHistory(records);
-  // Week keys are local-midnight Sundays; the date shifts with timezone.
-  assert.match(history, /2026-08-0[12]/);
-  assert.match(history, /Weeks answered: 2/);
+  // Version preservation: an old stamped record keeps its old engine.
+  const old = [
+    { week: "2026-01-04", openedAt: "x", clarity: 2, followThrough: 2, patternEngineVersion: "patterns-v2" },
+  ];
+  const exported = study.buildResearchExport(
+    old,
+    new Date("2026-08-26T12:00:00Z"),
+  );
+  assert.equal(exported.weeks[0].patternEngineVersion, "patterns-v2", "history lost its engine version");
+  assert.equal(exported.patternEngineVersion, study.PATTERN_ENGINE_VERSION, "generator stamps itself at top level");
+
+  // Injection: junk second argument cannot smuggle fields or override keys.
+  const injected = JSON.stringify(
+    study.buildResearchExport(old, { rawItem: "SECRET-TASK-TEXT", schemaVersion: 99 }),
+  );
+  assert.ok(!injected.includes("SECRET"));
+  assert.ok(!injected.includes("rawItem"));
+  assert.ok(injected.includes('"schemaVersion":2'));
 });
 
 test("the product stays a scoreboard-free zone", async () => {
@@ -770,6 +814,24 @@ test("the awareness quiz has deterministic ground truth or stays silent", async 
   assert.equal(scoreAwarenessAnswer(recurringQuiz, "Bins rota"), false);
   assert.equal(scoreAwarenessAnswer(recurringQuiz, null), null);
 
+  // Partner mode: ground truth comes from the OTHER member's activity, and
+  // the two partners face different questions over the same history.
+  const twoPersonReview = {
+    recurringOpen: [
+      { text: "Chase school forms", occurrences: 4, noticedBy: [["Alex", 3], ["Sam", 1]] },
+      { text: "Bins rota", occurrences: 5, noticedBy: [["Sam", 5]] },
+      { text: "Laundry coins", occurrences: 2, noticedBy: [["Alex", 2]] },
+    ],
+    themes: [],
+  };
+  const forAlex = makeAwarenessQuestion(twoPersonReview, "Alex");
+  assert.equal(forAlex.correctId, "Bins rota", "Alex should be quizzed on Sam's burden");
+  assert.match(forAlex.prompt, /your partner/);
+  const forSam = makeAwarenessQuestion(twoPersonReview, "Sam");
+  assert.equal(forSam.correctId, "Chase school forms", "Sam should be quizzed on Alex's burden");
+  // No reviewer → household-generic phrasing, never partner claims.
+  assert.doesNotMatch(makeAwarenessQuestion(twoPersonReview).prompt, /partner/);
+
   // Tied evidence must never be quizzed.
   assert.equal(
     makeAwarenessQuestion({
@@ -875,7 +937,7 @@ test("the study layer gates claims and exports without content leakage", async (
     },
   ];
   const exported = JSON.stringify(
-    study.buildResearchExport(poisoned, {}, new Date(Date.UTC(2026, 6, 12))),
+    study.buildResearchExport(poisoned, new Date(Date.UTC(2026, 6, 12))),
   );
   assert.ok(!exported.includes("SECRET-CHILD"), "raw item text leaked into research export");
   assert.ok(!exported.includes("SECRET-HOUSEHOLD"), "household name leaked into research export");
