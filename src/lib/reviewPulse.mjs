@@ -21,16 +21,20 @@
 const KEY = "noticed.review-pulse.v1";
 export const PULSE_SCALE = ["No", "A little", "Mostly", "Yes"];
 
-function startOfWeekMs(now) {
+function startOfWeek(now) {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - d.getDay());
-  return d.getTime();
+  return d;
 }
 
-/** Stable week key matching the app's Sunday-start weeks. */
+/** Stable week key matching the app's Sunday-start weeks, in local calendar
+ *  time. Formatted from local components so UTC+ zones never mislabel the
+ *  week by one day across daylight-saving shifts. */
 export function weekKey(now = new Date()) {
-  return new Date(startOfWeekMs(now)).toISOString().slice(0, 10);
+  const d = startOfWeek(now);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function readAll(storage) {
@@ -53,8 +57,7 @@ function writeAll(storage, records) {
 /** Mark that the weekly review panel was rendered this week. Idempotent. */
 export function recordReviewOpened(storage, now = new Date()) {
   const records = readAll(storage);
-  const week = weekKey(now);
-  if (!records.some((record) => record.week === week && record.openedAt)) {
+  const week = weekKey(now);  if (!records.some((record) => record.week === week && record.openedAt)) {
     records.push({ week, openedAt: new Date(now).toISOString() });
     writeAll(storage, records);
   }
@@ -74,7 +77,9 @@ export function needsPulse(records, now = new Date()) {
   return opened && !answered;
 }
 
-/** Persist this week's answers; scores are clamped integers on a 0–3 scale. */
+/** Persist this week's answers; scores are clamped integers on a 0–3 scale.
+ *  `awarenessCorrect` (boolean | null) records the pre-reveal accuracy
+ *  question outcome; null means skipped, not wrong. */
 export function savePulseAnswers(storage, answers, now = new Date()) {
   const clamp = (value) =>
     Math.min(3, Math.max(0, Math.round(Number(value ?? 0))));
@@ -84,6 +89,12 @@ export function savePulseAnswers(storage, answers, now = new Date()) {
   const entry = existing ?? { week, openedAt: new Date(now).toISOString() };
   entry.clarity = clamp(answers?.clarity);
   entry.followThrough = clamp(answers?.followThrough);
+  if (
+    typeof answers?.awarenessCorrect === "boolean" ||
+    answers?.awarenessCorrect === null
+  ) {
+    entry.awarenessCorrect = answers.awarenessCorrect;
+  }
   entry.answeredAt = new Date(now).toISOString();
   if (!existing) records.push(entry);
   writeAll(storage, records);

@@ -399,3 +399,58 @@ export function buildMonthlyReview(items, now = new Date()) {
     insights: buildInsights(themes, recurringOpen),
   };
 }
+
+/**
+ * One optional awareness-accuracy question with deterministic ground truth
+ * derived from the household's own recorded history. Offered BEFORE the
+ * monthly patterns are revealed so the answer cannot be read off them.
+ *
+ * Ambiguity rule: if the evidence does not single out one correct answer
+ * (ties, too few candidates), return null — never guess, never quiz.
+ *
+ * @returns {{ id, prompt, options: [{id,label}], correctId } | null}
+ */
+export function makeAwarenessQuestion(review) {
+  const recurring = Array.isArray(review?.recurringOpen)
+    ? [...review.recurringOpen]
+    : [];
+  if (recurring.length >= 3) {
+    const ranked = recurring.sort((a, b) => b.occurrences - a.occurrences);
+    if (ranked[0].occurrences > ranked[1].occurrences) {
+      return {
+        id: `recurring:${ranked[0].text.length}:${ranked[0].occurrences}`,
+        prompt: "Which responsibility has needed the most reminders this month?",
+        options: ranked.slice(0, 3).map((entry) => ({
+          id: entry.text,
+          label: entry.text,
+        })),
+        correctId: ranked[0].text,
+      };
+    }
+    return null; // tied evidence — not quizzable
+  }
+
+  const themes = Array.isArray(review?.themes) ? review.themes : [];
+  if (
+    themes.length >= 3 &&
+    themes[0].count > themes[1].count &&
+    themes[0].count >= 2
+  ) {
+    return {
+      id: `theme:${themes[0].id}`,
+      prompt: "Which kind of thing was recorded most this month?",
+      options: themes.slice(0, 3).map((theme) => ({
+        id: theme.id,
+        label: theme.label,
+      })),
+      correctId: themes[0].id,
+    };
+  }
+  return null;
+}
+
+/** Score an answered awareness question. Returns null when skipped. */
+export function scoreAwarenessAnswer(question, chosenId) {
+  if (!question || chosenId === null || chosenId === undefined) return null;
+  return chosenId === question.correctId;
+}

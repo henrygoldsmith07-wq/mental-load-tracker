@@ -28,6 +28,12 @@ type MonthlyReview = {
   insights: { id: string; kind: string; sentence: string; starter: string }[];
 };
 
+export type Props = {
+  items: Item[];
+  /** Precomputed review; computed from items when omitted. */
+  review?: MonthlyReview;
+};
+
 function CopyStarterButton({ starter }: { starter: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -52,14 +58,15 @@ function CopyStarterButton({ starter }: { starter: string }) {
   );
 }
 
-export default function MonthlyPatterns({ items }: { items: Item[] }) {
-  const review = useMemo(
+export default function MonthlyPatterns({ items, review }: Props) {
+  const computed = useMemo(
     () => buildMonthlyReview(items) as MonthlyReview,
     [items],
   );
+  const resolved = review ?? computed;
   const upcoming = useMemo(() => findUpcoming(items), [items]);
 
-  const { themes, recurringOpen, insights } = review;
+  const { themes, recurringOpen, insights } = resolved;
   if (themes.length === 0 && recurringOpen.length === 0 && upcoming.length === 0) {
     return null;
   }
@@ -113,6 +120,13 @@ export default function MonthlyPatterns({ items }: { items: Item[] }) {
                   />
                 ))}
               </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {theme.people
+                  .map((person) => `${person.name}: ${person.count}`)
+                  .join(" · ")}{" "}
+                — based on {theme.count} recorded{" "}
+                {theme.count === 1 ? "notice" : "notices"} this month.
+              </p>
             </li>
           ))}
         </ul>

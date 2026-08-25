@@ -1,8 +1,10 @@
+import { useMemo, useState } from "react";
 import type { Item } from "@/lib/types";
 import { isSameWeek } from "@/lib/date";
 import { summarizeWeek } from "@/lib/weekly.mjs";
+import { buildMonthlyReview, makeAwarenessQuestion } from "@/lib/patterns.mjs";
 import MonthlyPatterns from "@/components/MonthlyPatterns";
-import ReviewPulse from "@/components/ReviewPulse";
+import ReviewPulse, { type AwarenessQuiz } from "@/components/ReviewPulse";
 
 type PersonStats = {
   name: string;
@@ -50,6 +52,12 @@ function StatBlock({ label, value }: { label: string; value: number }) {
 
 export default function WeeklyDigest({ items }: { items: Item[] }) {
   const summary = summarizeWeek(items);
+  const review = useMemo(() => buildMonthlyReview(items), [items]);
+  const quiz = useMemo(
+    () => makeAwarenessQuestion(review) as AwarenessQuiz,
+    [review],
+  );
+  const [pulsePending, setPulsePending] = useState(false);
 
   if (summary.noticed === 0 && summary.resolved === 0) {
     return null;
@@ -142,9 +150,18 @@ export default function WeeklyDigest({ items }: { items: Item[] }) {
         </div>
       )}
 
-      <MonthlyPatterns items={items} />
+      <ReviewPulse quiz={quiz} onPendingChange={setPulsePending} />
 
-      <ReviewPulse />
+      <details className="group">
+        <summary className="cursor-pointer text-sm font-medium text-zinc-600 hover:text-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 dark:focus-visible:outline-zinc-100">
+          {pulsePending
+            ? "This month's patterns — answer the check-in first to try it from memory"
+            : "This month's patterns"}
+        </summary>
+        <div className="mt-3">
+          <MonthlyPatterns items={items} review={review} />
+        </div>
+      </details>
 
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
         No score, no leaderboard — just what showed up this week.

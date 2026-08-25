@@ -9,13 +9,22 @@ import {
   savePulseAnswers,
   summarizePulse,
 } from "@/lib/reviewPulse.mjs";
+import { scoreAwarenessAnswer } from "@/lib/patterns.mjs";
 
 type PulseRecords = {
   week: string;
   openedAt?: string;
   clarity?: number;
   followThrough?: number;
+  awarenessCorrect?: boolean | null;
 }[];
+
+export type AwarenessQuiz = {
+  id: string;
+  prompt: string;
+  options: { id: string; label: string }[];
+  correctId: string;
+} | null;
 
 function readStored(): PulseRecords {
   try {
@@ -30,11 +39,19 @@ const QUESTIONS = [
   { key: "followThrough" as const, text: "Things we noticed actually got done." },
 ];
 
-export default function ReviewPulse() {
+export default function ReviewPulse({
+  quiz,
+  onPendingChange,
+}: {
+  quiz?: AwarenessQuiz;
+  onPendingChange?: (pending: boolean) => void;
+} = {}) {
   const [ready, setReady] = useState(false);
   const [records, setRecords] = useState<PulseRecords>([]);
   const [dismissed, setDismissed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [quizAnswered, setQuizAnswered] = useState(false);
+  const [quizChoice, setQuizChoice] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -54,11 +71,21 @@ export default function ReviewPulse() {
   );
   const summary = useMemo(() => summarizePulse(records), [records]);
 
+  useEffect(() => {
+    onPendingChange?.(ask);
+  }, [ask, onPendingChange]);
+
   function answer(key: "clarity" | "followThrough", value: number) {
     const current = readStored();
     const next = savePulseAnswers(window.localStorage, {
       clarity: key === "clarity" ? value : current.at(-1)?.clarity ?? 0,
       followThrough: key === "followThrough" ? value : current.at(-1)?.followThrough ?? 0,
+      // Undefined quiz (none offered) leaves the field absent; an answered
+      // or skipped quiz records true/false — null means skipped.
+      awarenessCorrect:
+        quiz === undefined
+          ? undefined
+          : scoreAwarenessAnswer(quiz ?? null, quizChoice),
     });
     setRecords(next as PulseRecords);
   }
@@ -76,6 +103,7 @@ export default function ReviewPulse() {
   if (!ready) return null;
 
   if (ask) {
+    const showQuiz = quiz != null && !quizAnswered;
     return (
       <div className="flex flex-col gap-3 border-t border-zinc-100 pt-4 dark:border-zinc-900">
         <div className="flex items-baseline justify-between">
@@ -84,33 +112,69 @@ export default function ReviewPulse() {
           </h3>
           <button
             type="button"
-            onClick={() => setDismissed(true)}
+            onClick={() => {
+              setQuizAnswered(true);
+              setDismissed(true);
+            }}
             className="text-xs text-zinc-500 underline hover:text-zinc-700 dark:hover:text-zinc-300"
           >
             Skip
           </button>
         </div>
-        {QUESTIONS.map((question) => (
-          <fieldset key={question.key} className="flex flex-col gap-1.5">
-            <legend className="text-sm">{question.text}</legend>
-            <div className="flex flex-wrap gap-1.5">
-              {PULSE_SCALE.map((label, value) => (
+        {showQuiz ? (
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="text-sm">{quiz.prompt}</legend>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              From memory — the month&apos;s detail stays hidden until after.
+            </p>
+            <div className="flex flex-col gap-1.5" role="group">
+              {quiz.options.map((option) => (
                 <button
-                  key={label}
+                  key={option.id}
                   type="button"
-                  onClick={() => answer(question.key, value)}
-                  aria-label={`${question.text} — ${label}`}
-                  className="min-h-9 rounded-md border border-zinc-200 px-3 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900 dark:focus-visible:outline-zinc-100"
+                  onClick={() => {
+                    setQuizChoice(option.id);
+                    setQuizAnswered(true);
+                  }}
+                  className="min-h-11 rounded-md border border-zinc-200 px-3 py-2 text-left text-sm text-zinc-700 transition hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-900 dark:focus-visible:outline-zinc-100"
                 >
-                  {label}
+                  {option.label}
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={() => setQuizAnswered(true)}
+              className="self-start text-xs text-zinc-500 underline hover:text-zinc-700 dark:hover:text-zinc-300"
+            >
+              Prefer not to answer this one
+            </button>
           </fieldset>
-        ))}
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Stays on this device. No accounts, no analytics.
-        </p>
+        ) : (
+          <>
+            {QUESTIONS.map((question) => (
+              <fieldset key={question.key} className="flex flex-col gap-1.5">
+                <legend className="text-sm">{question.text}</legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {PULSE_SCALE.map((label, value) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => answer(question.key, value)}
+                      aria-label={`${question.text} — ${label}`}
+                      className="min-h-9 rounded-md border border-zinc-200 px-3 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900 dark:focus-visible:outline-zinc-100"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Stays on this device. No accounts, no analytics.
+            </p>
+          </>
+        )}
       </div>
     );
   }

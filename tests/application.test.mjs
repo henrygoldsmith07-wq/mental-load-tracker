@@ -660,6 +660,7 @@ test("the product stays a scoreboard-free zone", async () => {
     "src/lib/weekly.mjs",
     "src/lib/categories.mjs",
     "src/lib/reviewPulse.mjs",
+    "src/lib/study.mjs",
   ];
 
   for (const relative of sources) {
@@ -673,4 +674,212 @@ test("the product stays a scoreboard-free zone", async () => {
   // The disclaimer itself may name the word once.
   const digest = await source("src/components/WeeklyDigest.tsx");
   assert.match(digest, /No score, no leaderboard/);
+});
+
+test("category inference stays precise on a realistic labelled corpus", async () => {
+  const { inferCategory } = await import("../src/lib/categories.mjs");
+
+  const corpus = {
+    school: [
+      "Permission slip needs signing",
+      "Nursery fees are due",
+      "Homework diary needed",
+      "Uniform for September",
+      "School photos on Monday",
+    ],
+    health: [
+      "Dentist check-up booking",
+      "Pick up prescription",
+      "GP referral letter",
+    ],
+    pets: ["Flea treatment for the cat", "Vet appointment reminder"],
+    paperwork: [
+      "Car insurance renewal quote",
+      "Council tax email",
+      "Sign the passport forms",
+    ],
+    meals: ["Meal plan for the week", "Batch cook chilli", "What's for dinner?"],
+    shopping: [
+      "Buy washing powder",
+      "We're out of toilet rolls",
+      "Order the air filter",
+    ],
+    home: ["Put the bins out", "Bleeding radiator", "Garden waste collection"],
+  };
+  const unmatched = [
+    "Fix bike brake",
+    "Call grandmother",
+    "Sort the garage shelves",
+    "Weekend trip planning",
+    "Water the plants",
+  ];
+
+  let matched = 0;
+  for (const [expectedId, phrases] of Object.entries(corpus)) {
+    for (const phrase of phrases) {
+      const result = inferCategory(phrase);
+      assert.equal(
+        result?.id,
+        expectedId,
+        `"${phrase}" should be ${expectedId}, got ${result?.id ?? "nothing"}`,
+      );
+      matched += 1;
+    }
+  }
+  for (const phrase of unmatched) {
+    assert.equal(inferCategory(phrase), null, `"${phrase}" must stay unmatched`);
+  }
+  // Perfect precision on this corpus; recall is honestly incomplete by design.
+  assert.equal(matched, 22);
+});
+
+test("patterns respect month boundaries and ignore broken or future data", async () => {
+  const { buildMonthlyReview } = await import("../src/lib/patterns.mjs");
+  const now = new Date(2026, 7, 15); // local 15 Aug 2026
+
+  const review = buildMonthlyReview(
+    [
+      { household_id: "h", id: "1", text: "School photos day", noticed_by: "A", created_at: new Date(2026, 6, 31, 23, 59).toISOString() },
+      { household_id: "h", id: "2", text: "School photos retakes", noticed_by: "B", created_at: new Date(2026, 7, 1, 0, 0).toISOString() },
+      { household_id: "h", id: "3", text: "Future school thing", noticed_by: "A", created_at: new Date(2026, 11, 1).toISOString() },
+      { household_id: "h", id: "4", text: "No timestamp school thing", noticed_by: "B" },
+    ],
+    now,
+  );
+
+  const school = review.themes.find((theme) => theme.id === "school");
+  assert.equal(school.count, 1); // only the August item
+  assert.equal(school.people[0].name, "B");
+});
+
+test("the awareness quiz has deterministic ground truth or stays silent", async () => {
+  const { makeAwarenessQuestion, scoreAwarenessAnswer } = await import(
+    "../src/lib/patterns.mjs"
+  );
+
+  const recurringQuiz = makeAwarenessQuestion({
+    recurringOpen: [
+      { text: "Chase the school form", occurrences: 4 },
+      { text: "Bins rota", occurrences: 2 },
+      { text: "Laundry coins", occurrences: 1 },
+    ],
+    themes: [],
+  });
+  assert.equal(recurringQuiz.correctId, "Chase the school form");
+  assert.equal(recurringQuiz.options.length, 3);
+  assert.equal(scoreAwarenessAnswer(recurringQuiz, "Bins rota"), false);
+  assert.equal(scoreAwarenessAnswer(recurringQuiz, null), null);
+
+  // Tied evidence must never be quizzed.
+  assert.equal(
+    makeAwarenessQuestion({
+      recurringOpen: [
+        { text: "A thing", occurrences: 2 },
+        { text: "B thing", occurrences: 2 },
+        { text: "C thing", occurrences: 1 },
+      ],
+      themes: [],
+    }),
+    null,
+  );
+
+  // Theme fallback requires a strict top and enough options.
+  const themeQuiz = makeAwarenessQuestion({
+    recurringOpen: [],
+    themes: [
+      { id: "school", label: "School & kids", count: 6 },
+      { id: "home", label: "Home", count: 3 },
+      { id: "meals", label: "Meals & cooking", count: 1 },
+    ],
+  });
+  assert.equal(themeQuiz.correctId, "school");
+  assert.equal(
+    makeAwarenessQuestion({
+      recurringOpen: [],
+      themes: [
+        { id: "a", label: "A", count: 3 },
+        { id: "b", label: "B", count: 3 },
+        { id: "c", label: "C", count: 1 },
+      ],
+    }),
+    null,
+  );
+});
+
+test("the study layer gates claims and exports without content leakage", async () => {
+  const study = await import("../src/lib/study.mjs");
+  assert.equal(study.STUDY_VERSION, "noticed-review-v1");
+
+  assert.equal(study.gateFor(0), "notEnoughHistory");
+  assert.equal(study.gateFor(2), "notEnoughHistory");
+  assert.equal(study.gateFor(3), "earlyPatternOnly");
+  assert.equal(study.gateFor(5), "earlyPatternOnly");
+  assert.equal(study.gateFor(6), "longitudinalSummary");
+
+  const week = (offsetWeeks) =>
+    new Date(Date.UTC(2026, 6, 5 + offsetWeeks * 7, 12)).toISOString().slice(0, 10);
+
+  // Two answered weeks with a dramatic jump still gate to no claim.
+  const shortRun = [0, 1].map((i) => ({
+    week: week(i),
+    clarity: 1 + i * 2,
+    followThrough: 1,
+  }));
+  const shortTimeline = study.buildStudyTimeline(shortRun, new Date(Date.UTC(2026, 6, 19)));
+  assert.equal(
+    shortTimeline.weeks.filter((w) => w.state === "answered").length,
+    2,
+  );
+  assert.equal(study.conclude(shortTimeline), "notEnoughData");
+
+  // Six answered weeks rising on BOTH measures → supported.
+  const rising = Array.from({ length: 6 }, (_, i) => ({
+    week: week(i),
+    clarity: Math.min(3, i),
+    followThrough: Math.min(3, i),
+  }));
+  const at = new Date(Date.UTC(2026, 7, 16));
+  assert.equal(study.conclude(study.buildStudyTimeline(rising, at)), "supported");
+
+  // One measure flat while the other rises → inconclusive, by design.
+  const mixed = rising.map((r, i) =>
+    i === 5 ? { ...r, followThrough: 0 } : r,
+  );
+  assert.equal(study.conclude(study.buildStudyTimeline(mixed, at)), "inconclusive");
+
+  // Both flat/down → notSupported.
+  const falling = rising.map((r, i) => ({ ...r, clarity: 3 - Math.min(3, i), followThrough: 3 - Math.min(3, i) }));
+  assert.equal(study.conclude(study.buildStudyTimeline(falling, at)), "notSupported");
+
+  // Missingness is preserved as three distinct states.
+  const gappy = [
+    { week: week(0), openedAt: week(0), clarity: 1, followThrough: 1 },
+    { week: week(2), openedAt: week(2) }, // opened but skipped
+  ];
+  const gapTimeline = study.buildStudyTimeline(gappy, new Date(Date.UTC(2026, 6, 26)));
+  assert.deepEqual(
+    gapTimeline.weeks.map((w) => w.state),
+    ["answered", "notOpened", "skipped", "notOpened"],
+  );
+
+  // Research-safe export: derived fields only, whatever junk rides along.
+  const poisoned = [
+    {
+      week: week(0),
+      openedAt: week(0),
+      clarity: 2,
+      followThrough: 2,
+      awarenessCorrect: true,
+      itemText: "call school about SECRET-CHILD",
+      householdName: "The SECRET-HOUSEHOLD family",
+    },
+  ];
+  const exported = JSON.stringify(
+    study.buildResearchExport(poisoned, {}, new Date(Date.UTC(2026, 6, 12))),
+  );
+  assert.ok(!exported.includes("SECRET-CHILD"), "raw item text leaked into research export");
+  assert.ok(!exported.includes("SECRET-HOUSEHOLD"), "household name leaked into research export");
+  assert.ok(!exported.includes("itemText"));
+  // One answered week gates honestly to "not enough data".
+  assert.equal(exported.includes('"conclusion":"notEnoughData"'), true);
 });

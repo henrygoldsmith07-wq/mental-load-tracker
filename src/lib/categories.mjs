@@ -20,7 +20,7 @@ const CATEGORIES = [
     id: "school",
     label: "School & kids",
     pattern:
-      /\b(?:schools?|permission slips?|teachers?|homework|nursery|daycare|childcare|childminder|uniforms?|sports day|parents'? evenings?|spellings?|reading books?|packed lunches?|playdates?|trips?)\b/i,
+      /\b(?:schools?|permission slips?|teachers?|homework|nursery|daycare|childcare|childminder|uniforms?|sports day|parents'? evenings?|spellings?|reading books?|packed lunches?|playdates?)\b/i,
   },
   {
     id: "health",

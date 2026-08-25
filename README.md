@@ -117,5 +117,29 @@ device — the repeated measure for "does this actually help". It is never
 synced, never analysed, and exportable as text. There are deliberately no
 push notifications: none exist to mute, and none add mental load.
 
+## Evidence and validation
+
+**Implemented:** Noticed can securely surface evidence-backed patterns in
+recorded household noticing and resolution behaviour — concentration,
+solo-carry, share-balance trends, quiet hand-offs, bounced recurring
+responsibilities, and upcoming load. Every pattern is inspectable: the
+review shows the per-person counts behind each claim.
+
+**Measured:** an optional weekly check-in (two 0–3 self-reports plus a
+deterministic awareness question answered *before* patterns are revealed)
+records repeated measures on-device (`src/lib/reviewPulse.mjs`), sequenced
+into a study timeline with missing weeks preserved as missing
+(`src/lib/study.mjs`, `noticed-review-v1`).
+
+**Not yet known:** whether using the weekly review actually improves
+awareness. Sample gates (0–2 weeks: no claim; 3–5: early pattern only; 6+:
+longitudinal summary) and dual-measure conclusions are enforced in code;
+conclusions describe within-household change alongside the intervention and
+are not causal claims. No prospective multi-household study has run.
+
+Research-safe export (`buildResearchExport`) contains versions, week states,
+and self-report values only — a source test poisons records with raw item
+text and household names and proves they cannot reach the export.
+
 Authentication, membership, invitation, and revocation exist only to make that
 shared board safe to use.
