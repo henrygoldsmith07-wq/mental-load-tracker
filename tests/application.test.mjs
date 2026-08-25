@@ -265,3 +265,209 @@ test("the board surfaces offline and unsynced states to the user", async () => {
   assert.match(items, /visibilitychange/);
   assert.match(items, /addEventListener\("online"/);
 });
+
+test("categories are inferred locally from the item's own words", async () => {
+  const { inferCategory } = await import("../src/lib/categories.mjs");
+
+  assert.deepEqual(inferCategory("School trip form needs signing Friday."), {
+    id: "school",
+    label: "School & kids",
+  });
+  assert.equal(inferCategory("Bins go out tonight").id, "home");
+  assert.equal(inferCategory("Dentist appointment for Leo").id, "health");
+  assert.equal(inferCategory("Passport renewal form").id, "paperwork");
+  assert.equal(inferCategory("Buy milk and nappies").id, "shopping");
+  assert.equal(inferCategory("Book Biscuit into the groomers").id, "pets");
+
+  // The most specific category wins: "form" and "signing" must not drag a
+  // school capture into paperwork.
+  assert.notEqual(inferCategory("Permission slip needs signing").id, "paperwork");
+
+  // Word boundaries hold: "redesign" is not "sign".
+  assert.equal(inferCategory("Redesign the garden borders").id, "home");
+
+  // Absence stays honest — no keyword, no category, never a guess.
+  assert.equal(inferCategory("Call Marta on Saturday morning"), null);
+  assert.equal(inferCategory(""), null);
+
+  // Inference never leaves the client: no network, no model, no storage APIs.
+  const categories = await source("src/lib/categories.mjs");
+  assert.doesNotMatch(categories, /fetch|supabase|localStorage|XMLHttpRequest/iu);
+});
+
+test("the weekly review counts noticed, resolved, recurring, open, and themes", async () => {
+  const { summarizeWeek, normalizeNoticedText } = await import("../src/lib/weekly.mjs");
+
+  // Fixed clock: Wednesday 2026-08-26, so weeks run Sunday 23rd – Saturday 29th.
+  const now = new Date("2026-08-26T12:00:00Z");
+  const daysAgo = (days) =>
+    new Date(now.getTime() - days * 86_400_000).toISOString();
+
+  let nextId = 0;
+  const item = (over) => ({
+    household_id: "h",
+    noticed_by: "A",
+    noticed_by_color: "#000000",
+    id: `item-${(nextId += 1)}`,
+    ...over,
+  });
+
+  const school = [
+    "School trip form needs signing Friday.",
+    "Uniform order for September",
+    "Parents' evening on Thursday",
+    "Reading book needs changing",
+    "Homework project due Friday",
+    "Nursery visit forms",
+  ].map((text) => item({ text, created_at: daysAgo(2), resolved: true, resolved_at: daysAgo(1) }));
+
+  const home = [
+    item({ text: "Bins go out tonight", created_at: daysAgo(2) }),
+    item({ text: "Boiler service is due", created_at: daysAgo(1), resolved: true, resolved_at: daysAgo(1) }),
+    item({ text: "Bins go out tonight", created_at: daysAgo(1) }),
+  ];
+  const shopping = [
+    item({ text: "Buy milk and nappies", created_at: daysAgo(2), resolved: true, resolved_at: daysAgo(1) }),
+    item({ text: "Restock dishwasher tablets", created_at: daysAgo(1) }),
+  ];
+  const unlabelled = [
+    "Call Marta about Sunday lunch",
+    "Move the summer coats upstairs",
+    "Water the plants while away",
+    "Find the spare keys",
+  ].map((text) => item({ text, created_at: daysAgo(1) }));
+  const recurringThisWeek = item({
+    text: "Book the dentist",
+    created_at: daysAgo(1),
+    resolved: true,
+    resolved_at: daysAgo(1),
+  });
+
+  const earlier = [
+    item({ text: "Replace hallway lightbulb", created_at: daysAgo(8), resolved: true, resolved_at: daysAgo(2) }),
+    item({ text: "Renew car insurance", created_at: daysAgo(9), resolved: true, resolved_at: daysAgo(1) }),
+    // Prior occurrence that makes this week's dentist capture recur.
+    item({ text: "Book the dentist", created_at: daysAgo(8) }),
+  ];
+
+  const items = [...school, ...home, ...shopping, ...unlabelled, recurringThisWeek, ...earlier];
+  const summary = summarizeWeek(items, now);
+
+  assert.equal(summary.noticed, 16);
+  assert.equal(summary.resolved, 11);
+  assert.equal(summary.recurring, 3);
+  assert.equal(summary.stillOpen, 7);
+
+  assert.deepEqual(summary.themes, [
+    { id: "school", label: "School & kids", count: 6 },
+    { id: "home", label: "Home", count: 3 },
+    { id: "shopping", label: "Shopping", count: 2 },
+    { id: "health", label: "Health", count: 1 },
+    { id: "meals", label: "Meals & cooking", count: 1 },
+  ]);
+
+  // Repeats count as recurring regardless of casing, spacing, punctuation.
+  assert.equal(normalizeNoticedText("  BINS   go out TONIGHT! "), "bins go out tonight");
+
+  assert.deepEqual(summarizeWeek([], now), {
+    noticed: 0,
+    resolved: 0,
+    recurring: 0,
+    stillOpen: 0,
+    themes: [],
+  });
+});
+
+test("the monthly patterns name who carries what, trends, and loose ends", async () => {
+  const { buildMonthlyReview } = await import("../src/lib/patterns.mjs");
+
+  // Fixed clock: Wednesday 2026-08-26.
+  const now = new Date("2026-08-26T12:00:00Z");
+  const daysAgo = (days) =>
+    new Date(now.getTime() - days * 86_400_000).toISOString();
+
+  let nextId = 0;
+  const item = (text, noticed_by, createdDaysAgo, over) => ({
+    household_id: "h",
+    id: `item-${(nextId += 1)}`,
+    text,
+    noticed_by,
+    noticed_by_color: noticed_by === "Alex" ? "#6366f1" : "#ec4899",
+    created_at: daysAgo(createdDaysAgo),
+    ...over,
+  });
+
+  const items = [
+    // School administration this month: 5 notices, almost all by Alex.
+    item("School photos on Monday", "Alex", 16),
+    item("Uniform swap at school", "Alex", 14),
+    item("Nursery fees due", "Alex", 12),
+    item("Homework diaries need signing", "Alex", 10),
+    item("Sports day kit list from school", "Sam", 8),
+
+    // Meal planning: evenly split this month, all Alex last month.
+    item("Plan meals for next week", "Alex", 4),
+    item("Cooking for the weekend crowd", "Sam", 3),
+    item("Meal planning for the week", "Alex", 2),
+    item("What's for dinner tomorrow", "Sam", 1),
+    item("Meal plan for the holiday week", "Alex", 38),
+    item("Plan meals for exam week", "Alex", 36),
+    item("Batch cooking Sunday", "Alex", 34),
+
+    // A responsibility that was done and came right back.
+    item("Chase the school trip form!", "Alex", 23, {
+      resolved: true,
+      resolved_at: daysAgo(21),
+    }),
+    item("Chase the school trip form", "Sam", 6),
+
+    // Never resolved despite repeat notices.
+    item("Bins rota needs sorting", "Sam", 9),
+    item("Bins rota needs sorting", "Sam", 5),
+  ];
+
+  const review = buildMonthlyReview(items, now);
+
+  const concentration = review.insights.find((i) => i.kind === "concentration");
+  // The two "chase the school trip form" notices are school too: 5 + 2 = 7,
+  // of which Alex noticed 5 (~71%, past the concentration gate).
+  assert.match(concentration.sentence, /School & kids was noticed 7 times this month — mostly by Alex\./);
+
+  const trend = review.insights.find((i) => i.kind === "trend");
+  assert.match(trend.sentence, /^Meals & cooking looks more evenly shared than last month\.$/);
+  const meals = review.themes.find((theme) => theme.id === "meals");
+  assert.equal(meals.previousCount, 3);
+  assert.equal(meals.balance, 1);
+  assert.equal(meals.previousBalance, 0);
+
+  const openLooseEnds = review.insights.find((i) => i.kind === "recurring-open");
+  assert.match(openLooseEnds.sentence, /2 recurring responsibilities keep coming back without sticking\./);
+
+  assert.equal(review.recurringOpen.length, 2);
+  const [binsRota, formChase] = review.recurringOpen;
+  assert.equal(binsRota.text, "Bins rota needs sorting");
+  assert.equal(binsRota.bounced, false);
+  assert.deepEqual(
+    formChase.noticedBy.map(([name]) => name).sort(),
+    ["Alex", "Sam"],
+  );
+  assert.equal(formChase.bounced, true, "resolved-then-renoticed counts as bounced");
+
+  // Every insight offers words, never a verdict: starters must exist.
+  for (const insight of review.insights) {
+    assert.ok(insight.starter.length > 10);
+    assert.doesNotMatch(insight.starter, /\bscore|points|blame\b/iu);
+  }
+
+  // Solo noticing is invisible work too — but "mostly by one person" is a
+  // meaningless claim about a one-person household, so it must stay silent.
+  const solo = buildMonthlyReview(
+    [
+      item("School photos order", "Alex", 3),
+      item("School club payment", "Alex", 2),
+      item("School trip payment", "Alex", 1),
+    ],
+    now,
+  );
+  assert.ok(!solo.insights.some((insight) => insight.kind === "concentration"));
+});

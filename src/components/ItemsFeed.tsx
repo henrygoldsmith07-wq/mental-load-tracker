@@ -2,6 +2,7 @@
 
 import type { Item } from "@/lib/types";
 import { isSameDay, isSameWeek, relativeTime } from "@/lib/date";
+import { inferCategory } from "@/lib/categories.mjs";
 
 type Props = {
   items: Item[];
@@ -43,6 +44,7 @@ function ItemRow({
 }) {
   const pending = Boolean(item.pending);
   const resolved = item.resolved && !pending;
+  const category = inferCategory(item.text);
   const stateLabel = pending
     ? "Not saved yet"
     : resolved
@@ -89,7 +91,12 @@ function ItemRow({
             </span>
           )}
         </p>
-        <p className="mt-1 flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+        <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+          {category && (
+            <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              {category.label}
+            </span>
+          )}
           <span
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: item.noticed_by_color }}

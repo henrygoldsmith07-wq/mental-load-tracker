@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { inferCategory } from "@/lib/categories.mjs";
 
 type Props = {
   onCapture: (text: string) => Promise<void>;
@@ -9,6 +10,7 @@ type Props = {
 export default function CaptureBar({ onCapture }: Props) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const category = useMemo(() => inferCategory(text), [text]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -21,7 +23,8 @@ export default function CaptureBar({ onCapture }: Props) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex w-full gap-2">
+    <div className="flex w-full flex-col gap-1.5">
+      <form onSubmit={handleSubmit} className="flex w-full gap-2">
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -37,6 +40,13 @@ export default function CaptureBar({ onCapture }: Props) {
       >
         Log it
       </button>
-    </form>
+      </form>
+      {category && (
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          Filed under <span className="font-medium">{category.label}</span>{" "}
+          automatically — nothing to pick.
+        </p>
+      )}
+    </div>
   );
 }

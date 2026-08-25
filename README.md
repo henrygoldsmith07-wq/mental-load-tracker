@@ -1,9 +1,10 @@
 # Noticed
 
 A shared board for the invisible labor of running a household. Log the
-things you notice need doing — no categorizing, no assigning, no due date —
-and see it side by side, once a week, with what your partner noticed and
-what actually got resolved.
+things you notice need doing — no assigning, no due date, and never any
+tagging: common categories like school, health, or home are inferred on-device
+from the words you typed — and you see it side by side, once a week, with what
+your partner noticed and what actually got resolved.
 
 ## Security model
 
@@ -96,5 +97,8 @@ restoring the project from Supabase backups.
 ## Product scope
 
 The weekly in-app view remains deliberately small: no scores, leaderboard,
-notifications, or historical analytics. Authentication, membership,
-invitation, and revocation exist only to make that shared board safe to use.
+notifications, or historical analytics. Category labels are inferred locally
+from each item's own words (`src/lib/categories.mjs`) — pure keyword matching,
+no model call, no manual tagging, and unmatched items simply carry no label.
+Authentication, membership, invitation, and revocation exist only to make that
+shared board safe to use.
