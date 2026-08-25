@@ -7,6 +7,8 @@ import ItemsFeed from "@/components/ItemsFeed";
 import WeeklyDigest from "@/components/WeeklyDigest";
 import { useHouseholdItems } from "@/lib/items";
 import type { Membership } from "@/lib/types";
+import { useMemo, useState } from "react";
+import { getOrCreateAssignment } from "@/lib/studyEnrolment.mjs";
 
 type Props = {
   membership: Membership;
@@ -24,6 +26,23 @@ export default function Board({ membership, onSignOut }: Props) {
     resolveItem,
     reopenItem,
   } = useHouseholdItems(membership);
+
+  // Opt-in study mode: assignment exists only when the user has consented
+  // (flag set by settings), and is household-level + immutable thereafter.
+  const studyArm = useMemo(() => {
+    try {
+      if (
+        window.localStorage.getItem("noticed.study-consent.v3") !== "granted"
+      ) {
+        return null;
+      }
+      return getOrCreateAssignment(window.localStorage, membership.household_id)
+        .arm;
+    } catch {
+      return null;
+    }
+  }, [membership.household_id]);
+  const [studyArmState] = useState(studyArm);
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
@@ -59,6 +78,7 @@ export default function Board({ membership, onSignOut }: Props) {
         <WeeklyDigest
           items={items.filter((item) => !item.pending)}
           currentName={membership.display_name}
+          studyArm={studyArmState}
         />
       {loading ? (
         <p className="text-sm text-zinc-500" role="status">

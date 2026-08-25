@@ -1,4 +1,4 @@
-# Noticed weekly-review evaluation protocol (`noticed-review-v2`)
+# Noticed weekly-review evaluation protocol (`noticed-review-v3`)
 
 **Frozen before data collection. Amendments require a new study version.**
 
@@ -13,3 +13,15 @@
 - **Versioning.** Every submitted record stores `studyVersion`, `pulseQuestionVersion`, `patternEngineVersion`; exports preserve per-record versions ("legacy" if unstated) rather than today's constants.
 - **Privacy.** Research export contains versions, week states, and 0–3 values only — no item text, names, or identifiers; enforced by poisoning tests. Data never leaves the device without explicit manual export.
 - **Causal limits.** Uncontrolled longitudinal data cannot establish causation. A controlled comparison (insight-rich vs factual-recap review, opt-in only) remains future work.
+
+## Amendment v3 — randomized controlled layer (frozen)
+
+Adds an opt-in, household-level randomized comparison:
+
+- **Arms.** INSIGHT (full review: counts + patterns + recurrence/concentration insights + conversation starters + upcoming load) vs CONTROL (factual recap only: same counts, same layout/time burden; no longitudinal inference, no insight prompts). The measurement battery is identical in both arms — pre-reveal awareness probe, clarity, follow-through, same timing. Only review content differs.
+- **Enrolment.** Explicit consent required; ordinary users are never silently randomised. Assignment is generated once per household and immutable (studyParticipantId, householdStudyId, arm, assignedAt, studyVersion). Both partners share the household arm.
+- **Unit of analysis.** Participant-device observations; partners within a household are correlated. Study-level analysis reports households and participants separately with arm sizes.
+- **Estimand (predefined).** Difference between arms in change of pre-reveal awareness accuracy over time (late-window minus early-window accuracy in Insight minus Control), with household-aware clustering. The local early/late personal summary is descriptive only and is never the RCT statistic.
+- **Privacy join keys.** Exports may contain pseudonymous participantId / householdId / arm only. Forbidden: names, emails, item text, household text, raw responsibility content. Poisoning tests enforce this.
+
+Local language note: the personal six-probe summary is an "improved pattern", not validation; efficacy language belongs to the controlled study above.

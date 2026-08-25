@@ -1,7 +1,7 @@
 ﻿/**
  * Prospective validation layer for Noticed's weekly review.
  *
- * noticed-review-v2: the PRE-REVEAL AWARENESS PROBE is the primary outcome.
+ * noticed-review-v3: the PRE-REVEAL AWARENESS PROBE is the primary outcome.
  * Self-reported clarity/follow-through are secondary. Evidence is reported
  * in three separate lanes — objectiveAwareness, subjectiveClarity,
  * subjectiveFollowThrough — plus an overall consistency label. Lanes never
@@ -19,9 +19,9 @@
  * intervention — it never supports causal claims.
  */
 
-/** Bumped from v1: primary outcome, denominators, and probe family changed.
- *  v1-era records keep their own stamps and remain analysable under v1. */
-export const STUDY_VERSION = "noticed-review-v2";
+/** v3 adds the randomized controlled study layer (opt-in arms, household-level
+ *  enrolment). v1/v2-era records keep their own stamps, analysable as-is. */
+export const STUDY_VERSION = "noticed-review-v3";
 export const PATTERN_ENGINE_VERSION = "patterns-v3";
 export const AWARENESS_QUESTION_VERSION = "awareness-v2";
 
@@ -264,7 +264,6 @@ export function conclude(timeline) {
   const evidence = analyseEvidence(timeline);
   const o = evidence.objectiveAwareness.verdict;
   const s = evidence.subjectiveClarity.verdict;
-  const f = evidence.subjectiveFollowThrough.verdict;
   if (evidence.overall === "insufficient") {
     const anyData =
       evidence.objectiveAwareness.probesAnswered > 0 ||
