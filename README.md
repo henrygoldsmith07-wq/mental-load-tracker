@@ -104,10 +104,18 @@ no model call, no manual tagging, and unmatched items simply carry no label.
 The review panel adds month-scale patterns (`src/lib/patterns.mjs`), all
 derived on-device from the household's own history: which themes one person
 keeps noticing (or noticing *and* closing alone), how evenly sharing moved
-compared with last month, and recurring responsibilities that bounce back
-after being marked done. Each pattern is a plain observation with a copyable
-conversation starter — never a score, ranking, or assignment; redistribution
-stays a conversation between the people involved.
+compared with last month, quiet hand-offs finished by someone other than the
+person who noticed, recurring responsibilities that bounce back after being
+marked done, and open captures that mention a concrete upcoming day. Each
+pattern is a plain observation with a copyable conversation starter — never a
+score, ranking, or assignment; redistribution stays a conversation between the
+people involved.
+
+An optional weekly check-in (`src/lib/reviewPulse.mjs`, two questions, 0–3)
+lets a household track clarity and follow-through over time on their own
+device — the repeated measure for "does this actually help". It is never
+synced, never analysed, and exportable as text. There are deliberately no
+push notifications: none exist to mute, and none add mental load.
 
 Authentication, membership, invitation, and revocation exist only to make that
 shared board safe to use.

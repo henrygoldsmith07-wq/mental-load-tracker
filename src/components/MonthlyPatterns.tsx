@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Item } from "@/lib/types";
-import { buildMonthlyReview } from "@/lib/patterns.mjs";
+import { buildMonthlyReview, findUpcoming } from "@/lib/patterns.mjs";
 
 const MAX_THEME_BARS = 6;
 const MAX_RECURRING_SHOWN = 4;
@@ -24,6 +24,7 @@ type MonthlyReview = {
     weeksBack?: number;
     noticedBy: [string, number][];
   }[];
+  upcoming?: { text: string; label: string; daysAhead: number }[];
   insights: { id: string; kind: string; sentence: string; starter: string }[];
 };
 
@@ -56,9 +57,10 @@ export default function MonthlyPatterns({ items }: { items: Item[] }) {
     () => buildMonthlyReview(items) as MonthlyReview,
     [items],
   );
+  const upcoming = useMemo(() => findUpcoming(items), [items]);
 
   const { themes, recurringOpen, insights } = review;
-  if (themes.length === 0 && recurringOpen.length === 0) {
+  if (themes.length === 0 && recurringOpen.length === 0 && upcoming.length === 0) {
     return null;
   }
 
@@ -114,6 +116,24 @@ export default function MonthlyPatterns({ items }: { items: Item[] }) {
             </li>
           ))}
         </ul>
+      )}
+
+      {upcoming.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+            On the horizon
+          </p>
+          <ul className="flex flex-col gap-1">
+            {upcoming.map((entry) => (
+              <li key={entry.text} className="text-sm">
+                {entry.text}
+                <span className="ml-2 whitespace-nowrap text-xs text-zinc-500 dark:text-zinc-400">
+                  &middot; {entry.label}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {recurringOpen.length > 0 && (

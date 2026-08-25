@@ -548,3 +548,129 @@ test("solo-carry outranks concentration and recurrences show their age", async (
     !soloHousehold.insights.some((i) => i.kind === "solo-carry"),
   );
 });
+
+test("quiet hand-offs are recognised and upcoming load is parsed conservatively", async () => {
+  const { buildMonthlyReview, findUpcoming, parseUpcomingDay } = await import(
+    "../src/lib/patterns.mjs"
+  );
+
+  const now = new Date("2026-08-26T12:00:00Z"); // Wednesday
+  const daysAgo = (days) =>
+    new Date(now.getTime() - days * 86_400_000).toISOString();
+
+  // Cross-hand-off: noticed by one person, closed by the other.
+  const handoffReview = buildMonthlyReview(
+    [
+      {
+        household_id: "h",
+        id: "a",
+        text: "Book the dentist",
+        noticed_by: "Alex",
+        created_at: daysAgo(10),
+        resolved: true,
+        resolved_by: "Sam",
+        resolved_at: daysAgo(9),
+      },
+      {
+        household_id: "h",
+        id: "b",
+        text: "Order new bins sticker",
+        noticed_by: "Sam",
+        created_at: daysAgo(8),
+        resolved: true,
+        resolved_by: "Alex",
+        resolved_at: daysAgo(7),
+      },
+    ],
+    now,
+  );
+  const handoff = handoffReview.insights.find((i) => i.kind === "handoff");
+  assert.match(handoff.sentence, /^2 things were noticed by one of you and finished by the other\.$/);
+
+  // Day parsing is explicit-only: weekdays, today, tomorrow — nothing vague.
+  assert.deepEqual(parseUpcomingDay("Sign the form by Friday", now), {
+    label: "Friday",
+    daysAhead: 2,
+  });
+  assert.deepEqual(parseUpcomingDay("call plumber tomorrow", now), {
+    label: "tomorrow",
+    daysAhead: 1,
+  });
+  assert.deepEqual(parseUpcomingDay("school run monday", now), {
+    label: "Monday",
+    daysAhead: 5,
+  });
+  assert.equal(parseUpcomingDay("someday fix the shed roof", now), null);
+  assert.equal(parseUpcomingDay("", now), null);
+
+  const items = [
+    { text: "Buy washing powder", created_at: daysAgo(1) },
+    { text: "School form due Friday", created_at: daysAgo(1), resolved: true },
+    { text: "Bins go out tomorrow", created_at: daysAgo(0) },
+    { text: "Call plumber about Thursday", created_at: daysAgo(2), pending: true },
+  ];
+  // Resolved and pending items are excluded; soonest first; capped at three.
+  const horizon = findUpcoming(items, now);
+  assert.deepEqual(horizon, [{ text: "Bins go out tomorrow", label: "tomorrow", daysAhead: 1 }]);
+});
+
+test("the review pulse stores repeated measures locally with sane clamps", async () => {
+  const pulse = await import("../src/lib/reviewPulse.mjs");
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+
+  const weekOne = new Date("2026-08-05T12:00:00Z");
+  const weekTwo = new Date("2026-08-12T12:00:00Z");
+
+  pulse.recordReviewOpened(storage, weekOne);
+  pulse.recordReviewOpened(storage, weekOne); // idempotent per week
+  let records = pulse.recordReviewOpened(storage, weekTwo);
+  assert.equal(records.length, 2);
+  assert.ok(pulse.needsPulse(records, weekTwo));
+
+  records = pulse.savePulseAnswers(storage, { clarity: 9, followThrough: -4 }, weekTwo);
+  const entry = records.find((r) => r.week === pulse.weekKey(weekTwo));
+  assert.equal(entry.clarity, 3); // clamped high
+  assert.equal(entry.followThrough, 0); // clamped low
+  assert.equal(pulse.needsPulse(records, weekTwo), false);
+
+  records = pulse.savePulseAnswers(storage, { clarity: 1, followThrough: 1 }, weekOne);
+  const summary = pulse.summarizePulse(records);
+  assert.equal(summary.weeksAnswered, 2);
+  assert.ok(summary.clarity.latest > summary.clarity.first);
+
+  const history = pulse.formatPulseHistory(records);
+  // Week keys are local-midnight Sundays; the date shifts with timezone.
+  assert.match(history, /2026-08-0[12]/);
+  assert.match(history, /Weeks answered: 2/);
+});
+
+test("the product stays a scoreboard-free zone", async () => {
+  const sources = [
+    "src/components/Board.tsx",
+    "src/components/CaptureBar.tsx",
+    "src/components/ItemsFeed.tsx",
+    "src/components/WeeklyDigest.tsx",
+    "src/components/MonthlyPatterns.tsx",
+    "src/components/ReviewPulse.tsx",
+    "src/lib/patterns.mjs",
+    "src/lib/weekly.mjs",
+    "src/lib/categories.mjs",
+    "src/lib/reviewPulse.mjs",
+  ];
+
+  for (const relative of sources) {
+    const text = await source(relative);
+    assert.doesNotMatch(
+      text,
+      /\bwinner\b|\bwinning\b|\bpoints\b|\branking\b|\boutperform|\bbeat (your|their)/iu,
+      `${relative} must not introduce competitive framing`,
+    );
+  }
+  // The disclaimer itself may name the word once.
+  const digest = await source("src/components/WeeklyDigest.tsx");
+  assert.match(digest, /No score, no leaderboard/);
+});

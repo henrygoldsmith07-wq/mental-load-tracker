@@ -2,6 +2,7 @@ import type { Item } from "@/lib/types";
 import { isSameWeek } from "@/lib/date";
 import { summarizeWeek } from "@/lib/weekly.mjs";
 import MonthlyPatterns from "@/components/MonthlyPatterns";
+import ReviewPulse from "@/components/ReviewPulse";
 
 type PersonStats = {
   name: string;
@@ -142,6 +143,8 @@ export default function WeeklyDigest({ items }: { items: Item[] }) {
       )}
 
       <MonthlyPatterns items={items} />
+
+      <ReviewPulse />
 
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
         No score, no leaderboard — just what showed up this week.

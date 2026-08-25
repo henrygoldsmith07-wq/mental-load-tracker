@@ -56,6 +56,7 @@ function aggregateThemes(items, startMs, endMs) {
         ...category,
         count: 0,
         resolutions: 0,
+        handoffs: 0,
         byPerson: new Map(),
         byResolver: new Map(),
       };
@@ -92,7 +93,9 @@ function aggregateThemes(items, startMs, endMs) {
 
     const entry = ensureTheme(category);
     entry.resolutions += 1;
-    const resolver = String(item.resolved_by ?? item.noticed_by ?? "Someone");
+    const noticedBy = String(item.noticed_by ?? "Someone");
+    const resolver = String(item.resolved_by ?? noticedBy ?? "Someone");
+    if (resolver !== noticedBy) entry.handoffs += 1;
     entry.byResolver.set(resolver, (entry.byResolver.get(resolver) ?? 0) + 1);
   }
 
@@ -119,6 +122,7 @@ function aggregateThemes(items, startMs, endMs) {
         topShare,
         balance: balanceFromShares(topShare),
         resolutions: theme.resolutions,
+        handoffs: theme.handoffs,
         resolveTopName: resolvers[0]?.[0] ?? null,
         resolveTopShare: resolvers.length ? resolvers[0][1] / resolutionTotal : 0,
       };
@@ -195,8 +199,58 @@ export function findRecurringOpen(items, endMs, now = new Date()) {
   );
 }
 
+const DAY_NAMES = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
+
 /**
- * Turn measured patterns into at most three gated, plain sentences.
+ * Extract an explicitly stated day from capture text — "sign the form by
+ * Friday", "call plumber tomorrow". Deliberately conservative: only today,
+ * tomorrow, and bare weekday names count; anything vaguer stays unparsed
+ * rather than guessed.
+ *
+ * @returns {{ label: string, daysAhead: number } | null}
+ */
+export function parseUpcomingDay(text, now = new Date()) {
+  const value = String(text ?? "").toLowerCase();
+  if (/\btoday\b/.test(value)) return { label: "today", daysAhead: 0 };
+  if (/\btomorrow\b/.test(value)) return { label: "tomorrow", daysAhead: 1 };
+
+  for (let i = 0; i < DAY_NAMES.length; i += 1) {
+    if (new RegExp(`\\b${DAY_NAMES[i]}\\b`).test(value)) {
+      const daysAhead = (((i - now.getDay()) % 7) + 7) % 7 || 7;
+      const label = DAY_NAMES[i][0].toUpperCase() + DAY_NAMES[i].slice(1);
+      return { label, daysAhead };
+    }
+  }
+  return null;
+}
+
+/**
+ * Open captures that mention a concrete upcoming day, soonest first. This is
+ * the review's "upcoming load" surface — derived from the household's own
+ * words, never invented deadlines.
+ */
+export function findUpcoming(items, now = new Date(), limit = 3) {
+  const list = Array.isArray(items) ? items : [];
+  const upcoming = [];
+  for (const item of list) {
+    if (item.pending || item.resolved) continue;
+    const day = parseUpcomingDay(item.text, now);
+    if (!day) continue;
+    upcoming.push({ text: item.text, ...day });
+  }
+  return upcoming.sort((a, b) => a.daysAhead - b.daysAhead).slice(0, limit);
+}
+
+/**
+ * Turn measured patterns into at most four gated, plain sentences.
  * Every gate exists so silence is preferred to a shaky claim.
  *
  * Priority per slot:
@@ -204,6 +258,7 @@ export function findRecurringOpen(items, endMs, now = new Date()) {
  *      plain concentration, because it describes the whole loop
  *   2. share-balance trend vs last month
  *   3. recurring responsibilities that never stick
+ *   4. quiet hand-offs — finished by someone other than the noticer
  */
 export function buildInsights(themes, recurringOpen) {
   const insights = [];
@@ -291,7 +346,20 @@ export function buildInsights(themes, recurringOpen) {
     });
   }
 
-  return insights.slice(0, 3);
+  // Quiet hand-offs: completed by someone other than the person who first
+  // noticed. Framed as coordination working — recognition, not accusation.
+  const handoffCount = themes.reduce((sum, theme) => sum + theme.handoffs, 0);
+  if (handoffCount >= 2) {
+    insights.push({
+      id: "quiet-handoffs",
+      kind: "handoff",
+      sentence: `${handoffCount} things were noticed by one of you and finished by the other.`,
+      starter:
+        "A few things changed hands between noticing and finishing this month. Did those hand-offs feel smooth to both of you?",
+    });
+  }
+
+  return insights.slice(0, 4);
 }
 
 /**
@@ -324,5 +392,10 @@ export function buildMonthlyReview(items, now = new Date()) {
 
   const recurringOpen = findRecurringOpen(list, nextStart.getTime(), now);
 
-  return { themes, recurringOpen, insights: buildInsights(themes, recurringOpen) };
+  return {
+    themes,
+    recurringOpen,
+    upcoming: findUpcoming(list, now),
+    insights: buildInsights(themes, recurringOpen),
+  };
 }
