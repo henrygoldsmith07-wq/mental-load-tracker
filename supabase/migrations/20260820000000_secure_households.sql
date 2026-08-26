@@ -188,7 +188,7 @@ as $$
 begin
   new.updated_at = now();
   return new;
-end
+end;
 $$;
 
 drop trigger if exists household_memberships_set_updated_at on public.household_memberships;
@@ -196,33 +196,93 @@ create trigger household_memberships_set_updated_at
 before update on public.household_memberships
 for each row execute function public.set_membership_updated_at();
 
-create or replace function public.prevent_item_tenant_change()
+-- One BEFORE trigger guards every integrity property of an item:
+--   * tenant/creator/idempotency provenance never changes after insert;
+--   * attribution (noticed_by / noticed_by_color) matches the caller's own
+--     membership row on browser-originated inserts and is immutable later;
+--   * resolution state changes only through the SECURITY DEFINER RPC, which
+--     stamps the resolver from their membership rather than from input.
+-- Service/admin contexts (auth.uid() null) bypass attribution checks so
+-- migrations, seeds, and test fixtures keep working unchanged.
+create or replace function public.enforce_item_integrity()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_display_name text;
+  v_color text;
 begin
-  if tg_op = 'UPDATE' and new.household_id is distinct from old.household_id then
-    raise exception 'item household_id is immutable' using errcode = '23514';
-  end if;
+  if tg_op = 'UPDATE' then
+    if new.household_id is distinct from old.household_id then
+      raise exception 'item household_id is immutable' using errcode = '23514';
+    end if;
 
-  if tg_op = 'UPDATE' and new.created_by is distinct from old.created_by then
-    raise exception 'item created_by is immutable' using errcode = '23514';
-  end if;
+    if new.created_by is distinct from old.created_by then
+      raise exception 'item created_by is immutable' using errcode = '23514';
+    end if;
 
-  if tg_op = 'UPDATE' and new.client_nonce is distinct from old.client_nonce then
-    raise exception 'item client_nonce is immutable' using errcode = '23514';
+    if new.client_nonce is distinct from old.client_nonce then
+      raise exception 'item client_nonce is immutable' using errcode = '23514';
+    end if;
+
+    if new.noticed_by is distinct from old.noticed_by
+      or new.noticed_by_color is distinct from old.noticed_by_color then
+      raise exception 'item attribution is immutable' using errcode = '23514';
+    end if;
+
+    if auth.uid() is not null
+      and (
+        new.resolved_by is distinct from old.resolved_by
+        or new.resolved_by_user_id is distinct from old.resolved_by_user_id
+        or new.resolved_at is distinct from old.resolved_at
+      )
+    then
+      if new.resolved then
+        select m.display_name into v_display_name
+          from public.household_memberships m
+         where m.household_id = new.household_id
+           and m.user_id = auth.uid();
+
+        if v_display_name is null
+          or new.resolved_by is distinct from v_display_name
+          or new.resolved_by_user_id is distinct from auth.uid()
+          or new.resolved_at is null then
+          raise exception 'item resolution must go through set_item_resolved'
+            using errcode = '42501';
+        end if;
+      elsif new.resolved_by is not null
+        or new.resolved_by_user_id is not null
+        or new.resolved_at is not null then
+        raise exception 'item resolution must go through set_item_resolved'
+          using errcode = '42501';
+      end if;
+    end if;
+  elsif auth.uid() is not null then
+    select m.display_name, m.color
+      into v_display_name, v_color
+      from public.household_memberships m
+     where m.household_id = new.household_id
+       and m.user_id = auth.uid();
+
+    if v_display_name is null
+      or new.noticed_by is distinct from v_display_name
+      or new.noticed_by_color is distinct from v_color then
+      raise exception 'item attribution must match your household membership'
+        using errcode = '42501';
+    end if;
   end if;
 
   return new;
-end
+end;
 $$;
 
 drop trigger if exists items_prevent_tenant_change on public.items;
-create trigger items_prevent_tenant_change
-before update on public.items
-for each row execute function public.prevent_item_tenant_change();
+drop trigger if exists items_enforce_integrity on public.items;
+create trigger items_enforce_integrity
+before insert or update on public.items
+for each row execute function public.enforce_item_integrity();
 
 -- These helpers are intentionally private. They are used by SECURITY DEFINER
 -- RPCs, not exposed as a client-side membership oracle.
@@ -262,7 +322,7 @@ $$;
 revoke all on function public.is_household_member(uuid) from public, anon, authenticated;
 revoke all on function public.is_household_owner(uuid) from public, anon, authenticated;
 revoke all on function public.set_membership_updated_at() from public, anon, authenticated;
-revoke all on function public.prevent_item_tenant_change() from public, anon, authenticated;
+revoke all on function public.enforce_item_integrity() from public, anon, authenticated;
 
 -- Membership audit trail. Rows are written only by the SECURITY DEFINER
 -- membership RPCs below; there is deliberately no INSERT policy, so clients
@@ -384,7 +444,7 @@ begin
   );
 
   return query select v_household_id, v_name;
-end
+end;
 $$;
 
 -- Invitation tokens are 256 bits of entropy and are stored only as digests.
@@ -445,7 +505,7 @@ begin
   );
 
   return query select v_invitation_id, v_token, v_expires_at;
-end
+end;
 $$;
 
 create or replace function public.list_household_invitations(
@@ -472,7 +532,7 @@ begin
   from public.household_invitations i
   where i.household_id = p_household_id
   order by i.created_at desc;
-end
+end;
 $$;
 
 create or replace function public.revoke_household_invitation(
@@ -509,7 +569,7 @@ begin
     );
   end if;
   return v_updated = 1;
-end
+end;
 $$;
 
 create or replace function public.accept_household_invitation(
@@ -597,7 +657,7 @@ begin
   );
 
   return query select v_invitation.household_id, v_household_name, v_existing_role;
-end
+end;
 $$;
 
 create or replace function public.remove_household_member(
@@ -631,12 +691,13 @@ begin
     );
   end if;
   return v_deleted = 1;
-end
+end;
 $$;
 
 -- Item writes go through these functions in the UI so display metadata comes
 -- from the authenticated membership row rather than from client state. The
--- table policies below remain restrictive for direct and adversarial calls.
+-- table policies below remain restrictive for direct and adversarial calls,
+-- and the items_enforce_integrity trigger keeps direct writes honest too.
 create or replace function public.create_item(
   p_household_id uuid,
   p_text text,
@@ -700,7 +761,7 @@ begin
   end if;
 
   return v_item;
-end
+end;
 $$;
 
 create or replace function public.set_item_resolved(
@@ -738,7 +799,7 @@ begin
   returning * into v_item;
 
   return v_item;
-end
+end;
 $$;
 
 -- A one-time, authenticated migration bridge for v1 rows. Because v1 had no
@@ -798,7 +859,7 @@ begin
   where id = v_household.id;
 
   return query select v_household.id, v_household.name, 'owner'::public.household_role;
-end
+end;
 $$;
 
 -- Owners hand the household to an existing member. The demote/promote pair is
@@ -864,7 +925,7 @@ begin
   );
 
   return true;
-end
+end;
 $$;
 
 -- Members can leave on their own. An owner with no other members dissolves
@@ -928,7 +989,7 @@ begin
     and user_id = auth.uid();
 
   return true;
-end
+end;
 $$;
 
 -- Owner-initiated teardown. The audit event is written first and is then
@@ -958,7 +1019,7 @@ begin
 
   delete from public.households where id = p_household_id;
   return true;
-end
+end;
 $$;
 
 -- Remove every old policy before installing the authenticated policy set.
@@ -1009,10 +1070,13 @@ create policy "Members can read items"
     )
   );
 
+-- Direct inserts stay possible but must carry the caller's own identity; the
+-- integrity trigger enforces noticed_by/noticed_by_color against the caller's
+-- membership row, so forged attribution fails even inside your own household.
 create policy "Members can insert items"
   on public.items for insert to authenticated
   with check (
-    (created_by is null or created_by = auth.uid())
+    created_by = auth.uid()
     and exists (
       select 1
       from public.household_memberships m
@@ -1024,7 +1088,8 @@ create policy "Members can insert items"
 create policy "Members can update items"
   on public.items for update to authenticated
   using (
-    exists (
+    created_by = auth.uid()
+    and exists (
       select 1
       from public.household_memberships m
       where m.household_id = items.household_id
@@ -1032,7 +1097,7 @@ create policy "Members can update items"
     )
   )
   with check (
-    (created_by is null or created_by = auth.uid())
+    created_by = auth.uid()
     and exists (
       select 1
       from public.household_memberships m
@@ -1055,7 +1120,8 @@ grant select on public.household_memberships to authenticated;
 -- Client deletion is intentionally disabled. Supabase Postgres Changes cannot
 -- filter DELETE events by column, so allowing browser deletes would create an
 -- unnecessary cross-tenant event surface. The product has no delete action;
--- resolving/reopening is an update and remains membership-scoped.
+-- resolving/reopening is an update and remains creator-scoped at the policy
+-- layer while staying membership-scoped inside the RPC.
 grant select, insert, update on public.items to authenticated;
 
 revoke all on function public.create_household(text, text) from public, anon, authenticated;
