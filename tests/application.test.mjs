@@ -700,6 +700,7 @@ test("the product stays a scoreboard-free zone", async () => {
     "src/components/WeeklyDigest.tsx",
     "src/components/MonthlyPatterns.tsx",
     "src/components/ReviewPulse.tsx",
+    "src/components/InvisibleWorkMemory.tsx",
     "src/lib/patterns.mjs",
     "src/lib/weekly.mjs",
     "src/lib/categories.mjs",
@@ -1055,3 +1056,24 @@ test("study enrolment is household-authoritative with personal participant ids",
   assert.match(digestSource, /studyArm !== "control"/);
 });
 ;
+
+test("the invisible-work memory ritual detects rhythms and keeps the reveal gated", async () => {
+  const [memory, panel, board, feed, readme] = await Promise.all([
+    source("src/lib/memory.ts"),
+    source("src/components/InvisibleWorkMemory.tsx"),
+    source("src/components/Board.tsx"),
+    source("src/components/ItemsFeed.tsx"),
+    source("README.md"),
+  ]);
+
+  assert.match(memory, /detectRecurringWork/);
+  assert.match(memory, /handledByOtherThisWeek/);
+  assert.match(memory, /scoreRecallGuess/);
+  assert.match(panel, /What do you think was handled this week\?/);
+  assert.match(panel, /Reveal this week/);
+  assert.match(panel, /That gap is not a\s+grade/);
+  assert.match(board, /hiddenItemIds\.length === 0 &&/);
+  assert.match(board, /hiddenCount/);
+  assert.match(feed, /tucked behind this week/);
+  assert.match(readme, /invisible-work memory panel/);
+});

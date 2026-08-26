@@ -6,6 +6,7 @@ import { inferCategory } from "@/lib/categories.mjs";
 
 type Props = {
   items: Item[];
+  hiddenCount?: number;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
   currentName: string;
@@ -116,8 +117,14 @@ function ItemRow({
   );
 }
 
-export default function ItemsFeed({ items, onResolve, onReopen, currentName }: Props) {
-  if (items.length === 0) {
+export default function ItemsFeed({ items, hiddenCount = 0, onResolve, onReopen, currentName }: Props) {
+  const hiddenNotice = hiddenCount > 0 ? (
+    <div className="rounded-xl border border-dashed border-emerald-300 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+      {hiddenCount} handled {hiddenCount === 1 ? "moment is" : "moments are"} tucked behind this week&apos;s memory check. Answer above to see the record.
+    </div>
+  ) : null;
+
+  if (items.length === 0 && hiddenCount === 0) {
     return (
       <p className="w-full rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
         Nothing noticed yet — log the first thing you&apos;re holding in your head.
@@ -134,6 +141,7 @@ export default function ItemsFeed({ items, onResolve, onReopen, currentName }: P
 
   return (
     <div className="flex w-full flex-col gap-6">
+      {hiddenNotice}
       {sections
         .filter(([, list]) => list.length > 0)
         .map(([label, list]) => (

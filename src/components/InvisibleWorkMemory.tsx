@@ -1,0 +1,274 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  detectRecurringWork,
+  handledByOtherThisWeek,
+  reviewStorageKey,
+  scoreRecallGuess,
+  weekLabel,
+  type RecallResult,
+  type WorkMemoryPattern,
+} from "@/lib/memory";
+import type { Item } from "@/lib/types";
+
+type Props = {
+  householdId: string;
+  userId: string;
+  currentName: string;
+  items: Item[];
+  onReviewChange?: (revealed: boolean) => void;
+};
+
+type StoredReview = {
+  guess: string;
+};
+
+function patternMeta(pattern: WorkMemoryPattern) {
+  const times = `${pattern.count} ${pattern.count === 1 ? "time" : "times"}`;
+  const weeks = `${pattern.weekCount} ${pattern.weekCount === 1 ? "week" : "weeks"}`;
+  return `${times} across ${weeks} · often ${pattern.typicalDay}s`;
+}
+
+function PatternList({ patterns }: { patterns: WorkMemoryPattern[] }) {
+  if (patterns.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+          Rhythms showing up
+        </p>
+        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+          Noticed only calls something a rhythm after it has appeared in more than one week.
+        </p>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {patterns.slice(0, 3).map((pattern) => (
+          <li
+            key={pattern.id}
+            className="flex items-start gap-3 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900/50"
+          >
+            <span
+              className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{pattern.label}</p>
+              <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{patternMeta(pattern)}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ItemBullet({ item }: { item: Item }) {
+  return (
+    <li className="flex items-start gap-2 text-sm">
+      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-45" aria-hidden="true" />
+      <span>{item.text}</span>
+    </li>
+  );
+}
+
+function RevealedReview({ actual, result }: { actual: Item[]; result: RecallResult }) {
+  const rememberedCount = result.remembered.length;
+  const missedCount = result.missed.length;
+  const heading =
+    missedCount === 0
+      ? "You had the whole shape of it."
+      : rememberedCount === 0
+        ? "A few quiet things stayed invisible."
+        : `${missedCount} quiet ${missedCount === 1 ? "detail" : "details"} were easy to miss.`;
+
+  return (
+    <div className="flex flex-col gap-4" aria-live="polite">
+      <div className="rounded-lg bg-zinc-50 px-4 py-3 dark:bg-zinc-900">
+        <p className="text-base font-semibold">{heading}</p>
+        <p className="mt-1 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+          You remembered {rememberedCount} of {actual.length} handled moments. That gap is not a
+          grade — it is the part Noticed is here to remember.
+        </p>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
+          <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
+            In your memory · {rememberedCount}
+          </p>
+          {result.remembered.length > 0 ? (
+            <ul className="mt-2 flex flex-col gap-2 text-zinc-700 dark:text-zinc-300">
+              {result.remembered.map((item) => <ItemBullet key={item.id} item={item} />)}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">Nothing you named matched this week.</p>
+          )}
+        </div>
+
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-900 dark:bg-emerald-950/30">
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+            Easy to miss · {missedCount}
+          </p>
+          {result.missed.length > 0 ? (
+            <ul className="mt-2 flex flex-col gap-2 text-emerald-950 dark:text-emerald-100">
+              {result.missed.map((item) => <ItemBullet key={item.id} item={item} />)}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-emerald-800 dark:text-emerald-300">Nothing was left out of your memory.</p>
+          )}
+        </div>
+      </div>
+
+      {result.extras.length > 0 && (
+        <p className="text-xs text-zinc-400 dark:text-zinc-500">
+          You also remembered {result.extras.length} {result.extras.length === 1 ? "thing" : "things"} that were not in
+          this week&apos;s handled record. That is useful context too.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export default function InvisibleWorkMemory({
+  householdId,
+  userId,
+  currentName,
+  items,
+  onReviewChange,
+}: Props) {
+  const patterns = useMemo(() => detectRecurringWork(items), [items]);
+  const actual = useMemo(() => handledByOtherThisWeek(items, currentName), [currentName, items]);
+  const [guess, setGuess] = useState("");
+  const [result, setResult] = useState<RecallResult | null>(null);
+  const [hydratedReview, setHydratedReview] = useState(false);
+
+  const storageKey = useMemo(() => reviewStorageKey(householdId, userId), [householdId, userId]);
+
+  useEffect(() => {
+    let stored: StoredReview | null = null;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      stored =
+        parsed &&
+        typeof parsed === "object" &&
+        "guess" in parsed &&
+        typeof parsed.guess === "string"
+          ? { guess: parsed.guess }
+          : null;
+    } catch {
+      stored = null;
+    }
+
+    // Browser-only review state is restored after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setGuess(stored?.guess ?? "");
+    setResult(stored ? scoreRecallGuess(stored.guess, actual) : null);
+    setHydratedReview(true);
+    onReviewChange?.(Boolean(stored));
+  }, [actual, onReviewChange, storageKey]);
+
+  function revealReview(event: React.FormEvent) {
+    event.preventDefault();
+    const nextResult = scoreRecallGuess(guess, actual);
+    setResult(nextResult);
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify({ guess } satisfies StoredReview));
+    } catch {
+      // A private browsing context can reject storage. The reveal still works
+      // for this visit and the board remains usable.
+    }
+    onReviewChange?.(true);
+  }
+
+  if (actual.length === 0 && patterns.length === 0) {
+    return null;
+  }
+
+  const partnerNames = Array.from(
+    new Set(actual.map((item) => item.resolved_by).filter((name): name is string => Boolean(name))),
+  );
+  const partnerLabel = partnerNames.length === 1 ? partnerNames[0] : "the other household member";
+
+  return (
+    <section
+      className="flex w-full flex-col gap-5 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-950"
+      data-testid="invisible-work-memory"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 12a8.25 8.25 0 0 1 14.1-5.84L20.25 8.5M20.25 8.5V4.75m0 3.75H16.5M20.25 12a8.25 8.25 0 0 1-14.1 5.84L3.75 15.5m0 0v3.75m0-3.75H7.5" />
+            </svg>
+          </div>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-emerald-700 dark:text-emerald-400">
+              Invisible work memory
+            </p>
+            <h2 className="mt-1 text-lg font-semibold">
+              {actual.length > 0 && result ? "The work that was easy to miss" : "Notice the rhythm, then test the memory"}
+            </h2>
+          </div>
+        </div>
+        <span className="pill">Week of {weekLabel()}</span>
+      </div>
+
+      {actual.length > 0 ? (
+        <>
+          {!result ? (
+            <form onSubmit={revealReview} className="flex flex-col gap-4">
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-4 py-3 dark:border-emerald-900 dark:bg-emerald-950/30">
+                <p className="text-base font-medium">Before we show what {partnerLabel} handled…</p>
+                <p className="mt-1 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+                  What do you think was handled this week? A few words per line is enough. This is a
+                  memory prompt, not a test.
+                </p>
+              </div>
+              <label className="flex flex-col gap-1.5 text-sm">
+                <span className="sr-only">What do you think was handled this week?</span>
+                <textarea
+                  value={guess}
+                  onChange={(event) => setGuess(event.target.value)}
+                  placeholder="school requirements\nreplace household supplies\norganise the upcoming week\nnotice what needs cleaning"
+                  rows={4}
+                  maxLength={1200}
+                  className="field min-h-28 resize-y leading-6"
+                  autoComplete="off"
+                  data-testid="memory-guess"
+                />
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-zinc-400 dark:text-zinc-500">
+                  Your answer stays on this device until you choose to reveal the record.
+                </p>
+                <button type="submit" className="btn btn-primary text-sm" data-testid="reveal-memory">
+                  Reveal this week
+                </button>
+              </div>
+            </form>
+          ) : (
+            <RevealedReview actual={actual} result={result} />
+          )}
+        </>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <p className="max-w-xl text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+            After a few weeks, Noticed starts to remember the quiet details that keep your household
+            moving. When there is a handled record to compare, it will ask for your memory before
+            showing it.
+          </p>
+          <PatternList patterns={patterns} />
+        </div>
+      )}
+
+      {actual.length > 0 && patterns.length > 0 && hydratedReview && (
+        <div className="border-t border-zinc-200 pt-4 dark:border-zinc-800">
+          <PatternList patterns={patterns} />
+        </div>
+      )}
+    </section>
+  );
+}

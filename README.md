@@ -111,6 +111,17 @@ pattern is a plain observation with a copyable conversation starter — never a
 score, ranking, or assignment; redistribution stays a conversation between the
 people involved.
 
+The invisible-work memory panel adds a second, deliberately different loop.
+It detects free-text topics that recur across separate weeks (for example,
+checking school requirements or resetting supplies on a Sunday). When the
+other household member has resolved work this week, their handled rows stay
+tucked away until the reviewer answers **“What do you think was handled this
+week?”** Noticed then reveals the record and shows what was remembered, what
+was easy to miss, and any extra details the reviewer named. This is a gentle
+memory reflection rather than a score; the weekly answer is kept in that
+browser (`src/lib/memory.ts`) so it can be repeated without adding another
+account surface.
+
 An optional weekly check-in (`src/lib/reviewPulse.mjs`, two questions, 0–3)
 lets a household track clarity and follow-through over time on their own
 device — the repeated measure for "does this actually help". It is never

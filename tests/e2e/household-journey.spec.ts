@@ -68,6 +68,13 @@ test("two partners coordinate one household while another stays blind to it", as
 
   // --- B resolves it; the state change is obvious on both sides -------------
   await pageB.getByRole("button", { name: "Mark as done" }).first().click();
+
+  // --- The invisible-work memory check comes before the record -------------
+  await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible();
+  await expect(pageA.getByText("What do you think was handled this week?")).toBeVisible();
+  await pageA.getByTestId("memory-guess").fill(captureText);
+  await pageA.getByTestId("reveal-memory").click();
+  await expect(pageA.getByText("You remembered 1 of 1 handled moments.")).toBeVisible();
   await expect(pageA.getByRole("button", { name: "Mark as not done" }).first()).toBeVisible({
     timeout: 25_000,
   });

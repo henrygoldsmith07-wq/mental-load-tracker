@@ -3,11 +3,13 @@
 import CaptureBar from "@/components/CaptureBar";
 import HouseholdBar from "@/components/HouseholdBar";
 import InvitePanel from "@/components/InvitePanel";
+import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
 import WeeklyDigest from "@/components/WeeklyDigest";
+import { handledByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
 import type { Membership } from "@/lib/types";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getOrCreateHouseholdAssignment,
   getParticipantMembership,
@@ -36,6 +38,30 @@ export default function Board({ membership, onSignOut }: Props) {
   // participantStudyId on their device.
   const [studyArmState, setStudyArm] = useState<"insight" | "control" | null>(null);
   const [studyIdentity, setStudyIdentity] = useState<Record<string, string> | null>(null);
+  const [memoryRevealed, setMemoryRevealed] = useState(false);
+  const confirmedItems = useMemo(
+    () => items.filter((item) => !item.pending),
+    [items],
+  );
+  const handledByPartner = useMemo(
+    () => handledByOtherThisWeek(confirmedItems, membership.display_name),
+    [confirmedItems, membership.display_name],
+  );
+  const hiddenItemIds = useMemo(
+    () => (memoryRevealed ? [] : handledByPartner.map((item) => item.id)),
+    [handledByPartner, memoryRevealed],
+  );
+  const visibleItems = useMemo(
+    () =>
+      hiddenItemIds.length === 0
+        ? items
+        : items.filter((item) => !hiddenItemIds.includes(item.id)),
+    [hiddenItemIds, items],
+  );
+  const handleMemoryChange = useCallback((revealed: boolean) => {
+    setMemoryRevealed(revealed);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     try {
@@ -106,18 +132,28 @@ export default function Board({ membership, onSignOut }: Props) {
           We could not sync this household. Your access may have been removed; sign out and sign in again.
         </p>
       )}
+      <InvisibleWorkMemory
+        householdId={membership.household_id}
+        userId={membership.user_id}
+        currentName={membership.display_name}
+        items={confirmedItems}
+        onReviewChange={handleMemoryChange}
+      />
+      {hiddenItemIds.length === 0 && (
         <WeeklyDigest
-          items={items.filter((item) => !item.pending)}
+          items={confirmedItems}
           currentName={membership.display_name}
           studyArm={studyArmState}
         />
+      )}
       {loading ? (
         <p className="text-sm text-zinc-500" role="status">
           Loading board…
         </p>
       ) : (
         <ItemsFeed
-          items={items}
+          items={visibleItems}
+          hiddenCount={hiddenItemIds.length}
           onResolve={resolveItem}
           onReopen={reopenItem}
           currentName={membership.display_name}
