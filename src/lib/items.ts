@@ -287,6 +287,42 @@ export function useHouseholdItems(membership: Membership | null) {
     ],
   );
 
+  /**
+   * Edit your own capture's wording. Creator-only enforcement lives in the
+   * UPDATE policy and the integrity trigger, so a forged or cross-member
+   * edit surfaces as zero affected rows rather than a partial write.
+   * Throws so callers can show a local message without hijacking the
+   * board-wide error banner.
+   */
+  const editItem = useCallback(
+    async (id: string, text: string) => {
+      if (!supabase || id.startsWith("pending:")) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const { data, error: updateError } = await supabase
+        .from("items")
+        .update({ text: trimmed })
+        .eq("id", id)
+        .select("id");
+
+      if (updateError) {
+        diagnostics.record({
+          class: "write-failure",
+          context: "items:edit",
+          outcome: "error",
+          code: updateError.code,
+        });
+        throw new Error(updateError.message);
+      }
+      if (!data || data.length === 0) {
+        throw new Error("Only your own captures can be edited.");
+      }
+      await refresh();
+    },
+    [refresh],
+  );
+
   const setResolved = useCallback(
     async (id: string, resolved: boolean) => {
       if (!supabase || id.startsWith("pending:")) return;
@@ -315,6 +351,7 @@ export function useHouseholdItems(membership: Membership | null) {
     offline,
     unsavedCount: pendingWrites.length,
     addItem,
+    editItem,
     resolveItem: (id: string) => setResolved(id, true),
     reopenItem: (id: string) => setResolved(id, false),
   };
