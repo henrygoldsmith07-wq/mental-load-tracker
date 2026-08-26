@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -13,6 +13,14 @@ import { supabase } from "./supabase";
 import type { Item, Membership } from "./types";
 
 const POLL_INTERVAL_MS = 20_000;
+
+// The board is a rolling window: newest MAX_ITEMS rows per refresh. Without
+// a cap, every poll and realtime catch-up ships the household's entire
+// history to every member's browser and the payload grows forever. A year
+// of heavy two-person use stays far below this bound; monthly patterns,
+// recurrence detection, and the weekly digest all operate comfortably on
+// the newest window.
+const MAX_ITEMS = 500;
 
 const diagnostics = createDiagnostics();
 
@@ -70,7 +78,8 @@ export function useHouseholdItems(membership: Membership | null) {
       .from("items")
       .select("*")
       .eq("household_id", householdId)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .limit(MAX_ITEMS);
 
     if (queryError) {
       diagnostics.record({
