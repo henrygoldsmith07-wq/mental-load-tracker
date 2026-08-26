@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   PULSE_SCALE,
+  STORAGE_KEY,
   formatPulseHistory,
   needsPulse,
   recordReviewOpened,
@@ -31,7 +32,7 @@ export type AwarenessQuiz = {
 
 function readStored(): PulseRecords {
   try {
-    return JSON.parse(window.localStorage.getItem("noticed.review-pulse.v1") ?? "[]");
+    return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
   } catch {
     return [];
   }
@@ -173,7 +174,7 @@ export default function ReviewPulse({
                       }
                       onClick={() => answer(question.key, value)}
                       aria-label={`${question.text} — ${label}`}
-                      className={`min-h-9 rounded-md border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
+                      className={`min-h-9 rounded-md border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-offset-0 dark:focus-visible:outline-zinc-100 ${
                         (question.key === "clarity" ? clarity : followThrough) === value
                           ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                           : "border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
