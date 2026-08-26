@@ -7,8 +7,11 @@ import ItemsFeed from "@/components/ItemsFeed";
 import WeeklyDigest from "@/components/WeeklyDigest";
 import { useHouseholdItems } from "@/lib/items";
 import type { Membership } from "@/lib/types";
-import { useMemo, useState } from "react";
-import { getOrCreateAssignment } from "@/lib/studyEnrolment.mjs";
+import { useEffect, useRef, useState } from "react";
+import {
+  getOrCreateHouseholdAssignment,
+  getParticipantMembership,
+} from "@/lib/studyEnrolment.mjs";
 
 type Props = {
   membership: Membership;
@@ -27,22 +30,50 @@ export default function Board({ membership, onSignOut }: Props) {
     reopenItem,
   } = useHouseholdItems(membership);
 
-  // Opt-in study mode: assignment exists only when the user has consented
-  // (flag set by settings), and is household-level + immutable thereafter.
-  const studyArm = useMemo(() => {
+  // Opt-in study mode: assignment is fetched from the household-
+  // authoritative backend (consent flag required), so every partner/device
+  // in the household shares one immutable arm; each partner keeps a personal
+  // participantStudyId on their device.
+  const [studyArmState, setStudyArm] = useState<"insight" | "control" | null>(null);
+  const [studyIdentity, setStudyIdentity] = useState<Record<string, string> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
     try {
       if (
-        window.localStorage.getItem("noticed.study-consent.v3") !== "granted"
+        window.localStorage.getItem("noticed.study-consent.v4") !== "granted"
       ) {
-        return null;
+        return;
       }
-      return getOrCreateAssignment(window.localStorage, membership.household_id)
-        .arm;
+      void (async () => {
+        try {
+          const { supabase } = await import("@/lib/supabase");
+          if (!supabase) return;
+          const assignment = await getOrCreateHouseholdAssignment(
+            supabase,
+            membership.household_id,
+          );
+          const participant = getParticipantMembership(
+            window.localStorage,
+            assignment,
+          );
+          if (!cancelled) {
+            setStudyArm(assignment.arm);
+            setStudyIdentity({
+              ...assignment,
+              ...participant,
+            } as unknown as Record<string, string>);
+          }
+        } catch {
+          // Backend unavailable — the review runs without study mode.
+        }
+      })();
     } catch {
-      return null;
+      // Storage unavailable.
     }
+    return () => {
+      cancelled = true;
+    };
   }, [membership.household_id]);
-  const [studyArmState] = useState(studyArm);
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">

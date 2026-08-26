@@ -650,7 +650,7 @@ test("the check-in is atomic: missing never becomes zero, skip is durable", asyn
   const entry = records.find((r) => r.week === pulse.weekKey(weekTwo));
   assert.equal(entry.clarity, 3);
   assert.equal(entry.followThrough, 0); // genuine zero, preserved
-  assert.equal(entry.studyVersion, "noticed-review-v3");
+  assert.equal(entry.studyVersion, "noticed-review-v4");
   assert.ok(typeof entry.patternEngineVersion === "string");
   assert.ok(!pulse.needsPulse(records, weekTwo));
   // Reload simulation: the submitted week does not reappear.
@@ -870,7 +870,7 @@ test("the awareness quiz has deterministic ground truth or stays silent", async 
 
 test("the study layer gates claims and exports without content leakage", async () => {
   const study = await import("../src/lib/study.mjs");
-  assert.equal(study.STUDY_VERSION, "noticed-review-v3");
+  assert.equal(study.STUDY_VERSION, "noticed-review-v4");
 
   const week = (offsetWeeks) =>
     new Date(Date.UTC(2026, 6, 5 + offsetWeeks * 7, 12)).toISOString().slice(0, 10);
@@ -1000,30 +1000,58 @@ test("the study layer gates claims and exports without content leakage", async (
   }
 });
 
-test("study enrolment is opt-in, household-level, immutable, and arm-gated", async () => {
-  const { getOrCreateAssignment } = await import("../src/lib/studyEnrolment.mjs");
-  const store = new Map();
-  const storage = {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => store.set(k, String(v)),
+test("study enrolment is household-authoritative with personal participant ids", async () => {
+  const { getOrCreateHouseholdAssignment, getParticipantMembership } = await import(
+    "../src/lib/studyEnrolment.mjs"
+  );
+
+  // Shared backend stub: one row per household, insert-if-absent — the same
+  // guarantee the SECURITY DEFINER RPC gives under row-level security.
+  let row = null;
+  let inserts = 0;
+  const supabase = {
+    rpc: async () => {
+      if (!row) {
+        inserts += 1;
+        row = {
+          household_study_id: "hs-fixed",
+          arm: "insight",
+          assigned_at: "2026-08-05T12:00:00Z",
+          study_version: "noticed-review-v4",
+        };
+      }
+      return { data: row, error: null };
+    },
   };
 
-  const first = getOrCreateAssignment(storage, "hh-123", new Date("2026-08-05T12:00:00Z"));
-  const again = getOrCreateAssignment(storage, "hh-123", new Date("2026-08-12T12:00:00Z"));
-  assert.equal(again.arm, first.arm, "arm re-randomised on reload");
-  assert.equal(again.householdStudyId, first.householdStudyId);
-  assert.equal(again.assignedAt, first.assignedAt);
-  assert.ok(["insight", "control"].includes(first.arm));
-  assert.equal(first.studyVersion, "noticed-review-v3");
-  // Both partners share the household assignment.
-  const partner = getOrCreateAssignment(storage, "hh-123", new Date("2026-08-19T12:00:00Z"));
-  assert.equal(partner.arm, first.arm);
-  // Different households can differ; each has opaque join keys only.
-  const other = getOrCreateAssignment(storage, "hh-999");
-  assert.ok(other.householdStudyId !== first.householdStudyId);
-  assert.ok(!JSON.stringify(first).includes("hh-123"), "raw household id leaked into enrolment record");
+  const partnerADevice = new Map();
+  const partnerBDevice = new Map();
+  const storageOf = (m) => ({
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+  });
+
+  // Partner A enrols the household; partner B joins on another device.
+  const aAssignment = await getOrCreateHouseholdAssignment(supabase, "hh-uuid-1");
+  const bAssignment = await getOrCreateHouseholdAssignment(supabase, "hh-uuid-1");
+  assert.equal(inserts, 1, "household arm was randomised twice");
+  assert.equal(aAssignment.arm, bAssignment.arm);
+  assert.equal(aAssignment.householdStudyId, bAssignment.householdStudyId);
+  assert.equal(aAssignment.studyVersion, "noticed-review-v4");
+
+  const aId = getParticipantMembership(storageOf(partnerADevice), aAssignment).participantStudyId;
+  const bId = getParticipantMembership(storageOf(partnerBDevice), bAssignment).participantStudyId;
+  assert.notEqual(aId, bId, "partners must not share participant ids");
+
+  // Reload stability + no raw household ids or arms in local identity store.
+  const aReload = getParticipantMembership(storageOf(partnerADevice), aAssignment);
+  assert.equal(aReload.participantStudyId, aId);
+  const rawA = JSON.stringify([...partnerADevice.values()]);
+  assert.ok(!rawA.includes("hh-uuid-1"), "raw household id leaked into participant store");
+  assert.ok(!rawA.includes("insight"), "arm leaked into participant store");
 
   // Control arm never receives the insight layer (source-level guarantee).
   const digestSource = await source("src/components/WeeklyDigest.tsx");
   assert.match(digestSource, /studyArm !== "control"/);
 });
+;

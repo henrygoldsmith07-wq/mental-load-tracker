@@ -1085,3 +1085,49 @@ grant execute on function public.leave_household(uuid) to authenticated;
 grant execute on function public.delete_household(uuid) to authenticated;
 
 commit;
+
+-- noticed-review-v4: household-authoritative study randomisation
+create table if not exists public.study_household_assignments (
+  household_study_id uuid primary key default gen_random_uuid(),
+  household_id uuid not null unique references public.households(id) on delete cascade,
+  arm text not null check (arm in ('insight','control')),
+  assigned_at timestamptz not null default now(),
+  study_version text not null default 'noticed-review-v4'
+);
+alter table public.study_household_assignments enable row level security;
+alter table public.study_household_assignments force row level security;
+drop policy if exists "Members can read their household study assignment" on public.study_household_assignments;
+create policy "Members can read their household study assignment"
+  on public.study_household_assignments for select
+  using (exists (
+    select 1 from public.household_memberships m
+    where m.household_id = study_household_assignments.household_id
+      and m.user_id = auth.uid()
+  ));
+revoke all on public.study_household_assignments from public, anon, authenticated;
+
+create or replace function public.enroll_household_study(p_household_id uuid)
+returns table (household_study_id uuid, arm text, assigned_at timestamptz, study_version text)
+language plpgsql security definer set search_path = public as $$
+declare
+  v_row public.study_household_assignments;
+begin
+  if not exists (
+    select 1 from public.household_memberships m
+    where m.household_id = p_household_id and m.user_id = auth.uid()
+  ) then
+    raise exception 'not a household member';
+  end if;
+  insert into public.study_household_assignments (household_id, arm)
+  values (p_household_id, case when random() < 0.5 then 'insight' else 'control' end)
+  on conflict (household_id) do nothing
+  returning * into v_row;
+  if v_row.household_study_id is null then
+    select * into v_row from public.study_household_assignments
+    where household_id = p_household_id;
+  end if;
+  return query select v_row.household_study_id, v_row.arm, v_row.assigned_at, v_row.study_version;
+end;
+$$;
+revoke all on function public.enroll_household_study(uuid) from public, anon, authenticated;
+grant execute on function public.enroll_household_study(uuid) to authenticated;

@@ -1,23 +1,23 @@
 /**
- * Opt-in controlled-study enrolment (noticed-review-v3).
+ * Study identity (noticed-review-v4).
  *
- * Assignment is household-level so two partners in one household always see
- * the same review condition, and immutable: generated once, persisted
- * verbatim, never re-derived from code or re-randomised on load.
+ * Household arm is HOUSEHOLD-AUTHORITATIVE: it lives in a shared Supabase
+ * table written once by a SECURITY DEFINER RPC, so every partner/device in
+ * the household reads the same immutable arm. No per-browser randomisation.
  *
- * Participation is explicit — nothing here runs unless the caller passes a
- * household that has been enrolled through consent. IDs are opaque random
- * UUIDs suitable as research join keys; they contain no household content.
+ * Participant identity is device-local and personal: each partner receives
+ * their own participantStudyId bound to the household's study id. Partners
+ * never share participant ids. Both id kinds are opaque UUIDs — the only
+ * fields permitted as pseudonymous join keys in research exports.
  */
 
 import { STUDY_VERSION } from "./study.mjs";
 
-const KEY = "noticed.study-enrolment.v3";
-export const ARMS = ["insight", "control"];
+const PARTICIPANT_KEY = "noticed.study-participant.v4";
 
 function readAll(storage) {
   try {
-    const parsed = JSON.parse(storage.getItem(KEY) ?? "{}");
+    const parsed = JSON.parse(storage.getItem(PARTICIPANT_KEY) ?? "{}");
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -26,57 +26,68 @@ function readAll(storage) {
 
 function writeAll(storage, all) {
   try {
-    storage.setItem(KEY, JSON.stringify(all));
+    storage.setItem(KEY_SAFE(), JSON.stringify(all));
   } catch {
     // Storage unavailable — study mode is optional by design.
   }
+}
+
+function KEY_SAFE() {
+  return PARTICIPANT_KEY;
 }
 
 function uuid() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return crypto.randomUUID();
   }
-  // Deterministic environments without WebCrypto (tests).
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
     return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
   });
 }
 
-/** Non-cryptographic local index hash: lets us find this household's
- *  assignment on this device without storing the raw household UUID. */
-function refHash(householdId) {
-  let h = 0x811c9dc5;
-  const s = String(householdId ?? "");
-  for (let i = 0; i < s.length; i += 1) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16);
+/**
+ * Read/create the household assignment through the authoritative backend.
+ * The SECURITY DEFINER RPC `enroll_household_study` inserts-if-absent under
+ * row-level security, so the first call fixes the household arm forever and
+ * every later caller (any partner, any device) reads the same row.
+ */
+export async function getOrCreateHouseholdAssignment(supabase, householdId) {
+  const { data, error } = await supabase.rpc("enroll_household_study", {
+    p_household_id: householdId,
+  });
+  if (error) throw new Error(error.message);
+  return {
+    householdStudyId: data.household_study_id,
+    arm: data.arm,
+    assignedAt: data.assigned_at,
+    studyVersion: data.study_version,
+  };
 }
 
 /**
- * Return the existing assignment for a household, or create one exactly
- * once. Arm is a single coin flip at enrolment time, persisted forever;
- * both partners sharing the household share the arm.
+ * This person's own membership in an enrolled household: one stable
+ * participantStudyId per participant, never shared between partners.
  */
-export function getOrCreateAssignment(storage, householdId, now = new Date()) {
+export function getParticipantMembership(
+  storage,
+  { householdStudyId },
+  now = new Date(),
+) {
   const all = readAll(storage);
-  const ref = refHash(householdId);
-  const existing =
-    Object.values(all).find((a) => a.householdRef === ref) ?? null;
-  if (existing) return existing;
-
-  const assignment = {
-    studyParticipantId: uuid(),
-    householdStudyId: uuid(),
-    householdRef: ref,
-    arm: ARMS[Math.floor(Math.random() * ARMS.length)],
-    assignedAt: new Date(now).toISOString(),
-    studyVersion: STUDY_VERSION,
-    consentedAt: new Date(now).toISOString(),
-  };
-  all[assignment.householdStudyId] = assignment;
-  writeAll(storage, all);
-  return assignment;
+  let membership = Object.values(all).find(
+    (m) => m.householdStudyId === householdStudyId,
+  );
+  if (!membership) {
+    membership = {
+      participantStudyId: uuid(),
+      householdStudyId,
+      enrolledAt: new Date(now).toISOString(),
+      studyVersion: STUDY_VERSION,
+    };
+    all[membership.participantStudyId] = membership;
+    writeAll(storage, all);
+  }
+  const { participantStudyId, householdStudyId: hsId, enrolledAt } = membership;
+  return { participantStudyId, householdStudyId: hsId, enrolledAt };
 }
