@@ -18,7 +18,8 @@
  * Kept pure over an injected storage so `node --test` can exercise it.
  */
 
-const KEY = "noticed.review-pulse.v1";
+export const STORAGE_KEY = "noticed.review-pulse.v1";
+const KEY = STORAGE_KEY;
 export const PULSE_SCALE = ["No", "A little", "Mostly", "Yes"];
 
 // Stamped onto every submitted observation so history remembers which
