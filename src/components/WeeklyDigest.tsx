@@ -160,14 +160,14 @@ export default function WeeklyDigest({
 
       <ReviewPulse quiz={quiz} onPendingChange={setPulsePending} />
 
-      {/* Control arm receives the identical measurement battery and factual
-          recap, but never the insight layer (patterns/starters/horizon). */}
-      {studyArm !== "control" && (
+      {/* The insight layer renders only after this week's optional check-in
+          has settled (answered or deferred), so the pre-reveal awareness
+          probe cannot be contaminated by reading the patterns first. Control
+          arm households never receive the insight layer at all. */}
+      {studyArm !== "control" && !pulsePending && (
         <details className="group">
           <summary className="cursor-pointer text-sm font-medium text-zinc-600 hover:text-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 dark:focus-visible:outline-zinc-100">
-            {pulsePending
-              ? "This month's patterns — answer the check-in first to try it from memory"
-              : "This month's patterns"}
+            This month&apos;s patterns
           </summary>
           <div className="mt-3">
             <MonthlyPatterns items={items} review={review} />
