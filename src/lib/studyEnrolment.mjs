@@ -91,3 +91,12 @@ export function getParticipantMembership(
   const { participantStudyId, householdStudyId: hsId, enrolledAt } = membership;
   return { participantStudyId, householdStudyId: hsId, enrolledAt };
 }
+
+/** Remove this device's personal participant record when leaving the study. */
+export function forgetParticipantMembership(storage) {
+  try {
+    storage.removeItem(PARTICIPANT_KEY);
+  } catch {
+    // Nothing durable to remove.
+  }
+}
