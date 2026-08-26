@@ -1,3 +1,463 @@
+/**
+ * Month-scale pattern detection for Noticed's weekly review.
+ *
+ * The product moment is when two people see what repeatedly had to be
+ * remembered, anticipated and followed up — and who was noticing it. This
+ * module derives those patterns entirely on-device from the household's own
+ * history: theme × person concentration, how evenly noticing was shared
+ * compared with last month, who ends up closing each theme's items, and
+ * recurring responsibilities that keep coming back without sticking.
+ *
+ * Everything surfaced here is a plain observation. Nothing becomes a score,
+ * a leaderboard, or an assignment; the only action offered is words — a
+ * conversation starter the pair can use to talk, or to redistribute a
+ * responsibility between themselves.
+ *
+ * Kept free of I/O so `node --test` can exercise it with a fixed clock.
+ */
+
+import { inferCategory } from "./categories.mjs";
+import { normalizeNoticedText } from "./weekly.mjs";
+import { AWARENESS_QUESTION_VERSION } from "./study.mjs";
+
+/** Below this many notices a concentration claim is noise, not a pattern. */
+export const CONCENTRATION_MIN_NOTICES = 3;
+/** "Almost always by the same person." */
+export const CONCENTRATION_MIN_SHARE = 0.7;
+/** Last month needs enough signal before a trend means anything. */
+export const TREND_MIN_PREV_COUNT = 2;
+/** Balance must move at least this much month-over-month to be called. */
+export const BALANCE_TREND_DELTA = 0.15;
+/** Noticing-and-closing alone needs real volume before it is claimed. */
+export const SOLO_CARRY_MIN_NOTICES = 4;
+export const SOLO_CARRY_MIN_RESOLUTIONS = 2;
+
+const WEEK_MS = 7 * 86_400_000;
+
+function monthStart(date, offsetMonths = 0) {
+  return new Date(date.getFullYear(), date.getMonth() - offsetMonths, 1);
+}
+
+/**
+ * How evenly the noticing was split, 0 (one person carried everything) to
+ * 1 (perfectly even). Intentionally simple and explainable over any number
+ * of household members: distance of the busiest share from a fair split.
+ */
+export function balanceFromShares(topShare) {
+  return 1 - Math.abs(topShare - 0.5) * 2;
+}
+
+function aggregateThemes(items, startMs, endMs) {
+  const themes = new Map();
+
+  function ensureTheme(category) {
+    let entry = themes.get(category.id);
+    if (!entry) {
+      entry = {
+        ...category,
+        count: 0,
+        resolutions: 0,
+        handoffs: 0,
+        byPerson: new Map(),
+        byResolver: new Map(),
+      };
+      themes.set(category.id, entry);
+    }
+    return entry;
+  }
+
+  // Pass one: what was noticed this month, and by whom.
+  for (const item of items) {
+    const createdAt = new Date(item.created_at ?? 0).getTime();
+    if (!(createdAt >= startMs && createdAt < endMs)) continue;
+    const category = inferCategory(item.text);
+    if (!category) continue;
+
+    const entry = ensureTheme(category);
+    entry.count += 1;
+    const person = String(item.noticed_by ?? "Someone");
+    const personEntry =
+      entry.byPerson.get(person) ?? { count: 0, color: item.noticed_by_color };
+    personEntry.count += 1;
+    entry.byPerson.set(person, personEntry);
+  }
+
+  // Pass two: who ended up closing each theme's items this month. Noticing
+  // is the invisible half of a responsibility; attributing the resolution
+  // too is what makes "who carries this" visible as one whole loop.
+  for (const item of items) {
+    if (!item.resolved || !item.resolved_at) continue;
+    const resolvedAt = new Date(item.resolved_at).getTime();
+    if (!(resolvedAt >= startMs && resolvedAt < endMs)) continue;
+    const category = inferCategory(item.text);
+    if (!category) continue;
+
+    const entry = ensureTheme(category);
+    entry.resolutions += 1;
+    const noticedBy = String(item.noticed_by ?? "Someone");
+    const resolver = String(item.resolved_by ?? noticedBy ?? "Someone");
+    if (resolver !== noticedBy) entry.handoffs += 1;
+    entry.byResolver.set(resolver, (entry.byResolver.get(resolver) ?? 0) + 1);
+  }
+
+  return Array.from(themes.values())
+    .map((theme) => {
+      const people = Array.from(theme.byPerson.entries())
+        .map(([name, { count, color }]) => ({ name, count, color }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      const total = people.reduce((sum, p) => sum + p.count, 0) || 1;
+      const topShare = people[0] ? people[0].count / total : 0;
+
+      const resolvers = Array.from(theme.byResolver.entries()).sort(
+        (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+      );
+      const resolutionTotal =
+        resolvers.reduce((sum, [, count]) => sum + count, 0) || 1;
+
+      return {
+        id: theme.id,
+        label: theme.label,
+        count: theme.count,
+        people,
+        topName: people[0]?.name ?? null,
+        topShare,
+        balance: balanceFromShares(topShare),
+        resolutions: theme.resolutions,
+        handoffs: theme.handoffs,
+        resolveTopName: resolvers[0]?.[0] ?? null,
+        resolveTopShare: resolvers.length ? resolvers[0][1] / resolutionTotal : 0,
+      };
+    })
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+/**
+ * Responsibilities whose normalized wording keeps coming back — re-noticed
+ * within the period after being marked done, or still sitting open after
+ * multiple notices. Both are the signature of a responsibility with no clear
+ * shared expectation yet.
+ */
+export function findRecurringOpen(items, endMs, now = new Date()) {
+  const groups = new Map();
+  for (const item of items) {
+    if (item.pending) continue;
+    const key = normalizeNoticedText(item.text);
+    if (!key) continue;
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+
+  const recurring = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const ordered = [...group].sort(
+      (a, b) =>
+        new Date(a.created_at ?? 0).getTime() -
+        new Date(b.created_at ?? 0).getTime(),
+    );
+    const latest = ordered[ordered.length - 1];
+    if (new Date(latest.created_at ?? 0).getTime() >= endMs) continue;
+
+    let bounced = false;
+    for (let i = 1; i < ordered.length && !bounced; i += 1) {
+      const previous = ordered[i - 1];
+      if (
+        previous.resolved &&
+        previous.resolved_at &&
+        new Date(previous.resolved_at).getTime() <=
+          new Date(ordered[i].created_at ?? 0).getTime()
+      ) {
+        bounced = true;
+      }
+    }
+    const stillOpen = !latest.resolved;
+    if (!(stillOpen || bounced)) continue;
+
+    const byPerson = new Map();
+    for (const item of ordered) {
+      const person = String(item.noticed_by ?? "Someone");
+      byPerson.set(person, (byPerson.get(person) ?? 0) + 1);
+    }
+
+    const firstSeenMs = Math.min(
+      ...ordered.map((item) => new Date(item.created_at ?? 0).getTime()),
+    );
+
+    recurring.push({
+      text: latest.text,
+      occurrences: ordered.length,
+      bounced,
+      lastSeen: latest.created_at,
+      firstSeen: new Date(firstSeenMs).toISOString(),
+      weeksBack: Math.max(1, Math.round((now.getTime() - firstSeenMs) / WEEK_MS)),
+      noticedBy: Array.from(byPerson.entries()).sort((a, b) => b[1] - a[1]),
+    });
+  }
+
+  return recurring.sort(
+    (a, b) => new Date(b.lastSeen ?? 0) - new Date(a.lastSeen ?? 0),
+  );
+}
+
+const DAY_NAMES = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
+
+/**
+ * Extract an explicitly stated day from capture text — "sign the form by
+ * Friday", "call plumber tomorrow". Deliberately conservative: only today,
+ * tomorrow, and bare weekday names count; anything vaguer stays unparsed
+ * rather than guessed.
+ *
+ * @returns {{ label: string, daysAhead: number } | null}
+ */
+export function parseUpcomingDay(text, now = new Date()) {
+  const value = String(text ?? "").toLowerCase();
+  if (/\btoday\b/.test(value)) return { label: "today", daysAhead: 0 };
+  if (/\btomorrow\b/.test(value)) return { label: "tomorrow", daysAhead: 1 };
+
+  for (let i = 0; i < DAY_NAMES.length; i += 1) {
+    if (new RegExp(`\\b${DAY_NAMES[i]}\\b`).test(value)) {
+      const daysAhead = (((i - now.getDay()) % 7) + 7) % 7 || 7;
+      const label = DAY_NAMES[i][0].toUpperCase() + DAY_NAMES[i].slice(1);
+      return { label, daysAhead };
+    }
+  }
+  return null;
+}
+
+/**
+ * Open captures that mention a concrete upcoming day, soonest first. This is
+ * the review's "upcoming load" surface — derived from the household's own
+ * words, never invented deadlines.
+ */
+export function findUpcoming(items, now = new Date(), limit = 3) {
+  const list = Array.isArray(items) ? items : [];
+  const upcoming = [];
+  for (const item of list) {
+    if (item.pending || item.resolved) continue;
+    const day = parseUpcomingDay(item.text, now);
+    if (!day) continue;
+    upcoming.push({ text: item.text, ...day });
+  }
+  return upcoming.sort((a, b) => a.daysAhead - b.daysAhead).slice(0, limit);
+}
+
+/**
+ * Turn measured patterns into at most four gated, plain sentences.
+ * Every gate exists so silence is preferred to a shaky claim.
+ *
+ * Priority per slot:
+ *   1. theme observation — solo-carry (notices AND closes alone) beats
+ *      plain concentration, because it describes the whole loop
+ *   2. share-balance trend vs last month
+ *   3. recurring responsibilities that never stick
+ *   4. quiet hand-offs — finished by someone other than the noticer
+ */
+export function buildInsights(themes, recurringOpen) {
+  const insights = [];
+
+  let themeObservation = null;
+  for (const theme of themes) {
+    const soloCarry =
+      theme.count >= SOLO_CARRY_MIN_NOTICES &&
+      theme.topShare >= CONCENTRATION_MIN_SHARE &&
+      theme.people.length >= 2 &&
+      theme.resolutions >= SOLO_CARRY_MIN_RESOLUTIONS &&
+      theme.resolveTopName === theme.topName &&
+      theme.resolveTopShare >= CONCENTRATION_MIN_SHARE;
+
+    if (soloCarry) {
+      const closedCount = Math.round(
+        theme.resolveTopShare * theme.resolutions,
+      );
+      const allOrMost = theme.topShare === 1 ? "all" : "most";
+      themeObservation = {
+        id: `solo-carry:${theme.id}`,
+        kind: "solo-carry",
+        sentence: `${theme.label} starts and ends with ${theme.topName} right now: ${theme.topName} noticed ${allOrMost} of the ${theme.count}, and closed ${closedCount} of the ${theme.resolutions}.`,
+        starter: `Most ${theme.label.toLowerCase()} things seem to begin and finish with you, ${theme.topName}. Is that the split you want?`,
+      };
+      break; // solo-carry is the strongest claim available; stop looking
+    }
+
+    if (
+      !themeObservation &&
+      theme.count >= CONCENTRATION_MIN_NOTICES &&
+      theme.topShare >= CONCENTRATION_MIN_SHARE &&
+      theme.people.length >= 2
+    ) {
+      themeObservation = {
+        id: `concentration:${theme.id}`,
+        kind: "concentration",
+        sentence: `${theme.label} was noticed ${theme.count} times this month — mostly by ${theme.topName}.`,
+        starter: `${theme.topName} has been noticing most of the ${theme.label.toLowerCase()} things lately. Is that the split you both want?`,
+      };
+      // keep scanning: a later theme may still qualify for solo-carry
+    }
+  }
+  if (themeObservation) insights.push(themeObservation);
+
+  for (const theme of themes) {
+    if (
+      theme.previousCount >= TREND_MIN_PREV_COUNT &&
+      typeof theme.previousBalance === "number" &&
+      Math.abs(theme.balance - theme.previousBalance) >= BALANCE_TREND_DELTA
+    ) {
+      const moreShared = theme.balance > theme.previousBalance;
+      insights.push({
+        id: `trend:${theme.id}`,
+        kind: "trend",
+        sentence: moreShared
+          ? `${theme.label} looks more evenly shared than last month.`
+          : `${theme.label} has drifted toward one person compared with last month.`,
+        starter: moreShared
+          ? `${theme.label} seems to be landing more evenly between you at the moment. Worth naming what changed?`
+          : `${theme.label} seems to be falling to one of you again lately. Is that deliberate?`,
+      });
+      break; // one trend observation is enough per review
+    }
+  }
+
+  if (recurringOpen.length > 0) {
+    const n = recurringOpen.length;
+    const first = recurringOpen[0];
+    const age =
+      first.weeksBack === 1
+        ? "for over a week"
+        : `for ${first.weeksBack} weeks`;
+    insights.push({
+      id: "recurring-open",
+      kind: "recurring-open",
+      sentence:
+        n === 1
+          ? `One recurring responsibility is still unresolved — “${first.text}”, back ${age}.`
+          : `${n} recurring responsibilities keep coming back without sticking.`,
+      starter:
+        n === 1
+          ? `“${first.text}” has come back more than once now. What would make it stick for good?`
+          : `A few things keep coming back — “${first.text}” among them. What would make them stick?`,
+    });
+  }
+
+  // Quiet hand-offs: completed by someone other than the person who first
+  // noticed. Framed as coordination working — recognition, not accusation.
+  const handoffCount = themes.reduce((sum, theme) => sum + theme.handoffs, 0);
+  if (handoffCount >= 2) {
+    insights.push({
+      id: "quiet-handoffs",
+      kind: "handoff",
+      sentence: `${handoffCount} things were noticed by one of you and finished by the other.`,
+      starter:
+        "A few things changed hands between noticing and finishing this month. Did those hand-offs feel smooth to both of you?",
+    });
+  }
+
+  return insights.slice(0, 4);
+}
+
+/**
+ * Build the full monthly review shown inside the weekly review panel.
+ *
+ * @returns {{
+ *   themes: Array,
+ *   recurringOpen: Array,
+ *   insights: Array,
+ * }}
+ */
+export function buildMonthlyReview(items, now = new Date()) {
+  const list = Array.isArray(items) ? items : [];
+  const thisStart = monthStart(now);
+  const nextStart = monthStart(now, -1);
+  const prevStart = monthStart(now, 1);
+
+  const themes = aggregateThemes(list, thisStart.getTime(), nextStart.getTime());
+  const previous = new Map(
+    aggregateThemes(list, prevStart.getTime(), thisStart.getTime()).map(
+      (theme) => [theme.id, theme],
+    ),
+  );
+
+  for (const theme of themes) {
+    const prior = previous.get(theme.id);
+    theme.previousCount = prior?.count ?? 0;
+    theme.previousBalance = prior?.balance ?? null;
+  }
+
+  const recurringOpen = findRecurringOpen(list, nextStart.getTime(), now);
+
+  return {
+    themes,
+    recurringOpen,
+    upcoming: findUpcoming(list, now),
+    insights: buildInsights(themes, recurringOpen),
+  };
+}
+
+/**
+ * One optional awareness-accuracy question with deterministic ground truth
+ * derived from the household's own recorded history. Offered BEFORE the
+ * monthly patterns are revealed so the answer cannot be read off them.
+ *
+ * When `reviewerName` is given (the signed-in member), ground truth is that
+ * member's PARTNER's recorded activity — "which responsibility has your
+ * partner had to bring up repeatedly" — not generic board memory. With no
+ * reviewer, prompts stay household-generic and never claim partner semantics.
+ *
+ * Ambiguity rule: ties or thin evidence return null — never guess, never quiz.
+ *
+ * @returns {{ id, prompt, options: [{id,label}], correctId } | null}
+ */
+/**
+ * ...
+ * @param {object} review
+ * @param {string|null} [reviewerName] signed-in member; enables partner semantics
+ * @returns {{ id: string, prompt: string, options: {id:string,label:string}[], correctId: string } | null}
+ */
+export function makeAwarenessQuestion(review, reviewerName = null) {
+  const reviewer = typeof reviewerName === "string" ? reviewerName : null;
+  const recurring = Array.isArray(review?.recurringOpen)
+    ? [...review.recurringOpen]
+    : [];
+
+  const othersCount = (entry, name) =>
+    (entry.noticedBy ?? [])
+      .filter(([person]) => person !== name)
+      .reduce((sum, [, n]) => sum + n, 0);
+
+  if (recurring.length >= 3 && reviewer) {
+    const ranked = [...recurring].sort(
+      (a, b) => othersCount(b, reviewer) - othersCount(a, reviewer),
+    );
+    const top = othersCount(ranked[0], reviewer);
+    if (
+      top >= 2 &&
+      top > othersCount(ranked[1], reviewer) &&
+      ranked[0].occurrences >= 2
+    ) {
+      return {
+        type: "recurring-partner",
+        questionVersion: AWARENESS_QUESTION_VERSION,
+        id: `partner-recurring:${top}:${ranked[0].text.length}`,
+        prompt:
+          "Which responsibility has your partner had to bring up repeatedly?",
+        options: ranked.slice(0, 3).map((entry) => ({
+          id: entry.text,
+          label: entry.text,
+        })),
+        correctId: ranked[0].text,
+      };
+    }
+    return null;
+  }
+
   if (recurring.length >= 3) {
     const ranked = recurring.sort((a, b) => b.occurrences - a.occurrences);
     if (ranked[0].occurrences > ranked[1].occurrences) {
@@ -16,3 +476,40 @@
     }
     return null;
   }
+
+  const themes = Array.isArray(review?.themes) ? review.themes : [];
+  const themeScore = (theme) =>
+    reviewerName
+      ? theme.people
+          .filter((p) => p.name !== reviewer)
+          .reduce((sum, p) => sum + p.count, 0)
+      : theme.count;
+
+  if (themes.length >= 3 && themes[0].count >= 2) {
+    const scored = [...themes]
+      .map((t) => ({ t, s: themeScore(t) }))
+      .sort((a, b) => b.s - a.s);
+    if (scored[0].s < 2 || scored[0].s <= scored[1].s) return null;
+    const top = scored[0].t;
+    return {
+      type: "theme-carried",
+      questionVersion: AWARENESS_QUESTION_VERSION,
+      id: `theme:${top.id}`,
+      prompt: reviewer
+        ? "Which kind of thing has your partner been noticing most this month?"
+        : "Which kind of thing was recorded most this month?",
+      options: scored.slice(0, 3).map(({ t }) => ({
+        id: t.id,
+        label: t.label,
+      })),
+      correctId: top.id,
+    };
+  }
+  return null;
+}
+
+/** Score an answered awareness question. Returns null when skipped. */
+export function scoreAwarenessAnswer(question, chosenId) {
+  if (!question || chosenId === null || chosenId === undefined) return null;
+  return chosenId === question.correctId;
+}
