@@ -132,3 +132,56 @@ export function useCurrentMembership(preferredHouseholdId: string | null = null)
 
   return { membership, loading, error, refresh };
 }
+
+/**
+ * Every household this account belongs to, oldest first. RLS already limits
+ * rows to the caller's own memberships; this powers the on-board switcher.
+ */
+export function useMemberships() {
+  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      if (!supabase) {
+        setMemberships([]);
+        setLoading(false);
+        return;
+      }
+
+      const { data: userData } = await supabase.auth.getUser();
+      const userId = userData.user?.id;
+      if (!userId) {
+        setMemberships([]);
+        setLoading(false);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("household_memberships")
+        .select(
+          "household_id,user_id,role,display_name,color,created_at,updated_at,households!inner(name)",
+        )
+        .eq("user_id", userId)
+        .order("created_at", { ascending: true });
+
+      if (cancelled) return;
+      if (error) {
+        setMemberships([]);
+      } else {
+        setMemberships(((data ?? []) as MembershipRow[]).map(normalizeMembership));
+      }
+      setLoading(false);
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return { memberships, loading };
+}
