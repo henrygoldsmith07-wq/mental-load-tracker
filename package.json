@@ -8,8 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "type-check": "tsc --noEmit",
-    "test:app": "node --test tests/application.test.mjs",
-    "test:security": "node --test tests/security.integration.mjs",
+    "test:app": "node --test tests/application.test.mjs tests/hardening.test.mjs",
+    "test:security": "node --test tests/security.integration.mjs tests/attribution.integration.mjs",
     "test:db": "supabase test db",
     "test:e2e": "playwright test"
   },
