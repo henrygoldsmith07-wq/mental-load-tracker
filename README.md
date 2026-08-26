@@ -18,13 +18,25 @@ links. Invitation tokens have 256 bits of entropy, are stored only as SHA-256
 digests, expire after seven days, and can be revoked. Accepting an invitation
 requires an authenticated account and creates a member row.
 
-Items are protected by membership-derived RLS for select/insert/update; browser
-deletion is deliberately disabled because Supabase Postgres Changes cannot
-filter delete events by column. Their `household_id` and `created_by` values are immutable on update. The
-Realtime publication is not treated as a security boundary: Supabase
-evaluates the same RLS visibility for each Postgres Changes event, and the UI
-also refreshes membership state so removal takes effect without relying on
-client state.
+Items are protected by membership-derived RLS for select; direct inserts and
+updates are additionally creator-scoped (`created_by = auth.uid()`), so one
+member cannot rewrite another member's rows. Browser deletion is deliberately
+disabled because Supabase Postgres Changes cannot filter delete events by
+column.
+
+Attribution is part of the threat model. The `items_enforce_integrity`
+trigger rejects any browser write whose `noticed_by`/`noticed_by_color` do
+not match the caller's own membership row, blocks later edits of those
+columns, and refuses resolution metadata written outside
+`set_item_resolved`. Patterns therefore measure recorded behaviour rather
+than whoever can craft a row. Service/admin contexts (`auth.uid()` null)
+bypass the attribution checks so migrations and test fixtures keep working.
+
+Their `household_id`, `created_by`, `client_nonce`, and attribution values are
+immutable on update. The Realtime publication is not treated as a security
+boundary: Supabase evaluates the same RLS visibility for each Postgres Changes
+event, and the UI also refreshes membership state so removal takes effect
+without relying on client state.
 
 ## Setup
 
@@ -61,26 +73,31 @@ npm run dev
 
 ## Verification
 
+The fast lane runs on every push and pull request:
+
 ```bash
 npm run lint
 npm run type-check
-npm run test:app        # static guarantees + reliability unit tests
-npm run test:db         # pgTAP isolation + governance suites (Supabase CLI)
-npm run test:security   # two-client Postgres/Realtime adversarial suite
+npm run test:app        # static guarantees + reliability/research unit tests
 npm run build
-npm run test:e2e
+```
+
+The suites that need infrastructure run against disposable resources:
+
+```bash
+supabase test db        # pgTAP isolation + governance suites (Supabase CLI)
+npm run test:security   # two-client Postgres/Realtime adversarial suites
+npm run test:e2e        # Playwright journeys
 ```
 
 `test:db` runs `supabase/tests/household_isolation.sql` and
-`supabase/tests/governance.sql` when the Supabase CLI is installed.
-`test:security` runs the two-client Postgres/Realtime adversarial suites when
-`SUPABASE_TEST_URL`, `SUPABASE_TEST_ANON_KEY`, and
+`governance.sql` when the Supabase CLI is installed.
+`test:security` runs when `SUPABASE_TEST_URL`, `SUPABASE_TEST_ANON_KEY`, and
 `SUPABASE_SERVICE_ROLE_KEY` point at a disposable project. Full E2E account
-coverage additionally uses `E2E_TEST_EMAIL` and `E2E_TEST_PASSWORD`.
-
-`.github/workflows/noticed.yml` runs all of the above as blocking merge
-gates, including applying the migration twice against a live local stack to
-prove idempotence.
+coverage additionally uses `E2E_TEST_EMAIL`, `E2E_TEST_PASSWORD`, and the
+partner/outsider variables listed in `.env.example`. Without those variables
+the infrastructure suites skip themselves, which is why CI keeps to the fast
+lane instead of pretending those gates ran.
 
 ## Migrations and recovery
 
@@ -93,6 +110,14 @@ bad release, redeploy the previous app version; the schema is additive and
 keeps v1-era data intact. Household deletion intentionally purges that
 household's audit history with it; there is no server-side undo beyond
 restoring the project from Supabase backups.
+
+The legacy claim bridge is deliberately simple and unthrottled. Once every
+v1 household has been claimed (or after a fixed migration window), close it:
+
+```sql
+revoke execute on function public.claim_legacy_household(text, text, text)
+  from authenticated;
+```
 
 ## Product scope
 
@@ -109,13 +134,20 @@ person who noticed, recurring responsibilities that bounce back after being
 marked done, and open captures that mention a concrete upcoming day. Each
 pattern is a plain observation with a copyable conversation starter — never a
 score, ranking, or assignment; redistribution stays a conversation between the
-people involved.
+people involved. While the optional weekly check-in is still pending, the
+pattern layer stays hidden entirely, so the pre-reveal awareness probe cannot
+be contaminated by reading ahead.
 
 An optional weekly check-in (`src/lib/reviewPulse.mjs`, two questions, 0–3)
 lets a household track clarity and follow-through over time on their own
 device — the repeated measure for "does this actually help". It is never
 synced, never analysed, and exportable as text. There are deliberately no
 push notifications: none exist to mute, and none add mental load.
+
+An opt-in research mode (one panel per device, revocable at any time) assigns
+the household to one of two review styles through the immutable
+`enroll_household_study` backend assignment; nothing is randomised without an
+explicit "Join the study" tap on that device.
 
 ## Evidence and validation
 
@@ -129,7 +161,7 @@ review shows the per-person counts behind each claim.
 deterministic awareness question answered *before* patterns are revealed)
 records repeated measures on-device (`src/lib/reviewPulse.mjs`), sequenced
 into a study timeline with missing weeks preserved as missing
-(`src/lib/study.mjs`, `noticed-review-v2`).
+(`src/lib/study.mjs`, `noticed-review-v4`).
 
 **Not yet known:** whether using the weekly review actually improves
 awareness. Sample gates (0–2 weeks: no claim; 3–5: early pattern only; 6+:
