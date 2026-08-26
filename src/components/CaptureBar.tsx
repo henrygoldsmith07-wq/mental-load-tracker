@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { inferCategory } from "@/lib/categories.mjs";
 
 type Props = {
@@ -10,7 +10,28 @@ type Props = {
 export default function CaptureBar({ onCapture }: Props) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const category = useMemo(() => inferCategory(text), [text]);
+
+  // "/" jumps straight to capture from anywhere on the board — the fastest
+  // path from noticing to recording. Ignored while already typing.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (event.key === "/" && !typing) {
+        event.preventDefault();
+        inputRef.current?.focus();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -26,6 +47,7 @@ export default function CaptureBar({ onCapture }: Props) {
     <div className="flex w-full flex-col gap-1.5">
       <form onSubmit={handleSubmit} className="flex w-full gap-2">
       <input
+        ref={inputRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="What did you just notice needs doing?"
