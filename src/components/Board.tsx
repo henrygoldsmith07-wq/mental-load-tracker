@@ -5,6 +5,7 @@ import HouseholdBar from "@/components/HouseholdBar";
 import InvitePanel from "@/components/InvitePanel";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
+import QuietForecast from "@/components/QuietForecast";
 import WeeklyDigest from "@/components/WeeklyDigest";
 import { handledByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
@@ -57,6 +58,13 @@ export default function Board({ membership, onSignOut }: Props) {
         ? items
         : items.filter((item) => !hiddenItemIds.includes(item.id)),
     [hiddenItemIds, items],
+  );
+  const forecastItems = useMemo(
+    () =>
+      hiddenItemIds.length === 0
+        ? confirmedItems
+        : confirmedItems.filter((item) => !hiddenItemIds.includes(item.id)),
+    [confirmedItems, hiddenItemIds],
   );
   const handleMemoryChange = useCallback((revealed: boolean) => {
     setMemoryRevealed(revealed);
@@ -139,6 +147,7 @@ export default function Board({ membership, onSignOut }: Props) {
         items={confirmedItems}
         onReviewChange={handleMemoryChange}
       />
+      <QuietForecast items={forecastItems} />
       {hiddenItemIds.length === 0 && (
         <WeeklyDigest
           items={confirmedItems}

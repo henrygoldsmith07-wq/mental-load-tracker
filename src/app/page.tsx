@@ -76,7 +76,7 @@ function Brand() {
       <p className="max-w-sm text-zinc-600 dark:text-zinc-400">
         A shared board for the invisible labor of running a household — log
         what you noticed needs doing, see it side by side with what your
-        partner noticed.
+        partner noticed, and get a quiet heads-up about what may surface next.
       </p>
     </div>
   );

@@ -4,7 +4,8 @@ A shared board for the invisible labor of running a household. Log the
 things you notice need doing — no assigning, no due date, and never any
 tagging: common categories like school, health, or home are inferred on-device
 from the words you typed — and you see it side by side, once a week, with what
-your partner noticed and what actually got resolved.
+your partner noticed and what actually got resolved, plus a quiet forecast of
+what may surface next.
 
 ## Security model
 
@@ -122,6 +123,14 @@ memory reflection rather than a score; the weekly answer is kept in that
 browser (`src/lib/memory.ts`) so it can be repeated without adding another
 account surface.
 
+The quiet forecast adds the anticipatory half of that promise. From recent
+captures that have appeared across multiple weeks, it projects a small,
+seven-day horizon of what may quietly land next (`src/lib/forecast.mjs`). Each
+signal shows its evidence and usual weekday, plus a copyable conversation
+starter — never a deadline, assignment, notification, or automatically-created
+task. While a memory check is waiting, the forecast also excludes the hidden
+handled rows so the reveal stays genuinely gated.
+
 An optional weekly check-in (`src/lib/reviewPulse.mjs`, two questions, 0–3)
 lets a household track clarity and follow-through over time on their own
 device — the repeated measure for "does this actually help". It is never
@@ -133,8 +142,9 @@ push notifications: none exist to mute, and none add mental load.
 **Implemented:** Noticed can securely surface evidence-backed patterns in
 recorded household noticing and resolution behaviour — concentration,
 solo-carry, share-balance trends, quiet hand-offs, bounced recurring
-responsibilities, and upcoming load. Every pattern is inspectable: the
-review shows the per-person counts behind each claim.
+responsibilities, upcoming load, and a conservative seven-day forecast of
+recent rhythms. Every pattern is inspectable: the review shows the per-person
+counts behind each claim.
 
 **Measured:** an optional weekly check-in (two 0–3 self-reports plus a
 deterministic awareness question answered *before* patterns are revealed)

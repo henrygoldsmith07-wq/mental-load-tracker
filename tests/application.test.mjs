@@ -701,10 +701,12 @@ test("the product stays a scoreboard-free zone", async () => {
     "src/components/MonthlyPatterns.tsx",
     "src/components/ReviewPulse.tsx",
     "src/components/InvisibleWorkMemory.tsx",
+    "src/components/QuietForecast.tsx",
     "src/lib/patterns.mjs",
     "src/lib/weekly.mjs",
     "src/lib/categories.mjs",
     "src/lib/reviewPulse.mjs",
+    "src/lib/forecast.mjs",
     "src/lib/study.mjs",
   ];
 
@@ -1076,4 +1078,53 @@ test("the invisible-work memory ritual detects rhythms and keeps the reveal gate
   assert.match(board, /hiddenCount/);
   assert.match(feed, /tucked behind this week/);
   assert.match(readme, /invisible-work memory panel/);
+});
+
+test("the quiet forecast projects recent rhythms without inventing deadlines", async () => {
+  const { forecastUpcomingWork, formatForecastWhen } = await import(
+    "../src/lib/forecast.mjs"
+  );
+  const now = new Date(2026, 7, 26, 12); // Wednesday
+  const capture = (daysAgo, text, extra = {}) => {
+    const date = new Date(now);
+    date.setDate(date.getDate() - daysAgo);
+    return { text, created_at: date.toISOString(), ...extra };
+  };
+
+  const forecast = forecastUpcomingWork([
+    capture(3, "Check school requirements"), // Sunday
+    capture(10, "School requirements"),
+    capture(17, "Check school requirements for next week"),
+    capture(2, "Book a dentist appointment"), // one-off, not a rhythm
+    capture(10, "Buy washing powder", { pending: true }),
+    capture(-4, "Future school requirements"),
+  ], now);
+
+  assert.equal(forecast.length, 1);
+  assert.equal(forecast[0].label, "School requirements");
+  assert.equal(forecast[0].typicalDay, "Sunday");
+  assert.equal(forecast[0].daysUntil, 4);
+  assert.equal(forecast[0].weeksSeen, 3);
+  assert.equal(forecast[0].consistency, 1);
+  assert.equal(formatForecastWhen(forecast[0].nextDate, now), "Sunday");
+
+  // A forecast stays quiet when its only evidence is pending, future, or stale.
+  const silent = forecastUpcomingWork([
+    capture(100, "Old school requirements"),
+    capture(107, "Old school requirements"),
+    capture(10, "Pending supplies", { pending: true }),
+    capture(-7, "Future supplies"),
+  ], now);
+  assert.deepEqual(silent, []);
+
+  const [panel, board, readme] = await Promise.all([
+    source("src/components/QuietForecast.tsx"),
+    source("src/components/Board.tsx"),
+    source("README.md"),
+  ]);
+  assert.match(panel, /Quiet forecast/);
+  assert.match(panel, /What may quietly land next/);
+  assert.match(panel, /Nothing is assigned, added, or sent/);
+  assert.match(board, /<QuietForecast items=\{forecastItems\} \/>/);
+  assert.match(readme, /quiet forecast/);
 });
