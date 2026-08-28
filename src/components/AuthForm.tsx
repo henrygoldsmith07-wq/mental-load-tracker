@@ -33,9 +33,7 @@ export default function AuthForm({ hasInvitation }: Props) {
       return;
     }
 
-    if (mode === "sign-up" && !result.data?.session) {
-      setNotice("Check your email to confirm your account, then come back to sign in.");
-    }
+    if (mode === "sign-up") setNotice("Account created. Signing you in…");
   }
 
   return (
@@ -98,7 +96,7 @@ export default function AuthForm({ hasInvitation }: Props) {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
-          minLength={8}
+          minLength={10}
           required
           className="rounded-md border border-zinc-300 bg-transparent px-3 py-2 focus-visible:border-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-500 dark:border-zinc-700"
         />
@@ -117,7 +115,7 @@ export default function AuthForm({ hasInvitation }: Props) {
 
       <button
         type="submit"
-        disabled={submitting || !email.trim() || password.length < 8}
+        disabled={submitting || !email.trim() || password.length < 10}
         className="min-h-11 rounded-md bg-zinc-900 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 dark:focus-visible:outline-zinc-100"
       >
         {submitting ? "One sec…" : mode === "sign-in" ? "Sign in" : "Create account"}

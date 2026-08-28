@@ -1,0 +1,19 @@
+services:
+  noticed:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NOTICED_DATABASE_PATH: /app/data/noticed.db
+      NOTICED_APP_ORIGIN: ${NOTICED_APP_ORIGIN:-http://localhost:3000}
+    volumes:
+      - noticed_data:/app/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  noticed_data:

@@ -34,11 +34,10 @@ export default function Board({ membership, onSignOut }: Props) {
   } = useHouseholdItems(membership);
 
   // Opt-in study mode: assignment is fetched from the household-
-  // authoritative backend (consent flag required), so every partner/device
+  // authoritative local backend (consent flag required), so every partner/device
   // in the household shares one immutable arm; each partner keeps a personal
   // participantStudyId on their device.
   const [studyArmState, setStudyArm] = useState<"insight" | "control" | null>(null);
-  const [studyIdentity, setStudyIdentity] = useState<Record<string, string> | null>(null);
   const [memoryRevealed, setMemoryRevealed] = useState(false);
   const confirmedItems = useMemo(
     () => items.filter((item) => !item.pending),
@@ -80,22 +79,13 @@ export default function Board({ membership, onSignOut }: Props) {
       }
       void (async () => {
         try {
-          const { supabase } = await import("@/lib/supabase");
-          if (!supabase) return;
-          const assignment = await getOrCreateHouseholdAssignment(
-            supabase,
-            membership.household_id,
-          );
-          const participant = getParticipantMembership(
+          const assignment = await getOrCreateHouseholdAssignment(membership.household_id);
+          getParticipantMembership(
             window.localStorage,
             assignment,
           );
           if (!cancelled) {
             setStudyArm(assignment.arm);
-            setStudyIdentity({
-              ...assignment,
-              ...participant,
-            } as unknown as Record<string, string>);
           }
         } catch {
           // Backend unavailable — the review runs without study mode.

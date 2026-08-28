@@ -5,10 +5,8 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import AuthForm from "@/components/AuthForm";
 import OnboardingForm from "@/components/OnboardingForm";
-import SetupNotice from "@/components/SetupNotice";
 import { useAuth } from "@/lib/auth";
 import { useCurrentMembership } from "@/lib/membership";
-import { isSupabaseConfigured } from "@/lib/supabase";
 
 export default function Home() {
   const router = useRouter();
@@ -33,17 +31,6 @@ export default function Home() {
       router.replace(`/board?household=${encodeURIComponent(membership.household_id)}`);
     }
   }, [authLoading, membership, membershipLoading, router, session]);
-
-  if (!isSupabaseConfigured) {
-    return (
-      <div className="flex flex-1 flex-col items-center bg-zinc-50 px-6 py-16 dark:bg-black">
-        <main className="flex w-full max-w-md flex-col items-center gap-8">
-          <Brand />
-          <SetupNotice />
-        </main>
-      </div>
-    );
-  }
 
   if (!urlLoaded || authLoading || (session && membershipLoading) || (session && membership)) {
     return null;

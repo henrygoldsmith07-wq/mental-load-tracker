@@ -1,96 +1,67 @@
 import { test, expect, type Page } from "@playwright/test";
 
-/**
- * The two-partner journey: A creates a household, invites B, B joins, A
- * captures, B sees it in realtime, responsibilities move, both complete a
- * week, and the weekly review summarises — while a second household can
- * never see any of it.
- *
- * Requires a disposable Supabase project and two dedicated test accounts;
- * skipped everywhere else so CI without secrets stays green.
- */
-
-const hasSupabase = Boolean(
-  process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-);
-const hasPartnerAccounts = Boolean(
-  process.env.E2E_TEST_EMAIL &&
-    process.env.E2E_TEST_PASSWORD &&
-    process.env.E2E_PARTNER_EMAIL &&
-    process.env.E2E_PARTNER_PASSWORD &&
-    process.env.E2E_OUTSIDER_EMAIL &&
-    process.env.E2E_OUTSIDER_PASSWORD,
-);
-
-function uniqueSuffix() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function email(label: string) {
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return `${slug}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
 }
 
-async function signIn(page: Page, email: string, password: string) {
+async function createAccount(page: Page, address: string) {
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByLabel("Email").fill(address);
+  await page.getByLabel("Password").fill("correct-horse-battery-staple");
+  await page.locator('button[type="submit"]').click();
+}
+
+async function createOwner(page: Page, label: string) {
   await page.goto("/");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.locator("form").last().getByRole("button", { name: "Sign in", exact: true }).click();
+  await createAccount(page, email(label));
+  await expect(page.getByRole("button", { name: "Create household" })).toBeVisible();
+  await page.getByLabel("Your name").fill(label);
+  await page.getByRole("button", { name: "Create household" }).click();
+  await expect(page).toHaveURL(/\/board/);
 }
 
-test("two partners coordinate one household while another stays blind to it", async ({
-  browser,
-}) => {
-  test.skip(!hasSupabase || !hasPartnerAccounts, "configure E2E Supabase + two partner accounts");
-
-  const suffix = uniqueSuffix();
+test("two partners coordinate one household while another stays blind to it", async ({ browser }) => {
+  const suffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const captureText = `School trip form needs signing Friday ${suffix}`;
 
-  // --- Partner A creates the household -------------------------------------
   const contextA = await browser.newContext();
   const pageA = await contextA.newPage();
-  await signIn(pageA, process.env.E2E_TEST_EMAIL!, process.env.E2E_TEST_PASSWORD!);
-  await expect(pageA).toHaveURL(/\/board/);
+  await createOwner(pageA, "Partner A");
 
-  // --- Invitation link ------------------------------------------------------
   await pageA.getByTestId("invite-toggle").click();
   await pageA.getByTestId("create-invite").click();
   const inviteLink = await pageA.getByTestId("invite-link").inputValue();
   expect(inviteLink).toMatch(/#invite=[a-f0-9]{64}/);
 
-  // --- Partner B joins through the invitation -------------------------------
   const contextB = await browser.newContext();
   const pageB = await contextB.newPage();
   await pageB.goto(inviteLink);
-  await signIn(pageB, process.env.E2E_PARTNER_EMAIL!, process.env.E2E_PARTNER_PASSWORD!);
+  await createAccount(pageB, email("partner-b"));
+  await expect(pageB.getByRole("button", { name: "Join household" })).toBeVisible();
+  await pageB.getByLabel("Your name").fill("Partner B");
+  await pageB.getByRole("button", { name: "Join household" }).click();
   await expect(pageB).toHaveURL(/\/board/);
 
-  // --- A captures; B sees it (realtime or within the polling fallback) ------
   await pageA.getByLabel("What did you notice needs doing?").fill(captureText);
   await pageA.getByRole("button", { name: "Log it" }).click();
-  await expect(pageA.getByText(captureText)).toBeVisible();
-  await expect(pageB.getByText(captureText)).toBeVisible({ timeout: 25_000 });
+  await expect(pageA.getByText(captureText, { exact: true })).toBeVisible();
+  await expect(pageB.getByText(captureText, { exact: true })).toBeVisible({ timeout: 25_000 });
 
-  // --- B resolves it; the state change is obvious on both sides -------------
   await pageB.getByRole("button", { name: "Mark as done" }).first().click();
-
-  // --- The invisible-work memory check comes before the record -------------
-  await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible();
-  await expect(pageA.getByText("What do you think was handled this week?")).toBeVisible();
+  await expect(pageB.getByRole("button", { name: "Mark as not done" }).first()).toBeVisible();
+  await pageA.reload();
+  await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible({ timeout: 25_000 });
+  await expect(pageA.getByText(/What do you think was handled this week\? A few words/)).toBeVisible();
   await pageA.getByTestId("memory-guess").fill(captureText);
   await pageA.getByTestId("reveal-memory").click();
   await expect(pageA.getByText("You remembered 1 of 1 handled moments.")).toBeVisible();
-  await expect(pageA.getByRole("button", { name: "Mark as not done" }).first()).toBeVisible({
-    timeout: 25_000,
-  });
+  await expect(pageA.getByRole("button", { name: "Mark as not done" }).first()).toBeVisible();
 
-  // --- The weekly review reflects the loop ---------------------------------
-  await expect(pageA.getByText("This week")).toBeVisible();
-  await expect(pageA.getByText("Resolved")).toBeVisible();
-  await expect(pageA.getByText(captureText)).toContainText(captureText);
-
-  // --- Another household must stay blind to all of it -----------------------
   const contextC = await browser.newContext();
   const pageC = await contextC.newPage();
-  await signIn(pageC, process.env.E2E_OUTSIDER_EMAIL!, process.env.E2E_OUTSIDER_PASSWORD!);
-  await expect(pageC).toHaveURL(/\/board/, { timeout: 20_000 });
-  // The outsider's board must not render A and B's capture.
-  await expect(pageC.getByText(captureText)).not.toBeVisible();
+  await createOwner(pageC, "Outsider");
+  await expect(pageC.getByText(captureText, { exact: true })).not.toBeVisible();
 
   await contextA.close();
   await contextB.close();

@@ -24,117 +24,88 @@ test("the browser does not carry the old household-code authorization model", as
   assert.equal(identity, "", "the deleted local identity module must stay deleted");
 });
 
-test("item writes use server-side membership-aware RPCs", async () => {
-  const items = await source("src/lib/items.ts");
-  const schema = await source("supabase/schema.sql");
-
-  assert.match(items, /rpc\("create_item"/);
-  assert.match(items, /rpc\("set_item_resolved"/);
-  assert.match(schema, /create policy "Members can read items"/);
-  assert.match(schema, /where m\.household_id = items\.household_id/);
-  assert.match(schema, /grant select, insert, update on public\.items to authenticated/);
-  assert.doesNotMatch(schema, /grant select, insert, update, delete on public\.items/);
+test("item writes use the membership-aware local backend", async () => {
+  const [items, backend, route] = await Promise.all([
+    source("src/lib/items.ts"),
+    source("src/lib/server/noticed.ts"),
+    source("src/app/api/[...path]/route.ts"),
+  ]);
+  assert.match(items, /\/api\/households\/\$\{householdId\}\/items/);
+  assert.match(items, /\/api\/items\/\$\{id\}\/resolved/);
+  assert.match(backend, /requireMember\(db, householdId, userId\)/);
+  assert.match(route, /createItem\(db, user\.id/);
+  assert.match(route, /setItemResolved\(db, user\.id/);
+  assert.doesNotMatch(items, /supabase/iu);
 });
 
 test("the client only receives a raw invitation token at creation time", async () => {
   const household = await source("src/lib/household.ts");
   const invitePanel = await source("src/components/InvitePanel.tsx");
-  const schema = await source("supabase/schema.sql");
-
-  assert.match(household, /create_household_invitation/);
-  assert.match(invitePanel, /invite=.*encodeURIComponent/);
-  assert.match(schema, /token_hash bytea not null unique/);
-  assert.match(schema, /revoke all on public\.household_invitations from public, anon, authenticated/);
-});
-
-test("the canonical migration is byte-identical to schema.sql and stays idempotent", async () => {
-  const [schema, migration] = await Promise.all([
-    source("supabase/schema.sql"),
-    source("supabase/migrations/20260820000000_secure_households.sql"),
+  const [backend, schema] = await Promise.all([
+    source("src/lib/server/noticed.ts"),
+    source("backend/migrations/001_initial.sql"),
   ]);
 
-  assert.equal(
-    migration,
-    schema,
-    "the migration must be a verbatim copy of the canonical schema",
-  );
-  for (const policy of [
-    "Members can read households",
-    "Members can read items",
-    "Members can insert items",
-    "Members can update items",
-    "Users can read their memberships",
-    "Household owners can read audit events",
-  ]) {
-    assert.ok(
-      schema.includes(`drop policy if exists "${policy}"`),
-      `re-applying the schema needs a drop guard for "${policy}"`,
-    );
-  }
-  assert.match(schema, /create table if not exists/g);
+  assert.match(household, /\/invitations/);
+  assert.match(invitePanel, /invite=.*encodeURIComponent/);
+  assert.match(schema, /token_hash TEXT NOT NULL UNIQUE/i);
+  assert.match(backend, /sha256\(token\)/);
+  assert.doesNotMatch(schema, /\btoken TEXT\b/i);
+});
+
+test("SQLite migrations are tracked and idempotent", async () => {
+  const [schema, database] = await Promise.all([
+    source("backend/migrations/001_initial.sql"),
+    source("src/lib/server/db.ts"),
+  ]);
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS users/i);
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS household_memberships/i);
+  assert.match(database, /CREATE TABLE IF NOT EXISTS _migrations/);
+  assert.match(database, /BEGIN IMMEDIATE/);
+  assert.match(database, /applied\.has\(name\)/);
 });
 
 test("the audit trail is write-protected and owner-readable only", async () => {
-  const schema = await source("supabase/schema.sql");
-
-  assert.match(schema, /create table if not exists public\.household_audit_events/);
-  assert.match(
-    schema,
-    /alter table public\.household_audit_events force row level security/,
-  );
-  assert.match(schema, /create policy "Household owners can read audit events"/);
-  // No INSERT policy exists and clients hold no INSERT grant, so events can
-  // only come from the SECURITY DEFINER RPCs.
-  assert.doesNotMatch(schema, /on public\.household_audit_events for insert/);
-  assert.doesNotMatch(
-    schema,
-    /grant insert on public\.household_audit_events to authenticated/,
-  );
-  assert.match(
-    schema,
-    /revoke all on function public\.record_household_event\(uuid, text, uuid, uuid, jsonb\)/,
-  );
-  // Audit payloads are size-bounded so they cannot smuggle content.
-  assert.match(schema, /household_audit_events_detail_size/);
+  const [backend, route] = await Promise.all([
+    source("src/lib/server/noticed.ts"),
+    source("src/app/api/[...path]/route.ts"),
+  ]);
+  assert.match(backend, /function recordEvent\(/);
+  assert.match(backend, /Buffer\.byteLength\(encoded\) <= 512/);
+  assert.match(backend, /listAuditEvents[\s\S]*requireOwner/);
+  assert.doesNotMatch(route, /recordEvent/);
 });
 
-test("membership lifecycle RPCs exist with least-privilege grants", async () => {
-  const schema = await source("supabase/schema.sql");
-
-  for (const fn of [
-    "transfer_household_ownership(uuid, uuid)",
-    "leave_household(uuid)",
-    "delete_household(uuid)",
-  ]) {
-    assert.ok(schema.includes(`grant execute on function public.${fn} to authenticated`));
-    assert.ok(
-      schema.includes(`revoke all on function public.${fn} from public, anon, authenticated`),
-    );
+test("membership lifecycle operations enforce ownership inside the backend", async () => {
+  const backend = await source("src/lib/server/noticed.ts");
+  for (const fn of ["removeMember", "transferOwnership", "leaveHousehold", "deleteHousehold"]) {
+    assert.match(backend, new RegExp(`export function ${fn}`));
   }
-  assert.match(schema, /'ownership_transferred'/);
-  assert.match(schema, /'household_deleted'/);
+  assert.match(backend, /transferOwnership[\s\S]*requireOwner/);
+  assert.match(backend, /deleteHousehold[\s\S]*requireOwner/);
 });
 
 test("abuse limits and idempotent writes are enforced server-side", async () => {
-  const schema = await source("supabase/schema.sql");
-
-  assert.match(schema, /rate limit exceeded: too many items created/);
-  assert.match(schema, /invitation limit reached/);
-  assert.match(schema, /please wait before creating another invitation/);
-  assert.match(schema, /client_nonce uuid/);
-  assert.match(schema, /items_creator_nonce_uidx/);
-  assert.match(schema, /on conflict \(created_by, client_nonce\) where client_nonce is not null/);
-  assert.match(schema, /item client_nonce is immutable/);
+  const [backend, schema] = await Promise.all([
+    source("src/lib/server/noticed.ts"),
+    source("backend/migrations/001_initial.sql"),
+  ]);
+  assert.match(backend, /Rate limit exceeded: too many items created/);
+  assert.match(backend, /Invitation limit reached/);
+  assert.match(backend, /Please wait before creating another invitation/);
+  assert.match(backend, /SELECT \* FROM items WHERE created_by = \? AND client_nonce = \?/);
+  assert.match(schema, /items_creator_nonce_idx/);
 });
 
-test("membership changes are published for realtime without weakening RLS", async () => {
-  const schema = await source("supabase/schema.sql");
-
-  assert.match(
-    schema,
-    /alter publication supabase_realtime add table public\.household_memberships;/,
-  );
-  assert.match(schema, /alter table public\.household_memberships replica identity full;/);
+test("membership and item state converge through authenticated polling", async () => {
+  const [memberships, items] = await Promise.all([
+    source("src/lib/membership.ts"),
+    source("src/lib/items.ts"),
+  ]);
+  assert.match(memberships, /setInterval/);
+  assert.match(items, /POLL_INTERVAL_MS/);
+  assert.match(items, /visibilitychange/);
+  assert.doesNotMatch(`${memberships}\n${items}`, /channel\(|postgres_changes|supabase/iu);
 });
 
 test("connection primitives converge state under duplicate, delayed, and out-of-order events", async () => {
@@ -240,17 +211,17 @@ test("diagnostics structurally cannot record user content", async () => {
   assert.equal(lines[0].class, "write-failure");
 
   assert.equal(diagnostics.record({ context: "no-class" }), null);
-  assert.equal(diagnostics.record({ class: "unknown-class", context: "x" }).class, "supabase-query-failure");
+  assert.equal(diagnostics.record({ class: "unknown-class", context: "x" }).class, "api-query-failure");
 
-  assert.equal(diagnostics.isRlsDenial('new row violates row-level security policy'), true);
-  assert.equal(diagnostics.isRlsDenial("not a household member"), true);
-  assert.equal(diagnostics.isRlsDenial("network timeout"), false);
+  assert.equal(diagnostics.isAccessDenial("request forbidden"), true);
+  assert.equal(diagnostics.isAccessDenial("not a household member"), true);
+  assert.equal(diagnostics.isAccessDenial("network timeout"), false);
 
-  diagnostics.record({ class: "rls-denied", context: "items:refresh" });
+  diagnostics.record({ class: "access-denied", context: "items:refresh" });
   assert.deepEqual(diagnostics.snapshot(), {
     "write-failure|items:create|queued": 1,
-    "supabase-query-failure|x|": 1,
-    "rls-denied|items:refresh|": 1,
+    "api-query-failure|x|": 1,
+    "access-denied|items:refresh|": 1,
   });
 });
 
@@ -261,7 +232,7 @@ test("the board surfaces offline and unsynced states to the user", async () => {
   assert.match(board, /role="status"/);
   assert.match(board, /waiting to sync/);
   assert.match(items, /flushPendingWrites/);
-  assert.match(items, /p_client_nonce/);
+  assert.match(items, /clientNonce/);
   assert.match(items, /visibilitychange/);
   assert.match(items, /addEventListener\("online"/);
 });
@@ -1008,12 +979,11 @@ test("study enrolment is household-authoritative with personal participant ids",
     "../src/lib/studyEnrolment.mjs"
   );
 
-  // Shared backend stub: one row per household, insert-if-absent — the same
-  // guarantee the SECURITY DEFINER RPC gives under row-level security.
+  // Shared backend stub: one row per household, insert-if-absent.
   let row = null;
   let inserts = 0;
-  const supabase = {
-    rpc: async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
       if (!row) {
         inserts += 1;
         row = {
@@ -1023,8 +993,7 @@ test("study enrolment is household-authoritative with personal participant ids",
           study_version: "noticed-review-v4",
         };
       }
-      return { data: row, error: null };
-    },
+      return { ok: true, json: async () => ({ data: row }) };
   };
 
   const partnerADevice = new Map();
@@ -1035,8 +1004,9 @@ test("study enrolment is household-authoritative with personal participant ids",
   });
 
   // Partner A enrols the household; partner B joins on another device.
-  const aAssignment = await getOrCreateHouseholdAssignment(supabase, "hh-uuid-1");
-  const bAssignment = await getOrCreateHouseholdAssignment(supabase, "hh-uuid-1");
+  const aAssignment = await getOrCreateHouseholdAssignment("hh-uuid-1");
+  const bAssignment = await getOrCreateHouseholdAssignment("hh-uuid-1");
+  globalThis.fetch = originalFetch;
   assert.equal(inserts, 1, "household arm was randomised twice");
   assert.equal(aAssignment.arm, bAssignment.arm);
   assert.equal(aAssignment.householdStudyId, bAssignment.householdStudyId);
