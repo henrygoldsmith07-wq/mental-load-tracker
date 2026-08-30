@@ -62,4 +62,10 @@ See [MIGRATING_FROM_SUPABASE.md](./MIGRATING_FROM_SUPABASE.md). Do not cancel th
 
 ## Product scope
 
-Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, and quiet forecast remain local product features; the backend only synchronizes the household record and enforces access.
+Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, quiet forecast, and kind-of-work breakdown remain local product features; the backend only synchronizes the household record and enforces access.
+
+### Kind of work
+
+Categories answer *what a capture was about*. The kind-of-work panel answers what it took, on the axis that makes household labour invisible in the first place: **anticipation** (seeing a need before it is urgent) and **keeping track** (checking it actually happened) leave nothing behind to point at, while **working it out** and **deciding** do. A household can look perfectly even by topic while one person carries almost all of the first two.
+
+It is read from the words already on the board, on-device. Text that matches nothing is left unclassified rather than forced into a kind, no claim is made below eight classified captures or five per person, and the output is an observation plus a sentence the pair can say out loud — never a score, a ranking, or an assignment.

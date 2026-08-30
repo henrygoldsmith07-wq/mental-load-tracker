@@ -5,6 +5,7 @@ import HouseholdBar from "@/components/HouseholdBar";
 import InvitePanel from "@/components/InvitePanel";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
+import LoadKinds from "@/components/LoadKinds";
 import QuietForecast from "@/components/QuietForecast";
 import WeeklyDigest from "@/components/WeeklyDigest";
 import { handledByOtherThisWeek } from "@/lib/memory";
@@ -138,6 +139,7 @@ export default function Board({ membership, onSignOut }: Props) {
         onReviewChange={handleMemoryChange}
       />
       <QuietForecast items={forecastItems} />
+      <LoadKinds items={confirmedItems} />
       {hiddenItemIds.length === 0 && (
         <WeeklyDigest
           items={confirmedItems}
