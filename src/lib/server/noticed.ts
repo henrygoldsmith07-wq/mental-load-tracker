@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type { Database } from "./db";
 import { transaction } from "./db";
@@ -35,12 +35,6 @@ type ItemRow = {
 
 export function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function safeHashEqual(actual: string, expected: string): boolean {
-  const left = Buffer.from(actual, "hex");
-  const right = Buffer.from(expected, "hex");
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function validateIdentity(displayName: unknown, color: unknown) {
@@ -105,6 +99,15 @@ export async function registerUser(db: Database, emailInput: unknown, passwordIn
   return user;
 }
 
+/**
+ * Stored in `password_hash` for an account that only ever signed in with
+ * Google. It is not a bcrypt hash, so it can never match any password.
+ * `password_hash` is NOT NULL and cannot be relaxed in place — see
+ * backend/migrations/002_google_signin.sql for why a table rebuild would be
+ * unsafe here.
+ */
+export const NO_PASSWORD = "!google-only-no-password";
+
 export async function verifyPassword(db: Database, emailInput: unknown, passwordInput: unknown) {
   assert(typeof emailInput === "string" && typeof passwordInput === "string",
     400, "invalid_credentials", "Email and password are required");
@@ -112,42 +115,78 @@ export async function verifyPassword(db: Database, emailInput: unknown, password
     .get(emailInput.trim().toLowerCase()) as
       | { id: string; email: string; password_hash: string; created_at: string }
       | undefined;
-  if (!user || !(await bcrypt.compare(passwordInput, user.password_hash))) {
+  // A Google-only account has no password to check. bcrypt.compare would
+  // already return false for the sentinel, but refusing it explicitly means
+  // the guarantee does not rest on a library's handling of a malformed hash.
+  const noPassword = !user || user.password_hash === NO_PASSWORD;
+  if (noPassword || !(await bcrypt.compare(passwordInput, user.password_hash))) {
     throw new BackendError(401, "invalid_credentials", "Email or password is incorrect");
   }
   return { id: user.id, email: user.email, created_at: user.created_at };
 }
 
-export function createSession(db: Database, userId: string, days = 30) {
-  const id = randomUUID();
-  const secret = randomBytes(32).toString("base64url");
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + days * 86_400_000);
-  db.prepare(`INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
-    VALUES (?, ?, ?, ?, ?)`)
-    .run(id, userId, sha256(secret), expiresAt.toISOString(), now.toISOString());
-  return { token: `${id}.${secret}`, expiresAt };
+export type GoogleProfile = {
+  sub: string;
+  email: string;
+  name?: string | null;
+  image?: string | null;
+};
+
+/**
+ * Resolves the app user behind a verified Google profile, creating or linking
+ * one as needed. Runs in a transaction so two concurrent first sign-ins cannot
+ * both insert the same email.
+ *
+ * Matching is by `google_sub` first — it survives the user changing the
+ * address on their Google account — then by email, which is what links Google
+ * onto an existing password account instead of stranding that person's
+ * households behind a second, empty account. Email is only trusted as a link
+ * key because the caller has already checked Google marked it verified.
+ */
+export function upsertGoogleUser(db: Database, profile: GoogleProfile) {
+  const email = profile.email.trim().toLowerCase();
+  return transaction(db, () => {
+    const bySub = db
+      .prepare("SELECT id, email, created_at FROM users WHERE google_sub = ?")
+      .get(profile.sub) as { id: string; email: string; created_at: string } | undefined;
+    if (bySub) {
+      db.prepare("UPDATE users SET name = COALESCE(?, name), image = COALESCE(?, image) WHERE id = ?")
+        .run(profile.name ?? null, profile.image ?? null, bySub.id);
+      return bySub;
+    }
+
+    const byEmail = db
+      .prepare("SELECT id, email, created_at FROM users WHERE email = ?")
+      .get(email) as { id: string; email: string; created_at: string } | undefined;
+    if (byEmail) {
+      db.prepare(
+        "UPDATE users SET google_sub = ?, name = COALESCE(?, name), image = COALESCE(?, image) WHERE id = ?",
+      ).run(profile.sub, profile.name ?? null, profile.image ?? null, byEmail.id);
+      return byEmail;
+    }
+
+    const user = { id: randomUUID(), email, created_at: new Date().toISOString() };
+    db.prepare(
+      `INSERT INTO users (id, email, password_hash, google_sub, name, image, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      user.id,
+      email,
+      NO_PASSWORD,
+      profile.sub,
+      profile.name ?? null,
+      profile.image ?? null,
+      user.created_at,
+    );
+    return user;
+  });
 }
 
-export function authenticateSession(db: Database, token: string | undefined) {
-  if (!token) return null;
-  const separator = token.indexOf(".");
-  if (separator < 1) return null;
-  const id = token.slice(0, separator);
-  const secret = token.slice(separator + 1);
-  const row = db.prepare(`SELECT s.token_hash, s.expires_at, s.revoked_at, u.id, u.email, u.created_at
-    FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`)
-    .get(id) as
-      | { token_hash: string; expires_at: string; revoked_at: string | null; id: string; email: string; created_at: string }
-      | undefined;
-  if (!row || row.revoked_at || row.expires_at <= new Date().toISOString()) return null;
-  if (!safeHashEqual(sha256(secret), row.token_hash)) return null;
-  return { id: row.id, email: row.email, created_at: row.created_at, sessionId: id };
-}
-
-export function revokeSession(db: Database, sessionId: string | undefined) {
-  if (sessionId) db.prepare("UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
-    .run(new Date().toISOString(), sessionId);
+/** The user row behind an id, or null when the account is gone. */
+export function findUserById(db: Database, id: string) {
+  return (db.prepare("SELECT id, email, created_at FROM users WHERE id = ?").get(id) as
+    | { id: string; email: string; created_at: string }
+    | undefined) ?? null;
 }
 
 export function listMemberships(db: Database, userId: string, preferredHouseholdId?: string | null) {

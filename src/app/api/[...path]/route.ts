@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { sessionUser } from "@/lib/server/auth-config";
 import { getDatabase } from "@/lib/server/db";
 import { BackendError } from "@/lib/server/errors";
 import {
   acceptInvitation,
-  authenticateSession,
   claimLegacyHousehold,
   createHousehold,
   createInvitation,
   createItem,
-  createSession,
   deleteHousehold,
   enrollStudy,
   leaveHousehold,
@@ -19,32 +18,14 @@ import {
   registerUser,
   removeMember,
   revokeInvitation,
-  revokeSession,
   setItemResolved,
   transferOwnership,
-  verifyPassword,
 } from "@/lib/server/noticed";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SESSION_COOKIE = "noticed_session";
-const SESSION_DAYS = 30;
-
 type Context = { params: Promise<{ path: string[] }> };
-
-function sessionCookie(token: string, expires: Date) {
-  const configuredOrigin = process.env.NOTICED_APP_ORIGIN;
-  return {
-    name: SESSION_COOKIE,
-    value: token,
-    httpOnly: true,
-    secure: configuredOrigin ? configuredOrigin.startsWith("https://") : process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
-    path: "/",
-    expires,
-  };
-}
 
 function assertSameOrigin(request: NextRequest) {
   const site = request.headers.get("sec-fetch-site");
@@ -65,8 +46,8 @@ async function body(request: NextRequest): Promise<Record<string, unknown>> {
   }
 }
 
-function authenticated(request: NextRequest) {
-  const user = authenticateSession(getDatabase(), request.cookies.get(SESSION_COOKIE)?.value);
+async function authenticated() {
+  const user = await sessionUser();
   if (!user) throw new BackendError(401, "authentication_required", "Sign in to continue");
   return user;
 }
@@ -87,35 +68,17 @@ async function dispatch(request: NextRequest, context: Context) {
     return okay({ status: "ok", service: "noticed", time: new Date().toISOString() });
   }
 
-  if (segments[0] === "auth" && segments[1] === "register" && method === "POST") {
+  // /api/auth/* belongs to Auth.js now (its route is more specific than this
+  // catch-all, so it wins). Registration is this app's own concern and lives
+  // outside that namespace; it no longer mints a session, because the client
+  // signs the new account straight in through the credentials provider.
+  if (segments[0] === "register" && method === "POST") {
     const input = await body(request);
     const user = await registerUser(db, input.email, input.password);
-    const session = createSession(db, user.id, SESSION_DAYS);
-    const response = okay({ session: { user }, user }, 201);
-    response.cookies.set(sessionCookie(session.token, session.expiresAt));
-    return response;
-  }
-  if (segments[0] === "auth" && segments[1] === "login" && method === "POST") {
-    const input = await body(request);
-    const user = await verifyPassword(db, input.email, input.password);
-    const session = createSession(db, user.id, SESSION_DAYS);
-    const response = okay({ session: { user }, user });
-    response.cookies.set(sessionCookie(session.token, session.expiresAt));
-    return response;
-  }
-  if (segments[0] === "auth" && segments[1] === "session" && method === "GET") {
-    const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
-    return okay({ session: user ? { user } : null });
-  }
-  if (segments[0] === "auth" && segments[1] === "logout" && method === "POST") {
-    const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
-    revokeSession(db, user?.sessionId);
-    const response = new NextResponse(null, { status: 204 });
-    response.cookies.set({ ...sessionCookie("", new Date(0)), maxAge: 0 });
-    return response;
+    return okay({ user }, 201);
   }
 
-  const user = authenticated(request);
+  const user = await authenticated();
 
   if (segments[0] === "memberships" && method === "GET") {
     return okay(listMemberships(db, user.id, request.nextUrl.searchParams.get("householdId")));

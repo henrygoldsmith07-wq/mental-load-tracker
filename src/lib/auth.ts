@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { signIn as authSignIn, signOut as authSignOut } from "next-auth/react";
 import { api, json, type ApiError } from "./api";
 
 export type AuthUser = { id: string; email: string; created_at: string };
@@ -11,9 +12,17 @@ type AuthResult = { data: { session: AuthSession | null } | null; error: ApiErro
 
 const AUTH_CHANGED = "noticed:auth-changed";
 
+/**
+ * Auth.js publishes the current session at /api/auth/session. It answers `{}`
+ * when signed out rather than an error, so an empty user is the signed-out
+ * state, not a failure.
+ */
 async function readSession(): Promise<AuthSession | null> {
-  const result = await api<{ session: AuthSession | null }>("/api/auth/session");
-  return result.session;
+  const response = await fetch("/api/auth/session", { headers: { accept: "application/json" } });
+  if (!response.ok) return null;
+  const session = (await response.json()) as { user?: { id?: string; email?: string } };
+  if (!session?.user?.id) return null;
+  return { user: { id: session.user.id, email: session.user.email ?? "", created_at: "" } };
 }
 
 export function useAuth(): AuthState & { signOut: () => Promise<{ error: ApiError | null }> } {
@@ -38,7 +47,8 @@ export function useAuth(): AuthState & { signOut: () => Promise<{ error: ApiErro
 
   const signOut = useCallback(async () => {
     try {
-      await api<void>("/api/auth/logout", json("POST"));
+      // `redirect: false` keeps the user on the page and lets the app react.
+      await authSignOut({ redirect: false });
       setSession(null);
       window.dispatchEvent(new Event(AUTH_CHANGED));
       return { error: null };
@@ -50,20 +60,41 @@ export function useAuth(): AuthState & { signOut: () => Promise<{ error: ApiErro
   return { session, loading, signOut };
 }
 
-async function authenticate(path: string, email: string, password: string): Promise<AuthResult> {
-  try {
-    const data = await api<{ session: AuthSession }>(path, json("POST", { email, password }));
-    window.dispatchEvent(new Event(AUTH_CHANGED));
-    return { data, error: null };
-  } catch (error) {
-    return { data: null, error: error as ApiError };
+async function establishSession(email: string, password: string): Promise<AuthResult> {
+  // Auth.js reports a rejected credential as `{ error }` rather than throwing.
+  const result = await authSignIn("credentials", { email, password, redirect: false }).catch(
+    () => ({ error: "network" }) as { error?: string },
+  );
+  if (result?.error) {
+    return {
+      data: null,
+      error: { code: "invalid_credentials", message: "Email or password is incorrect" } as ApiError,
+    };
   }
+  const session = await readSession();
+  window.dispatchEvent(new Event(AUTH_CHANGED));
+  return { data: { session }, error: null };
 }
 
 export function signInWithPassword(email: string, password: string) {
-  return authenticate("/api/auth/login", email, password);
+  return establishSession(email, password);
 }
 
-export function signUpWithPassword(email: string, password: string) {
-  return authenticate("/api/auth/register", email, password);
+/**
+ * Hands off to Google. This one DOES redirect — the OAuth consent screen is a
+ * full navigation by nature — and Google returns the browser here with the
+ * session cookie already set.
+ */
+export async function signInWithGoogle(callbackUrl = "/"): Promise<void> {
+  await authSignIn("google", { callbackUrl });
+}
+
+export async function signUpWithPassword(email: string, password: string): Promise<AuthResult> {
+  try {
+    // Registration no longer mints a session; sign the new account in after.
+    await api<{ user: { id: string } }>("/api/register", json("POST", { email, password }));
+  } catch (error) {
+    return { data: null, error: error as ApiError };
+  }
+  return establishSession(email, password);
 }

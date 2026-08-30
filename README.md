@@ -4,8 +4,11 @@ A shared board for the invisible labour of running a household. Noticed now incl
 
 ## Included backend
 
-- Email/password accounts with bcrypt password hashes
-- Opaque HTTP-only sessions whose secrets are stored only as SHA-256 digests
+- **Google sign-in** and email/password accounts (bcrypt hashes), backed by
+  one `users` row either way — signing in with Google using the address of an
+  existing password account links the two rather than making a second one
+- Auth.js (NextAuth v5) sessions: signed, httpOnly `SameSite=Lax` JWT cookies
+  capped at 30 days, resolved against a live user row on every request
 - Membership-scoped households and items
 - Owner-only, one-time invitations stored as hashes and expiring after seven days
 - Idempotent offline capture retries using per-user client nonces
@@ -40,7 +43,25 @@ npm run build
 npm run test:e2e
 ```
 
-`test:security` uses a fresh in-memory SQLite database and verifies password/session hashing, invitation consumption, household isolation, idempotent writes, resolution provenance, audit visibility, and stable study assignment.
+`test:security` uses a fresh in-memory SQLite database and verifies password
+hashing, Google account creation/linking, invitation consumption, household
+isolation, idempotent writes, resolution provenance, audit visibility, and
+stable study assignment.
+
+## Sign-in
+
+`AUTH_SECRET` is required in production — generate one with
+`openssl rand -base64 32`. Every session is rejected without it.
+
+Google is optional; the button only appears when it is configured. To enable
+it, create an OAuth 2.0 Client ID (type: *Web application*) in the
+[Google Cloud console](https://console.cloud.google.com/apis/credentials), add
+`http://localhost:3000/api/auth/callback/google` as an authorised redirect URI
+(in production, `https://<your-domain>/api/auth/callback/google`), and set
+`AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`.
+
+An account created through Google has no usable password until one is set:
+`password_hash` holds an unusable sentinel that can never match any input.
 
 ## Self-host with Docker
 
