@@ -3,11 +3,14 @@
 import CaptureBar from "@/components/CaptureBar";
 import HouseholdBar from "@/components/HouseholdBar";
 import InvitePanel from "@/components/InvitePanel";
+import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
+import QuietForecast from "@/components/QuietForecast";
 import WeeklyDigest from "@/components/WeeklyDigest";
+import { handledByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
 import type { Membership } from "@/lib/types";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getOrCreateHouseholdAssignment,
   getParticipantMembership,
@@ -31,13 +34,41 @@ export default function Board({ membership, onSignOut }: Props) {
   } = useHouseholdItems(membership);
 
   // Opt-in study mode: assignment is fetched from the household-
-  // authoritative backend (consent flag required), so every partner/device
+  // authoritative local backend (consent flag required), so every partner/device
   // in the household shares one immutable arm; each partner keeps a personal
   // participantStudyId on their device.
   const [studyArmState, setStudyArm] = useState<"insight" | "control" | null>(null);
-  // Pseudonymous join keys for research export; kept in a ref so the review
-  // can read them without triggering extra renders.
-  const studyIdentityRef = useRef<Record<string, string> | null>(null);
+  const [memoryRevealed, setMemoryRevealed] = useState(false);
+  const confirmedItems = useMemo(
+    () => items.filter((item) => !item.pending),
+    [items],
+  );
+  const handledByPartner = useMemo(
+    () => handledByOtherThisWeek(confirmedItems, membership.display_name),
+    [confirmedItems, membership.display_name],
+  );
+  const hiddenItemIds = useMemo(
+    () => (memoryRevealed ? [] : handledByPartner.map((item) => item.id)),
+    [handledByPartner, memoryRevealed],
+  );
+  const visibleItems = useMemo(
+    () =>
+      hiddenItemIds.length === 0
+        ? items
+        : items.filter((item) => !hiddenItemIds.includes(item.id)),
+    [hiddenItemIds, items],
+  );
+  const forecastItems = useMemo(
+    () =>
+      hiddenItemIds.length === 0
+        ? confirmedItems
+        : confirmedItems.filter((item) => !hiddenItemIds.includes(item.id)),
+    [confirmedItems, hiddenItemIds],
+  );
+  const handleMemoryChange = useCallback((revealed: boolean) => {
+    setMemoryRevealed(revealed);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     try {
@@ -48,22 +79,13 @@ export default function Board({ membership, onSignOut }: Props) {
       }
       void (async () => {
         try {
-          const { supabase } = await import("@/lib/supabase");
-          if (!supabase) return;
-          const assignment = await getOrCreateHouseholdAssignment(
-            supabase,
-            membership.household_id,
-          );
-          const participant = getParticipantMembership(
+          const assignment = await getOrCreateHouseholdAssignment(membership.household_id);
+          getParticipantMembership(
             window.localStorage,
             assignment,
           );
           if (!cancelled) {
-            setStudyArm(assignment.arm as "insight" | "control");
-            studyIdentityRef.current = {
-              ...assignment,
-              ...participant,
-            } as unknown as Record<string, string>;
+            setStudyArm(assignment.arm);
           }
         } catch {
           // Backend unavailable — the review runs without study mode.
@@ -113,18 +135,29 @@ export default function Board({ membership, onSignOut }: Props) {
           We could not sync this household. Your access may have been removed; sign out and sign in again.
         </p>
       )}
+      <InvisibleWorkMemory
+        householdId={membership.household_id}
+        userId={membership.user_id}
+        currentName={membership.display_name}
+        items={confirmedItems}
+        onReviewChange={handleMemoryChange}
+      />
+      <QuietForecast items={forecastItems} />
+      {hiddenItemIds.length === 0 && (
         <WeeklyDigest
-          items={items.filter((item) => !item.pending)}
+          items={confirmedItems}
           currentName={membership.display_name}
           studyArm={studyArmState}
         />
+      )}
       {loading ? (
         <p className="text-sm text-zinc-500" role="status">
           Loading board…
         </p>
       ) : (
         <ItemsFeed
-          items={items}
+          items={visibleItems}
+          hiddenCount={hiddenItemIds.length}
           onResolve={resolveItem}
           onReopen={reopenItem}
           currentName={membership.display_name}

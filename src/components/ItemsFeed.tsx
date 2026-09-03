@@ -5,6 +5,7 @@ import { isSameDay, isSameWeek, relativeTime } from "@/lib/date";
 
 type Props = {
   items: Item[];
+  hiddenCount?: number;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
   currentName: string;
@@ -115,8 +116,14 @@ function ItemRow({
   );
 }
 
-export default function ItemsFeed({ items, onResolve, onReopen, currentName }: Props) {
-  if (items.length === 0) {
+export default function ItemsFeed({ items, hiddenCount = 0, onResolve, onReopen, currentName }: Props) {
+  const hiddenNotice = hiddenCount > 0 ? (
+    <div className="rounded-xl border border-dashed border-emerald-300 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+      {hiddenCount} handled {hiddenCount === 1 ? "moment is" : "moments are"} tucked behind this week&apos;s memory check. Answer above to see the record.
+    </div>
+  ) : null;
+
+  if (items.length === 0 && hiddenCount === 0) {
     return (
       <section aria-label="Inbox" className="flex w-full flex-col gap-2">
         <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
@@ -149,6 +156,7 @@ export default function ItemsFeed({ items, onResolve, onReopen, currentName }: P
           The board is just the inbox — the weekly review is the product.
         </p>
       </div>
+      {hiddenNotice}
       <div className="flex w-full flex-col gap-6">
       {sections
         .filter(([, list]) => list.length > 0)

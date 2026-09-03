@@ -1,8 +1,8 @@
 /**
  * Study identity (noticed-review-v4).
  *
- * Household arm is HOUSEHOLD-AUTHORITATIVE: it lives in a shared Supabase
- * table written once by a SECURITY DEFINER RPC, so every partner/device in
+ * Household arm is HOUSEHOLD-AUTHORITATIVE: it lives in the shared backend
+ * and is written once, so every partner/device in
  * the household reads the same immutable arm. No per-browser randomisation.
  *
  * Participant identity is device-local and personal: each partner receives
@@ -48,15 +48,18 @@ function uuid() {
 
 /**
  * Read/create the household assignment through the authoritative backend.
- * The SECURITY DEFINER RPC `enroll_household_study` inserts-if-absent under
- * row-level security, so the first call fixes the household arm forever and
+ * The authenticated endpoint inserts-if-absent under a database transaction,
+ * so the first call fixes the household arm forever and
  * every later caller (any partner, any device) reads the same row.
  */
-export async function getOrCreateHouseholdAssignment(supabase, householdId) {
-  const { data, error } = await supabase.rpc("enroll_household_study", {
-    p_household_id: householdId,
+export async function getOrCreateHouseholdAssignment(householdId) {
+  const response = await fetch(`/api/households/${encodeURIComponent(householdId)}/study`, {
+    method: "POST",
+    credentials: "same-origin",
   });
-  if (error) throw new Error(error.message);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload?.error?.message || "Could not enrol household");
+  const data = payload.data;
   return {
     householdStudyId: data.household_study_id,
     arm: data.arm,

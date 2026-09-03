@@ -18,12 +18,12 @@ const ALLOWED_KEYS = new Set([
 ]);
 
 const KNOWN_CLASSES = new Set([
-  "supabase-query-failure",
+  "api-query-failure",
   "realtime-disconnect",
   "realtime-resubscribe",
   "invite-error",
   "write-failure",
-  "rls-denied",
+  "access-denied",
   "rate-limited",
 ]);
 
@@ -37,7 +37,7 @@ function sanitizeEvent(event) {
   }
   // `class` and `context` are the minimum useful signal; drop empty records.
   if (!clean.class || !clean.context) return null;
-  if (!KNOWN_CLASSES.has(clean.class)) clean.class = "supabase-query-failure";
+  if (!KNOWN_CLASSES.has(clean.class)) clean.class = "api-query-failure";
   return clean;
 }
 
@@ -59,12 +59,13 @@ export function createDiagnostics({ sink } = {}) {
       return clean;
     },
 
-    /** True when an error looks like an RLS denial (policy/permission). */
-    isRlsDenial(message) {
+    /** True when an error looks like an authorization denial. */
+    isAccessDenial(message) {
       const text = String(message ?? "").toLowerCase();
       return (
         text.includes("row-level security") ||
         text.includes("42501") ||
+        text.includes("forbidden") ||
         text.includes("permission denied") ||
         text.includes("not a household member")
       );

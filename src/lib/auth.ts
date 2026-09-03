@@ -1,65 +1,69 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { AuthError, Session } from "@supabase/supabase-js";
-import { supabase } from "./supabase";
+import { api, json, type ApiError } from "./api";
 
-type AuthState = {
-  session: Session | null;
-  loading: boolean;
-};
+export type AuthUser = { id: string; email: string; created_at: string };
+export type AuthSession = { user: AuthUser };
 
-export function useAuth(): AuthState & {
-  signOut: () => Promise<{ error: AuthError | null }>;
-} {
-  const [session, setSession] = useState<Session | null>(null);
+type AuthState = { session: AuthSession | null; loading: boolean };
+type AuthResult = { data: { session: AuthSession | null } | null; error: ApiError | null };
+
+const AUTH_CHANGED = "noticed:auth-changed";
+
+async function readSession(): Promise<AuthSession | null> {
+  const result = await api<{ session: AuthSession | null }>("/api/auth/session");
+  return result.session;
+}
+
+export function useAuth(): AuthState & { signOut: () => Promise<{ error: ApiError | null }> } {
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const client = supabase;
-    if (!client) {
-      // The configured-client check is the one-time browser bootstrap.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setLoading(false);
-      return;
-    }
-
     let mounted = true;
-
-    client.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      setSession(data.session);
-      setLoading(false);
-    });
-
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((_event, nextSession) => {
-      if (!mounted) return;
-      setSession(nextSession);
-      setLoading(false);
-    });
-
+    const refresh = () => {
+      readSession()
+        .then((next) => { if (mounted) setSession(next); })
+        .catch(() => { if (mounted) setSession(null); })
+        .finally(() => { if (mounted) setLoading(false); });
+    };
+    refresh();
+    window.addEventListener(AUTH_CHANGED, refresh);
     return () => {
       mounted = false;
-      subscription.unsubscribe();
+      window.removeEventListener(AUTH_CHANGED, refresh);
     };
   }, []);
 
   const signOut = useCallback(async () => {
-    if (!supabase) return { error: null };
-    return supabase.auth.signOut();
+    try {
+      await api<void>("/api/auth/logout", json("POST"));
+      setSession(null);
+      window.dispatchEvent(new Event(AUTH_CHANGED));
+      return { error: null };
+    } catch (error) {
+      return { error: error as ApiError };
+    }
   }, []);
 
   return { session, loading, signOut };
 }
 
-export async function signInWithPassword(email: string, password: string) {
-  if (!supabase) return { error: new Error("Supabase is not configured") };
-  return supabase.auth.signInWithPassword({ email, password });
+async function authenticate(path: string, email: string, password: string): Promise<AuthResult> {
+  try {
+    const data = await api<{ session: AuthSession }>(path, json("POST", { email, password }));
+    window.dispatchEvent(new Event(AUTH_CHANGED));
+    return { data, error: null };
+  } catch (error) {
+    return { data: null, error: error as ApiError };
+  }
 }
 
-export async function signUpWithPassword(email: string, password: string) {
-  if (!supabase) return { error: new Error("Supabase is not configured") };
-  return supabase.auth.signUp({ email, password });
+export function signInWithPassword(email: string, password: string) {
+  return authenticate("/api/auth/login", email, password);
+}
+
+export function signUpWithPassword(email: string, password: string) {
+  return authenticate("/api/auth/register", email, password);
 }
