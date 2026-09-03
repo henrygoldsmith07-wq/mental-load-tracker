@@ -35,7 +35,9 @@ export default function Board({ membership, onSignOut }: Props) {
   // in the household shares one immutable arm; each partner keeps a personal
   // participantStudyId on their device.
   const [studyArmState, setStudyArm] = useState<"insight" | "control" | null>(null);
-  const [studyIdentity, setStudyIdentity] = useState<Record<string, string> | null>(null);
+  // Pseudonymous join keys for research export; kept in a ref so the review
+  // can read them without triggering extra renders.
+  const studyIdentityRef = useRef<Record<string, string> | null>(null);
   useEffect(() => {
     let cancelled = false;
     try {
@@ -57,11 +59,11 @@ export default function Board({ membership, onSignOut }: Props) {
             assignment,
           );
           if (!cancelled) {
-            setStudyArm(assignment.arm);
-            setStudyIdentity({
+            setStudyArm(assignment.arm as "insight" | "control");
+            studyIdentityRef.current = {
               ...assignment,
               ...participant,
-            } as unknown as Record<string, string>);
+            } as unknown as Record<string, string>;
           }
         } catch {
           // Backend unavailable — the review runs without study mode.
@@ -78,7 +80,12 @@ export default function Board({ membership, onSignOut }: Props) {
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
       <HouseholdBar membership={membership} onSignOut={onSignOut} />
-      {membership.role === "owner" && <InvitePanel householdId={membership.household_id} />}
+      {membership.role === "owner" && (
+        <InvitePanel
+          householdId={membership.household_id}
+          householdName={membership.household_name}
+        />
+      )}
       <CaptureBar onCapture={addItem} />
       {offline && (
         <p

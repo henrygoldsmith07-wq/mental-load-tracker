@@ -1000,6 +1000,140 @@ test("the study layer gates claims and exports without content leakage", async (
   }
 });
 
+test("the board is an inbox and the weekly review is the product", async () => {
+  const [captureBar, itemsFeed, board] = await Promise.all([
+    source("src/components/CaptureBar.tsx"),
+    source("src/components/ItemsFeed.tsx"),
+    source("src/components/Board.tsx"),
+  ]);
+
+  // Empty board invites one thing, with no categories up front: inference
+  // lives only in the review layer (weekly.mjs / patterns.mjs).
+  assert.match(captureBar, /Add what you noticed this week/);
+  assert.doesNotMatch(captureBar, /inferCategory|Filed under/);
+  assert.doesNotMatch(itemsFeed, /inferCategory/);
+  assert.match(itemsFeed, /Empty board — add what you noticed this week/);
+
+  // The board names itself as the inbox; the review is the product.
+  assert.match(itemsFeed, /aria-label="Inbox"/);
+  assert.match(
+    itemsFeed,
+    /The board is just the inbox — the weekly review is the product/,
+  );
+
+  // Categories still exist — but only derived in the review, never picked.
+  const weekly = await source("src/lib/weekly.mjs");
+  const patterns = await source("src/lib/patterns.mjs");
+  assert.match(weekly, /inferCategory/);
+  assert.match(patterns, /inferCategory/);
+
+  // The product line is kept, extended with the assignment boundary.
+  const digest = await source("src/components/WeeklyDigest.tsx");
+  assert.match(digest, /No score, no leaderboard/);
+  assert.match(digest, /No\s+assignments, no due dates, no badges/);
+
+  // No assignment / due-date / badge controls anywhere in the capture,
+  // feed, review, or invite surfaces.
+  for (const [name, text] of [
+    ["CaptureBar", captureBar],
+    ["ItemsFeed", itemsFeed],
+    ["WeeklyDigest", digest],
+    ["MonthlyPatterns", await source("src/components/MonthlyPatterns.tsx")],
+    ["InvitePanel", await source("src/components/InvitePanel.tsx")],
+  ]) {
+    assert.doesNotMatch(
+      text,
+      /assign to|assignee|set (a )?due|dueDate|due_date|addBadge|streak|leaderboard(?! — just what showed up)/iu,
+      `${name} must not grow assignment, due-date, or badge controls`,
+    );
+  }
+  void board;
+});
+
+test("capturing means 'this exists', resolving means 'I did this'", async () => {
+  const itemsFeed = await source("src/components/ItemsFeed.tsx");
+
+  assert.match(itemsFeed, /Mark as I did this/);
+  assert.match(itemsFeed, /Marked as I did this/);
+  assert.match(itemsFeed, /this exists/);
+  assert.match(itemsFeed, /did this/);
+  assert.doesNotMatch(itemsFeed, /Mark as done/);
+  assert.doesNotMatch(itemsFeed, /resolved it/);
+});
+
+test("the invitation email explains one link, one household, and expiry", async () => {
+  const invitePanel = await source("src/components/InvitePanel.tsx");
+
+  assert.match(invitePanel, /buildInviteEmail/);
+  assert.match(invitePanel, /One link lets one person join this one household/);
+  assert.match(invitePanel, /expires/);
+  assert.match(invitePanel, /7 days/);
+  assert.match(invitePanel, /stops working once accepted or revoked/);
+  assert.match(invitePanel, /copy-invite-email/);
+  assert.match(invitePanel, /mailto:/);
+  assert.match(invitePanel, /Open in email app/);
+});
+
+test("the quiet forecast names weekday clusters in plain language", async () => {
+  const { findQuietForecast, buildMonthlyReview } = await import(
+    "../src/lib/patterns.mjs"
+  );
+
+  // Fixed clock: Wednesday 2026-08-26. Sundays are 23rd, 16th, 9th, 2nd.
+  const now = new Date("2026-08-26T12:00:00Z");
+  const sundayAt = (daysAgoSunday, hour) => {
+    // 2026-08-23 was a Sunday; step back in whole weeks, then set the hour.
+    const d = new Date(Date.UTC(2026, 7, 23 - daysAgoSunday, hour, 15));
+    return d.toISOString();
+  };
+  const item = (text, created_at) => ({
+    household_id: "h",
+    id: `forecast-${text}-${created_at}`,
+    text,
+    noticed_by: "Alex",
+    noticed_by_color: "#6366f1",
+    created_at,
+  });
+
+  const clustered = [
+    item("Put the bins out", sundayAt(0, 20)),
+    item("Put the bins out", sundayAt(7, 19)),
+    item("Pack the packed lunches", sundayAt(7, 20)),
+    item("Put the bins out", sundayAt(14, 18)),
+    item("Pack the packed lunches", sundayAt(21, 20)),
+    item("Call Marta on Saturday morning", new Date("2026-08-25T10:00:00Z").toISOString()),
+  ];
+  const forecast = findQuietForecast(clustered, now);
+  assert.ok(forecast, "a clear Sunday-evening cluster should forecast");
+  assert.equal(forecast.weekday, "Sunday");
+  assert.match(forecast.sentence, /cluster on Sunday night\./);
+  assert.doesNotMatch(forecast.sentence, /\bscore|points|ranking|assign|must|should\b/iu);
+
+  // Thin evidence stays silent.
+  assert.equal(findQuietForecast(clustered.slice(0, 2), now), null);
+  assert.equal(findQuietForecast([], now), null);
+
+  // An even spread across days is not a cluster.
+  const spread = [0, 1, 2, 3, 4, 5].map((dayOffset) =>
+    item(
+      `Spread item ${dayOffset}`,
+      new Date(now.getTime() - dayOffset * 86_400_000).toISOString(),
+    ),
+  );
+  assert.equal(findQuietForecast(spread, now), null);
+
+  // The monthly review carries the forecast into the product surface.
+  const review = buildMonthlyReview(clustered, now);
+  assert.equal(review.forecast?.weekday, "Sunday");
+
+  // Future-dated captures cannot create a forecast.
+  const future = clustered.map((entry) => ({
+    ...entry,
+    created_at: new Date(now.getTime() + 86_400_000).toISOString(),
+  }));
+  assert.equal(findQuietForecast(future, now), null);
+});
+
 test("study enrolment is household-authoritative with personal participant ids", async () => {
   const { getOrCreateHouseholdAssignment, getParticipantMembership } = await import(
     "../src/lib/studyEnrolment.mjs"

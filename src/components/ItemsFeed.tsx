@@ -2,7 +2,6 @@
 
 import type { Item } from "@/lib/types";
 import { isSameDay, isSameWeek, relativeTime } from "@/lib/date";
-import { inferCategory } from "@/lib/categories.mjs";
 
 type Props = {
   items: Item[];
@@ -44,12 +43,13 @@ function ItemRow({
 }) {
   const pending = Boolean(item.pending);
   const resolved = item.resolved && !pending;
-  const category = inferCategory(item.text);
+  // Two different marks: capturing means "this exists"; resolving means
+  // "I did this". They are never the same button state.
   const stateLabel = pending
     ? "Not saved yet"
     : resolved
-      ? "Mark as not done"
-      : "Mark as done";
+      ? "Marked as I did this — mark as not done"
+      : "Mark as I did this";
 
   return (
     <li
@@ -92,24 +92,23 @@ function ItemRow({
           )}
         </p>
         <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-          {category && (
-            <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-              {category.label}
-            </span>
-          )}
           <span
             className="h-2 w-2 rounded-full"
             style={{ backgroundColor: item.noticed_by_color }}
             aria-hidden="true"
           />
           {item.noticed_by === currentName ? "You" : item.noticed_by} noticed &middot;{" "}
-          {relativeTime(item.created_at)}
-          {resolved && item.resolved_by && (
+          {resolved ? (
             <>
-              {" "}
-              &middot; {item.resolved_by === currentName ? "you" : item.resolved_by} resolved it
+              {item.resolved_by
+                ? `${item.resolved_by === currentName ? "you" : item.resolved_by} did this`
+                : "did this"}{" "}
+              &middot;{" "}
             </>
+          ) : (
+            <>this exists &middot; </>
           )}
+          {relativeTime(item.created_at)}
         </p>
       </div>
     </li>
@@ -119,9 +118,17 @@ function ItemRow({
 export default function ItemsFeed({ items, onResolve, onReopen, currentName }: Props) {
   if (items.length === 0) {
     return (
-      <p className="w-full rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-        Nothing noticed yet — log the first thing you&apos;re holding in your head.
-      </p>
+      <section aria-label="Inbox" className="flex w-full flex-col gap-2">
+        <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
+          Inbox
+        </h2>
+        <p className="w-full rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+          Empty board — add what you noticed this week.
+        </p>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          The board is just the inbox — the weekly review is the product.
+        </p>
+      </section>
     );
   }
 
@@ -133,7 +140,16 @@ export default function ItemsFeed({ items, onResolve, onReopen, currentName }: P
   ];
 
   return (
-    <div className="flex w-full flex-col gap-6">
+    <section aria-label="Inbox" className="flex w-full flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
+          Inbox
+        </h2>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          The board is just the inbox — the weekly review is the product.
+        </p>
+      </div>
+      <div className="flex w-full flex-col gap-6">
       {sections
         .filter(([, list]) => list.length > 0)
         .map(([label, list]) => (
@@ -154,6 +170,7 @@ export default function ItemsFeed({ items, onResolve, onReopen, currentName }: P
             </ul>
           </div>
         ))}
-    </div>
+      </div>
+    </section>
   );
 }

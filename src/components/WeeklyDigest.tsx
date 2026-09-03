@@ -176,7 +176,8 @@ export default function WeeklyDigest({
       )}
 
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        No score, no leaderboard — just what showed up this week.
+        No score, no leaderboard — just what showed up this week. No
+        assignments, no due dates, no badges.
       </p>
     </section>
   );

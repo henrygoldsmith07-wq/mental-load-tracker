@@ -61,14 +61,17 @@ test("two partners coordinate one household while another stays blind to it", as
   await expect(pageB).toHaveURL(/\/board/);
 
   // --- A captures; B sees it (realtime or within the polling fallback) ------
-  await pageA.getByLabel("What did you notice needs doing?").fill(captureText);
+  await pageA.getByLabel("Add what you noticed this week").fill(captureText);
   await pageA.getByRole("button", { name: "Log it" }).click();
   await expect(pageA.getByText(captureText)).toBeVisible();
   await expect(pageB.getByText(captureText)).toBeVisible({ timeout: 25_000 });
 
   // --- B resolves it; the state change is obvious on both sides -------------
-  await pageB.getByRole("button", { name: "Mark as done" }).first().click();
-  await expect(pageA.getByRole("button", { name: "Mark as not done" }).first()).toBeVisible({
+  // Two different marks: capturing means "this exists", resolving means
+  // "I did this".
+  await pageB.getByRole("button", { name: "Mark as I did this" }).first().click();
+  await expect(pageB.getByText("did this").first()).toBeVisible({ timeout: 25_000 });
+  await expect(pageA.getByRole("button", { name: /Marked as I did this/ }).first()).toBeVisible({
     timeout: 25_000,
   });
 

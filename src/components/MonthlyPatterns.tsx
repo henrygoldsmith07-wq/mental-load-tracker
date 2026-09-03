@@ -25,6 +25,7 @@ type MonthlyReview = {
     noticedBy: [string, number][];
   }[];
   upcoming?: { text: string; label: string; daysAhead: number }[];
+  forecast?: { weekday: string; count: number; total: number; sentence: string } | null;
   insights: { id: string; kind: string; sentence: string; starter: string }[];
 };
 
@@ -65,9 +66,10 @@ export default function MonthlyPatterns({ items, review }: Props) {
   );
   const resolved = review ?? computed;
   const upcoming = useMemo(() => findUpcoming(items), [items]);
+  const forecast = resolved.forecast ?? null;
 
   const { themes, recurringOpen, insights } = resolved;
-  if (themes.length === 0 && recurringOpen.length === 0 && upcoming.length === 0) {
+  if (themes.length === 0 && recurringOpen.length === 0 && upcoming.length === 0 && !forecast) {
     return null;
   }
 
@@ -130,6 +132,15 @@ export default function MonthlyPatterns({ items, review }: Props) {
             </li>
           ))}
         </ul>
+      )}
+
+      {forecast && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+            Quiet forecast
+          </p>
+          <p className="text-sm">{forecast.sentence}</p>
+        </div>
       )}
 
       {upcoming.length > 0 && (

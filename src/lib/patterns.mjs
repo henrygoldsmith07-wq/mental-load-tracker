@@ -364,11 +364,112 @@ export function buildInsights(themes, recurringOpen) {
 }
 
 /**
+ * Quiet forecast: when captures cluster on one weekday, name it gently.
+ *
+ * This is the review's soft look-ahead — derived only from when this
+ * household actually noticed things over the last eight weeks, never from
+ * invented deadlines. Language stays plain ("bins and packed lunches cluster
+ * on Sunday night"), with no score, no assignment, and no urgency.
+ *
+ * Silence is preferred to a shaky claim: fewer than four recent notices,
+ * fewer than three on the top day, or under a 40% share all return null.
+ *
+ * @returns {{ weekday: string, count: number, total: number, sentence: string } | null}
+ */
+export const FORECAST_MIN_ITEMS = 4;
+export const FORECAST_MIN_DAY_COUNT = 3;
+export const FORECAST_MIN_SHARE = 0.4;
+export const FORECAST_WEEKS_BACK = 8;
+
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+function shortenExample(text) {
+  const value = String(text ?? "").trim().replace(/\s+/g, " ");
+  if (value.length <= 34) return value;
+  return `${value.slice(0, 34).replace(/\s+\S*$/, "")}…`;
+}
+
+export function findQuietForecast(items, now = new Date()) {
+  const list = Array.isArray(items) ? items : [];
+  const nowMs = now.getTime();
+  const cutoffMs = nowMs - FORECAST_WEEKS_BACK * WEEK_MS;
+  const recent = [];
+  for (const item of list) {
+    if (item?.pending || !item?.created_at) continue;
+    const createdMs = new Date(item.created_at).getTime();
+    if (Number.isNaN(createdMs)) continue;
+    if (createdMs < cutoffMs || createdMs > nowMs) continue;
+    recent.push(item);
+  }
+  if (recent.length < FORECAST_MIN_ITEMS) return null;
+
+  const byDay = [[], [], [], [], [], [], []];
+  for (const item of recent) {
+    byDay[new Date(item.created_at).getDay()].push(item);
+  }
+  let top = 0;
+  for (let day = 1; day < 7; day += 1) {
+    if (byDay[day].length > byDay[top].length) top = day;
+  }
+  const dayItems = byDay[top];
+  const share = dayItems.length / recent.length;
+  if (dayItems.length < FORECAST_MIN_DAY_COUNT || share < FORECAST_MIN_SHARE) {
+    return null;
+  }
+
+  const eveningCount = dayItems.filter(
+    (item) => new Date(item.created_at).getHours() >= 17,
+  ).length;
+  const isEvening = eveningCount / dayItems.length >= 0.5;
+  const weekday = WEEKDAY_NAMES[top];
+
+  const counts = new Map();
+  for (const item of dayItems) {
+    const key = normalizeNoticedText(item.text);
+    if (!key) continue;
+    const entry = counts.get(key) ?? {
+      text: shortenExample(item.text),
+      count: 0,
+    };
+    entry.count += 1;
+    counts.set(key, entry);
+  }
+  const examples = [...counts.values()]
+    .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text))
+    .slice(0, 2)
+    .map((entry) => entry.text.replace(/[.!?,;:]+$/g, ""));
+
+  let sentence;
+  if (examples.length >= 2) {
+    const [first, second] = examples;
+    const head = first.charAt(0).toUpperCase() + first.slice(1);
+    sentence = `${head} and ${second.toLowerCase()} cluster on ${weekday}${isEvening ? " night" : "s"}.`;
+  } else if (examples.length === 1) {
+    const head = examples[0].charAt(0).toUpperCase() + examples[0].slice(1);
+    sentence = `${head} tends to cluster on ${weekday}${isEvening ? " night" : "s"}.`;
+  } else {
+    sentence = `Notices cluster on ${weekday}${isEvening ? " night" : "s"}.`;
+  }
+
+  return { weekday, count: dayItems.length, total: recent.length, sentence };
+}
+
+/**
  * Build the full monthly review shown inside the weekly review panel.
  *
  * @returns {{
  *   themes: Array,
  *   recurringOpen: Array,
+ *   upcoming: Array,
+ *   forecast: { weekday: string, count: number, total: number, sentence: string } | null,
  *   insights: Array,
  * }}
  */
@@ -397,6 +498,7 @@ export function buildMonthlyReview(items, now = new Date()) {
     themes,
     recurringOpen,
     upcoming: findUpcoming(list, now),
+    forecast: findQuietForecast(list, now),
     insights: buildInsights(themes, recurringOpen),
   };
 }

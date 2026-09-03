@@ -64,11 +64,11 @@ test("the board exposes accessible capture and resolution controls", async ({ pa
 
   await expect(page).toHaveURL(/\/board/);
 
-  const captureInput = page.getByLabel("What did you notice needs doing?");
+  const captureInput = page.getByLabel("Add what you noticed this week");
   await expect(captureInput).toBeVisible();
   await captureInput.fill("Accessibility probe item");
   await page.getByRole("button", { name: "Log it" }).click();
   await expect(page.getByText("Accessibility probe item")).toBeVisible();
 
-  await expect(page.getByRole("button", { name: "Mark as done" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mark as I did this" }).first()).toBeVisible();
 });

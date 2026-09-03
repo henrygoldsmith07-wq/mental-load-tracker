@@ -10,7 +10,38 @@ import type { HouseholdInvitation } from "@/lib/types";
 
 type Props = {
   householdId: string;
+  householdName?: string;
 };
+
+/**
+ * One link, one household: the email draft explains what the link grants
+ * and when it stops working, so expiry is never a surprise.
+ */
+export function buildInviteEmail(
+  inviteUrl: string,
+  expiresAt: string | null,
+  householdName?: string,
+) {
+  const expiry = expiresAt ? new Date(expiresAt) : null;
+  const dateLabel =
+    expiry && !Number.isNaN(expiry.getTime())
+      ? expiry.toLocaleDateString(undefined, {
+          weekday: "long",
+          month: "long",
+          day: "numeric",
+        })
+      : "7 days after it was created";
+  const household = householdName ? ` “${householdName}”` : "";
+  const subject = `Join our${household} household on Noticed`;
+  const body = [
+    `One link, one household: this invite lets one person join${household} on Noticed with their own account.`,
+    "",
+    inviteUrl,
+    "",
+    `It expires ${dateLabel} (7 days after creation), and stops working once accepted or revoked — after that, just create a new link here.`,
+  ].join("\n");
+  return { subject, body };
+}
 
 function invitationStatus(invitation: HouseholdInvitation) {
   if (invitation.revoked_at) return "Revoked";
@@ -19,11 +50,13 @@ function invitationStatus(invitation: HouseholdInvitation) {
   return "Active";
 }
 
-export default function InvitePanel({ householdId }: Props) {
+export default function InvitePanel({ householdId, householdName }: Props) {
   const [open, setOpen] = useState(false);
   const [invitations, setInvitations] = useState<HouseholdInvitation[]>([]);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [inviteExpiresAt, setInviteExpiresAt] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [emailCopied, setEmailCopied] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const panelId = useId();
@@ -56,6 +89,7 @@ export default function InvitePanel({ householdId }: Props) {
     // after hydration.
     const url = `${window.location.origin}/#invite=${encodeURIComponent(result.data.token)}`;
     setInviteUrl(url);
+    setInviteExpiresAt(result.data.expiresAt ?? null);
     await loadInvitations();
   }
 
@@ -64,6 +98,14 @@ export default function InvitePanel({ householdId }: Props) {
     await navigator.clipboard.writeText(inviteUrl);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function copyInviteEmail() {
+    if (!inviteUrl) return;
+    const { subject, body } = buildInviteEmail(inviteUrl, inviteExpiresAt, householdName);
+    await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
+    setEmailCopied(true);
+    window.setTimeout(() => setEmailCopied(false), 2000);
   }
 
   async function revoke(invitationId: string) {
@@ -95,8 +137,9 @@ export default function InvitePanel({ householdId }: Props) {
       {open && (
         <div id={panelId} className="mt-4 flex flex-col gap-4 text-sm">
           <p className="text-zinc-600 dark:text-zinc-400">
-            The link grants one authenticated account access as a member. It
-            expires after 7 days and can be revoked here.
+            One link lets one person join this one household as a member. It
+            expires 7 days after creation and can be revoked here — the email
+            draft below explains the expiry.
           </p>
           <button
             type="button"
@@ -128,6 +171,43 @@ export default function InvitePanel({ householdId }: Props) {
                 >
                   {copied ? "Copied" : "Copy"}
                 </button>
+              </div>
+              <div className="flex flex-col gap-2 rounded-md bg-zinc-50 p-3 dark:bg-zinc-900">
+                <p className="font-medium">Send it by email</p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  One link lets one person join this one household. It expires{" "}
+                  {inviteExpiresAt
+                    ? `on ${new Date(inviteExpiresAt).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}`
+                    : "7 days after creation"}{" "}
+                  and stops working once accepted or revoked.
+                </p>
+                <label htmlFor="invite-email" className="sr-only">
+                  Invitation email
+                </label>
+                <textarea
+                  id="invite-email"
+                  value={`Subject: ${buildInviteEmail(inviteUrl, inviteExpiresAt, householdName).subject}\n\n${buildInviteEmail(inviteUrl, inviteExpiresAt, householdName).body}`}
+                  readOnly
+                  rows={7}
+                  className="w-full rounded-md border border-zinc-300 bg-transparent px-3 py-2 font-mono text-xs dark:border-zinc-700"
+                  data-testid="invite-email"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={copyInviteEmail}
+                    className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:focus-visible:outline-zinc-100"
+                    data-testid="copy-invite-email"
+                  >
+                    {emailCopied ? "Copied" : "Copy email"}
+                  </button>
+                  <a
+                    href={`mailto:?subject=${encodeURIComponent(buildInviteEmail(inviteUrl, inviteExpiresAt, householdName).subject)}&body=${encodeURIComponent(buildInviteEmail(inviteUrl, inviteExpiresAt, householdName).body)}`}
+                    className="inline-flex min-h-11 items-center rounded-md border border-zinc-300 px-3 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:focus-visible:outline-zinc-100"
+                  >
+                    Open in email app
+                  </a>
+                </div>
               </div>
             </div>
           )}
