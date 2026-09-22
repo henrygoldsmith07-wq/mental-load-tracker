@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApiError } from "./api";
 import type { Membership } from "./types";
 
@@ -14,8 +14,10 @@ export function useCurrentMembership(
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
+  const requestGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
+    const generation = ++requestGeneration.current;
     if (!enabled) {
       setLoading(false);
       return;
@@ -23,10 +25,12 @@ export function useCurrentMembership(
     const query = preferredHouseholdId ? `?householdId=${encodeURIComponent(preferredHouseholdId)}` : "";
     try {
       const rows = await api<Membership[]>(`/api/memberships${query}`);
+      if (generation !== requestGeneration.current) return;
       setMembership(rows[0] ?? null);
       setError(null);
       setErrorStatus(null);
     } catch (requestError) {
+      if (generation !== requestGeneration.current) return;
       const typed = requestError as ApiError;
       // A transient polling failure must not erase a membership that was
       // already verified. Only explicit auth/access responses invalidate it.
@@ -36,12 +40,15 @@ export function useCurrentMembership(
       setError(typed.message || "Could not load membership");
       setErrorStatus(typed.status ?? null);
     } finally {
-      setLoading(false);
+      if (generation === requestGeneration.current) {
+        setLoading(false);
+      }
     }
   }, [enabled, preferredHouseholdId]);
 
   useEffect(() => {
     if (!enabled) {
+      requestGeneration.current += 1;
       // A signed-out screen must not retain another account's household.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setMembership(null);
