@@ -37,6 +37,7 @@ export default function Board({
     actionError,
     mutatingItemIds,
     offline,
+    durabilityLimited,
     unsavedCount,
     addItem,
     resolveItem,
@@ -152,6 +153,15 @@ export default function Board({
         >
           {unsavedCount}{" "}
           {unsavedCount === 1 ? "capture is" : "captures are"} waiting to sync.
+        </p>
+      )}
+      {unsavedCount > 0 && durabilityLimited && (
+        <p
+          role="alert"
+          className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+        >
+          Your browser could not store the full waiting queue. Keep this tab
+          open until it syncs; reloading could lose unsynced captures.
         </p>
       )}
       {captureError && (
