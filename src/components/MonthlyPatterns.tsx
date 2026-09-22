@@ -28,7 +28,10 @@ type MonthlyReview = {
     bounced: boolean;
     firstSeen?: string;
     weeksBack?: number;
-    noticedBy: [string, number, string | null?, string?][];
+    noticedBy: (
+      | [string, number]
+      | [string, number, string | null, string]
+    )[];
   }[];
   upcoming?: { text: string; label: string; daysAhead: number }[];
   forecast?: { weekday: string; count: number; total: number; sentence: string } | null;
