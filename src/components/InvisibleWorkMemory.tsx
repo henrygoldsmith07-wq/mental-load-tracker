@@ -139,7 +139,10 @@ export default function InvisibleWorkMemory({
   onReviewChange,
 }: Props) {
   const patterns = useMemo(() => detectRecurringWork(items), [items]);
-  const actual = useMemo(() => handledByOtherThisWeek(items, currentName), [currentName, items]);
+  const actual = useMemo(
+    () => handledByOtherThisWeek(items, userId, currentName),
+    [currentName, items, userId],
+  );
   const [guess, setGuess] = useState("");
   const [result, setResult] = useState<RecallResult | null>(null);
   const [hydratedReview, setHydratedReview] = useState(false);
