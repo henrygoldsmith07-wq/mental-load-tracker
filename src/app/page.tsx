@@ -11,7 +11,12 @@ import { useCurrentMembership } from "@/lib/membership";
 export default function Home() {
   const router = useRouter();
   const { session, loading: authLoading } = useAuth();
-  const { membership, loading: membershipLoading } = useCurrentMembership();
+  const {
+    membership,
+    loading: membershipLoading,
+    error: membershipError,
+    refresh: refreshMembership,
+  } = useCurrentMembership();
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [urlLoaded, setUrlLoaded] = useState(false);
 
@@ -48,6 +53,19 @@ export default function Home() {
         <Brand />
         {!session ? (
           <AuthForm hasInvitation={Boolean(inviteToken)} />
+        ) : membershipError && !membership ? (
+          <div className="flex w-full flex-col items-center gap-3 rounded-xl border border-zinc-200 bg-white p-6 text-center dark:border-zinc-800 dark:bg-zinc-950">
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+              Noticed could not check whether this account already belongs to a household.
+            </p>
+            <button
+              type="button"
+              onClick={() => void refreshMembership()}
+              className="min-h-11 rounded-md border border-zinc-300 px-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:focus-visible:outline-zinc-100"
+            >
+              Try again
+            </button>
+          </div>
         ) : (
           <OnboardingForm
             initialInvitationToken={inviteToken}
