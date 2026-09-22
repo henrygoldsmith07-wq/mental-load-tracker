@@ -24,7 +24,7 @@ export default function BoardPage() {
     loading: membershipLoading,
     error: membershipError,
     refresh: refreshMembership,
-  } = useCurrentMembership(preferredHouseholdId);
+  } = useCurrentMembership(preferredHouseholdId, Boolean(session));
 
   useEffect(() => {
     const householdId = new URLSearchParams(window.location.search).get("household");
