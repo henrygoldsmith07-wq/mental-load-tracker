@@ -46,8 +46,9 @@ test("offline captures survive reloads and corrupt queues fail closed", () => {
 test("offline capture recovery retries without a network transition", async () => {
   const items = await fs.readFile(path.join(appRoot, "src/lib/items.ts"), "utf8");
 
-  assert.match(items, /savePendingWrites\(window\.localStorage/);
-  assert.match(items, /loadPendingWrites\(window\.localStorage/);
+  assert.match(items, /const storage = browserStorage\(\)/);
+  assert.match(items, /savePendingWrites\(storage, storageKey, next\)/);
+  assert.match(items, /loadPendingWrites\(storage, storageKey\)/);
   assert.match(items, /window\.setInterval\(sync, POLL_INTERVAL_MS\)/);
   assert.match(items, /if \(pendingRef\.current\.length\) void flushPendingWrites\(\)/);
   assert.match(items, /flushingRef/);
