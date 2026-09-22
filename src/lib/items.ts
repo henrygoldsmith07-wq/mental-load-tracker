@@ -27,6 +27,8 @@ export function useHouseholdItems(membership: Membership | null) {
   const [pendingWrites, setPendingWrites] = useState<PendingWrite[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [mutatingItemIds, setMutatingItemIds] = useState<Set<string>>(() => new Set());
   const [offline, setOffline] = useState(false);
   const [confirmedNonces, setConfirmedNonces] = useState<Set<string>>(() => new Set());
   const householdId = membership?.household_id ?? null;
@@ -200,20 +202,43 @@ export function useHouseholdItems(membership: Membership | null) {
   }, [confirmNonce, householdId, membership?.color, membership?.display_name, refresh, setPending]);
 
   const setResolved = useCallback(async (id: string, resolved: boolean) => {
-    if (id.startsWith("pending:")) return;
+    if (id.startsWith("pending:") || mutatingItemIds.has(id)) return;
+
+    setActionError(null);
+    setMutatingItemIds((previous) => new Set(previous).add(id));
     try {
-      await api<Item>(`/api/items/${id}/resolved`, json("PATCH", { resolved }));
-      setError(null);
+      const updated = await api<Item>(
+        `/api/items/${id}/resolved`,
+        json("PATCH", { resolved }),
+      );
+      setServerItems((previous) =>
+        previous.map((item) => (item.id === id ? updated : item)),
+      );
     } catch (requestError) {
       const typed = requestError as ApiError;
       diagnostics.record({ class: "write-failure", context: "items:resolve", outcome: "error", code: typed.code });
-      setError(typed.message);
+      setActionError(typed.message);
+    } finally {
+      setMutatingItemIds((previous) => {
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+      // Reconcile in the background in case a response was lost after the
+      // server committed the change, or another household member changed it.
+      void refresh();
     }
-    await refresh();
-  }, [refresh]);
+  }, [mutatingItemIds, refresh]);
 
   return {
-    items, loading, error, offline, unsavedCount: pendingWrites.length, addItem,
+    items,
+    loading,
+    error,
+    actionError,
+    mutatingItemIds,
+    offline,
+    unsavedCount: pendingWrites.length,
+    addItem,
     resolveItem: (id: string) => setResolved(id, true),
     reopenItem: (id: string) => setResolved(id, false),
   };
