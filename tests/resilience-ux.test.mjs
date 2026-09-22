@@ -134,3 +134,36 @@ test("the board warns when unsynced captures are not reload-safe", async () => {
   assert.match(board, /could not store the full waiting queue/);
   assert.match(board, /reloading could lose unsynced captures/);
 });
+
+
+test("session and membership transport failures stay retryable instead of changing identity", async () => {
+  const [auth, membership, home, boardPage] = await Promise.all([
+    source("src/lib/auth.ts"),
+    source("src/lib/membership.ts"),
+    source("src/app/page.tsx"),
+    source("src/app/board/page.tsx"),
+  ]);
+
+  assert.match(auth, /Preserve the last verified session/);
+  assert.match(auth, /error: string \| null/);
+  assert.match(auth, /refresh: \(\) => Promise<void>/);
+  assert.doesNotMatch(auth, /\.catch\(\(\) => \{ if \(mounted\) setSession\(null\)/);
+
+  assert.match(membership, /transient polling failure must not erase a membership/);
+  assert.match(membership, /if \(!enabled\)/);
+  assert.match(membership, /setMembership\(null\)/);
+  assert.match(home, /useCurrentMembership\(null, Boolean\(session\)\)/);
+  assert.match(boardPage, /useCurrentMembership\(preferredHouseholdId, Boolean\(session\)\)/);
+  assert.match(home, /could not verify your session right now/);
+  assert.match(boardPage, /could not verify your session right now/);
+});
+
+test("client API calls have a bounded timeout", async () => {
+  const api = await source("src/lib/api.ts");
+
+  assert.match(api, /API_TIMEOUT_MS = 15_000/);
+  assert.match(api, /new AbortController\(\)/);
+  assert.match(api, /controller\.abort\(\)/);
+  assert.match(api, /Request timed out/);
+  assert.match(api, /clearTimeout\(timeout\)/);
+});
