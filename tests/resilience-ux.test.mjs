@@ -167,3 +167,33 @@ test("client API calls have a bounded timeout", async () => {
   assert.match(api, /Request timed out/);
   assert.match(api, /clearTimeout\(timeout\)/);
 });
+
+
+test("membership 401s revalidate auth once without looping through outages", async () => {
+  const [membership, home, boardPage] = await Promise.all([
+    source("src/lib/membership.ts"),
+    source("src/app/page.tsx"),
+    source("src/app/board/page.tsx"),
+  ]);
+
+  assert.match(membership, /errorStatus/);
+  assert.match(membership, /setErrorStatus\(typed\.status \?\? null\)/);
+  assert.match(home, /membershipErrorStatus === 401/);
+  assert.match(boardPage, /membershipErrorStatus === 401/);
+  assert.match(home, /&&\s*!authError/);
+  assert.match(boardPage, /&& !authError/);
+  assert.match(home, /void refreshAuth\(\)/);
+  assert.match(boardPage, /void refreshAuth\(\)/);
+});
+
+test("signed-out membership state is cleared before another account can reuse the hook", async () => {
+  const membership = await source("src/lib/membership.ts");
+
+  const disabledBranch = membership.slice(
+    membership.indexOf("if (!enabled)"),
+    membership.indexOf("void refresh();"),
+  );
+  assert.match(disabledBranch, /setMembership\(null\)/);
+  assert.match(disabledBranch, /setError\(null\)/);
+  assert.match(disabledBranch, /setErrorStatus\(null\)/);
+});
