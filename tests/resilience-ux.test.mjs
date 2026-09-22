@@ -214,3 +214,19 @@ test("stale auth and membership responses cannot overwrite newer identity state"
   assert.match(auth, /requestGeneration\.current \+= 1;\s*setSession\(null\)/);
   assert.match(membership, /requestGeneration\.current \+= 1;[\s\S]*setMembership\(null\)/);
 });
+
+
+test("blocked browser storage cannot crash capture or review hydration", async () => {
+  const [items, pulse] = await Promise.all([
+    source("src/lib/items.ts"),
+    source("src/components/ReviewPulse.tsx"),
+  ]);
+
+  assert.match(items, /function browserStorage\(\)/);
+  assert.match(items, /return window\.localStorage/);
+  assert.match(items, /catch \{\s*return null;/);
+  assert.match(items, /const storage = browserStorage\(\)/);
+  assert.match(pulse, /const storage = window\.localStorage/);
+  assert.match(pulse, /optional pulse stays hidden/);
+  assert.match(pulse, /setDismissed\(true\)/);
+});
