@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api } from "./api";
+import { api, type ApiError } from "./api";
 import type { Membership } from "./types";
 
 const MEMBERSHIP_REFRESH_MS = 10_000;
@@ -18,8 +18,13 @@ export function useCurrentMembership(preferredHouseholdId: string | null = null)
       setMembership(rows[0] ?? null);
       setError(null);
     } catch (requestError) {
-      setMembership(null);
-      setError(requestError instanceof Error ? requestError.message : "Could not load membership");
+      const typed = requestError as ApiError;
+      // A transient polling failure must not erase a membership that was
+      // already verified. Only explicit auth/access responses invalidate it.
+      if (typed.status === 401 || typed.status === 403 || typed.status === 404) {
+        setMembership(null);
+      }
+      setError(typed.message || "Could not load membership");
     } finally {
       setLoading(false);
     }
