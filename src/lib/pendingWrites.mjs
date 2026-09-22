@@ -1,6 +1,6 @@
 // @ts-check
 
-const MAX_PENDING_WRITES = 100;
+export const MAX_PENDING_WRITES = 100;
 
 /**
  * @typedef {{
@@ -70,7 +70,7 @@ export function loadPendingWrites(storage, key) {
       return [];
     }
 
-    const valid = parsed.filter(isPendingWrite).slice(-MAX_PENDING_WRITES);
+    const valid = parsed.filter(isPendingWrite).slice(0, MAX_PENDING_WRITES);
     if (valid.length !== parsed.length) {
       if (valid.length) {
         storage.setItem(key, JSON.stringify(valid));
@@ -99,13 +99,13 @@ export function loadPendingWrites(storage, key) {
  */
 export function savePendingWrites(storage, key, entries) {
   try {
-    const bounded = entries.slice(-MAX_PENDING_WRITES);
+    const bounded = entries.slice(0, MAX_PENDING_WRITES);
     if (bounded.length === 0) {
       storage.removeItem(key);
     } else {
       storage.setItem(key, JSON.stringify(bounded));
     }
-    return true;
+    return bounded.length === entries.length;
   } catch {
     return false;
   }
