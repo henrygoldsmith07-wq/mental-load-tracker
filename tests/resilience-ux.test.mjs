@@ -230,3 +230,19 @@ test("blocked browser storage cannot crash capture or review hydration", async (
   assert.match(pulse, /optional pulse stays hidden/);
   assert.match(pulse, /setDismissed\(true\)/);
 });
+
+
+test("invitation actions are single-flight and recover cleanly from UI failures", async () => {
+  const invite = await source("src/components/InvitePanel.tsx");
+
+  assert.match(invite, /if \(loading\) return/);
+  assert.match(invite, /aria-busy=\{loading\}/);
+  assert.match(invite, /revokingId/);
+  assert.match(invite, /if \(revokingId\) return/);
+  assert.match(invite, /disabled=\{revokingId !== null\}/);
+  assert.match(invite, /Revoking…/);
+
+  assert.match(invite, /setInvitations\(result\.data\);\s*setError\(null\)/);
+  assert.match(invite, /Could not copy the invitation link/);
+  assert.match(invite, /Could not copy the invitation email/);
+});
