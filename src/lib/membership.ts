@@ -42,9 +42,7 @@ export function useCurrentMembership(
       // A signed-out screen must not retain another account's household.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setMembership(null);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setError(null);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setLoading(false);
       return;
     }
