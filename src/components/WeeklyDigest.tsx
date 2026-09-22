@@ -53,10 +53,14 @@ function StatBlock({ label, value }: { label: string; value: number }) {
 export default function WeeklyDigest({
   items,
   currentName,
+  householdId,
+  userId,
   studyArm = null,
 }: {
   items: Item[];
   currentName?: string;
+  householdId: string;
+  userId: string;
   studyArm?: "insight" | "control" | null;
 }) {
   const summary = summarizeWeek(items);
@@ -158,7 +162,12 @@ export default function WeeklyDigest({
         </div>
       )}
 
-      <ReviewPulse quiz={quiz} onPendingChange={setPulsePending} />
+      <ReviewPulse
+        quiz={quiz}
+        onPendingChange={setPulsePending}
+        householdId={householdId}
+        userId={userId}
+      />
 
       {/* Control arm receives the identical measurement battery and factual
           recap, but never the insight layer (patterns/starters/horizon). */}
