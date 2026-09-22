@@ -54,8 +54,13 @@ export default function Board({
     [items],
   );
   const handledByPartner = useMemo(
-    () => handledByOtherThisWeek(confirmedItems, membership.display_name),
-    [confirmedItems, membership.display_name],
+    () =>
+      handledByOtherThisWeek(
+        confirmedItems,
+        membership.user_id,
+        membership.display_name,
+      ),
+    [confirmedItems, membership.display_name, membership.user_id],
   );
   const hiddenItemIds = useMemo(
     () => (memoryRevealed ? [] : handledByPartner.map((item) => item.id)),
@@ -188,6 +193,7 @@ export default function Board({
         <WeeklyDigest
           items={confirmedItems}
           currentName={membership.display_name}
+          currentUserId={membership.user_id}
           householdId={membership.household_id}
           userId={membership.user_id}
           studyArm={studyArmState}
