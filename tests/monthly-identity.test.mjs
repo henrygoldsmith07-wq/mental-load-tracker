@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  balanceFromShares,
   buildMonthlyReview,
   makeAwarenessQuestion,
 } from "../src/lib/patterns.mjs";
@@ -106,4 +107,11 @@ test("awareness questions exclude only the reviewer id when names match", () => 
   const question = makeAwarenessQuestion(review, "Alex", "user-a");
   assert.equal(question?.type, "recurring-partner");
   assert.equal(question?.correctId, "School forms");
+});
+
+
+test("balance treats an even three-person split as fully shared", () => {
+  assert.equal(balanceFromShares(1 / 3, 3), 1);
+  assert.equal(balanceFromShares(1 / 2, 2), 1);
+  assert.equal(balanceFromShares(1, 3), 0);
 });
