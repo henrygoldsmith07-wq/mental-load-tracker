@@ -41,6 +41,7 @@ export function useHouseholdItems(membership: Membership | null) {
   );
   const pendingRef = useRef<PendingWrite[]>([]);
   const flushingRef = useRef(false);
+  const mutatingRef = useRef(new Set<string>());
 
   const setPending = useCallback(
     (next: PendingWrite[]) => {
@@ -202,8 +203,9 @@ export function useHouseholdItems(membership: Membership | null) {
   }, [confirmNonce, householdId, membership?.color, membership?.display_name, refresh, setPending]);
 
   const setResolved = useCallback(async (id: string, resolved: boolean) => {
-    if (id.startsWith("pending:") || mutatingItemIds.has(id)) return;
+    if (id.startsWith("pending:") || mutatingRef.current.has(id)) return;
 
+    mutatingRef.current.add(id);
     setActionError(null);
     setMutatingItemIds((previous) => new Set(previous).add(id));
     try {
@@ -219,6 +221,7 @@ export function useHouseholdItems(membership: Membership | null) {
       diagnostics.record({ class: "write-failure", context: "items:resolve", outcome: "error", code: typed.code });
       setActionError(typed.message);
     } finally {
+      mutatingRef.current.delete(id);
       setMutatingItemIds((previous) => {
         const next = new Set(previous);
         next.delete(id);
@@ -228,7 +231,7 @@ export function useHouseholdItems(membership: Membership | null) {
       // server committed the change, or another household member changed it.
       void refresh();
     }
-  }, [mutatingItemIds, refresh]);
+  }, [refresh]);
 
   return {
     items,
