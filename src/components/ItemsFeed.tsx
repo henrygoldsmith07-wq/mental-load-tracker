@@ -9,6 +9,7 @@ type Props = {
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
   currentName: string;
+  mutatingItemIds?: ReadonlySet<string>;
 };
 
 function groupItems(items: Item[]) {
@@ -36,11 +37,13 @@ function ItemRow({
   onResolve,
   onReopen,
   currentName,
+  saving,
 }: {
   item: Item;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
   currentName: string;
+  saving: boolean;
 }) {
   const pending = Boolean(item.pending);
   const resolved = item.resolved && !pending;
@@ -48,9 +51,11 @@ function ItemRow({
   // "I did this". They are never the same button state.
   const stateLabel = pending
     ? "Not saved yet"
-    : resolved
-      ? "Marked as I did this — mark as not done"
-      : "Mark as I did this";
+    : saving
+      ? "Saving change"
+      : resolved
+        ? "Marked as I did this — mark as not done"
+        : "Mark as I did this";
 
   return (
     <li
@@ -63,9 +68,10 @@ function ItemRow({
       <button
         type="button"
         onClick={() => !pending && (item.resolved ? onReopen(item.id) : onResolve(item.id))}
-        disabled={pending}
+        disabled={pending || saving}
         aria-label={stateLabel}
         aria-pressed={resolved}
+        aria-busy={saving}
         className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
           resolved
             ? "bg-zinc-900 dark:bg-zinc-100"
@@ -110,13 +116,25 @@ function ItemRow({
             <>this exists &middot; </>
           )}
           {relativeTime(item.created_at)}
+          {saving && (
+            <span className="font-medium text-zinc-700 dark:text-zinc-300">
+              · saving…
+            </span>
+          )}
         </p>
       </div>
     </li>
   );
 }
 
-export default function ItemsFeed({ items, hiddenCount = 0, onResolve, onReopen, currentName }: Props) {
+export default function ItemsFeed({
+  items,
+  hiddenCount = 0,
+  onResolve,
+  onReopen,
+  currentName,
+  mutatingItemIds = new Set<string>(),
+}: Props) {
   const hiddenNotice = hiddenCount > 0 ? (
     <div className="rounded-xl border border-dashed border-emerald-300 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
       {hiddenCount} handled {hiddenCount === 1 ? "moment is" : "moments are"} tucked behind this week&apos;s memory check. Answer above to see the record.
@@ -173,6 +191,7 @@ export default function ItemsFeed({ items, hiddenCount = 0, onResolve, onReopen,
                   onResolve={onResolve}
                   onReopen={onReopen}
                   currentName={currentName}
+                  saving={mutatingItemIds.has(item.id)}
                 />
               ))}
             </ul>
