@@ -13,7 +13,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     upstreamSignal?.addEventListener("abort", forwardAbort, { once: true });
   }
 
-  const timeout = globalThis.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  let timedOut = false;
+  const timeout = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, API_TIMEOUT_MS);
 
   try {
     const response = await fetch(path, {
@@ -42,12 +46,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const payload = await response.json() as { data: T };
     return payload.data;
   } catch (requestError) {
-    if (
-      controller.signal.aborted &&
-      !upstreamSignal?.aborted &&
-      requestError instanceof Error &&
-      requestError.name === "AbortError"
-    ) {
+    if (timedOut && !upstreamSignal?.aborted) {
       throw new Error("Request timed out") as ApiError;
     }
     throw requestError;
