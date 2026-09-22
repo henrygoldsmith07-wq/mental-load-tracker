@@ -1,92 +1,10 @@
 import { useMemo, useState } from "react";
 import type { Item } from "@/lib/types";
-import { isSameWeek } from "@/lib/date";
+import { buildWeeklyPersonStats } from "@/lib/personStats.mjs";
 import { summarizeWeek } from "@/lib/weekly.mjs";
 import { buildMonthlyReview, makeAwarenessQuestion } from "@/lib/patterns.mjs";
 import MonthlyPatterns from "@/components/MonthlyPatterns";
 import ReviewPulse, { type AwarenessQuiz } from "@/components/ReviewPulse";
-
-type PersonStats = {
-  key: string;
-  userId: string | null;
-  name: string;
-  color: string;
-  noticed: number;
-  resolved: number;
-};
-
-export function buildStats(items: Item[]): PersonStats[] {
-  const now = new Date();
-  const byIdentity = new Map<string, PersonStats>();
-  const identityByUserId = new Map<string, { name: string; color: string; createdAt: number }>();
-
-  for (const item of items) {
-    if (!item.created_by) continue;
-    const createdAt = new Date(item.created_at).getTime();
-    const existing = identityByUserId.get(item.created_by);
-    if (!existing || createdAt >= existing.createdAt) {
-      identityByUserId.set(item.created_by, {
-        name: item.noticed_by,
-        color: item.noticed_by_color,
-        createdAt,
-      });
-    }
-  }
-
-  function ensure(
-    key: string,
-    userId: string | null,
-    name: string,
-    color: string,
-  ): PersonStats {
-    const existing = byIdentity.get(key);
-    if (existing) return existing;
-    const created: PersonStats = {
-      key,
-      userId,
-      name,
-      color,
-      noticed: 0,
-      resolved: 0,
-    };
-    byIdentity.set(key, created);
-    return created;
-  }
-
-  for (const item of items) {
-    if (isSameWeek(new Date(item.created_at), now)) {
-      const key = item.created_by ? `user:${item.created_by}` : `legacy:${item.noticed_by}`;
-      ensure(
-        key,
-        item.created_by,
-        item.noticed_by,
-        item.noticed_by_color,
-      ).noticed += 1;
-    }
-
-    if (item.resolved && item.resolved_at && isSameWeek(new Date(item.resolved_at), now)) {
-      const resolverId = item.resolved_by_user_id;
-      const resolverName = item.resolved_by ?? item.noticed_by;
-      const identity = resolverId ? identityByUserId.get(resolverId) : null;
-      const resolverColor =
-        identity?.color ??
-        (resolverId && resolverId === item.created_by
-          ? item.noticed_by_color
-          : "#71717a");
-      const key = resolverId ? `user:${resolverId}` : `legacy:${resolverName}`;
-      ensure(
-        key,
-        resolverId,
-        identity?.name ?? resolverName,
-        resolverColor,
-      ).resolved += 1;
-    }
-  }
-
-  return Array.from(byIdentity.values()).sort(
-    (a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key),
-  );
-}
 
 const WEEK_LABELS = ["Noticed", "Resolved", "Recurring", "Still open"] as const;
 
@@ -128,7 +46,7 @@ export default function WeeklyDigest({
     return null;
   }
 
-  const stats = buildStats(items);
+  const stats = buildWeeklyPersonStats(items);
   const counts = [
     summary.noticed,
     summary.resolved,
