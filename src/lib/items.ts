@@ -27,6 +27,7 @@ export function useHouseholdItems(membership: Membership | null) {
   const [pendingWrites, setPendingWrites] = useState<PendingWrite[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [captureError, setCaptureError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [mutatingItemIds, setMutatingItemIds] = useState<Set<string>>(() => new Set());
   const [offline, setOffline] = useState(false);
@@ -105,7 +106,7 @@ export function useHouseholdItems(membership: Membership | null) {
           );
         } catch (requestError) {
           const typed = requestError as ApiError;
-          if (isRetryableWriteError(typed.message)) {
+          if (isRetryableWriteError(typed.message, typed.status)) {
             setOffline(true);
             break;
           }
@@ -114,7 +115,7 @@ export function useHouseholdItems(membership: Membership | null) {
           setPending(
             pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
           );
-          setError(typed.message);
+          setCaptureError(typed.message);
         }
       }
 
@@ -173,9 +174,10 @@ export function useHouseholdItems(membership: Membership | null) {
   }, [flushPendingWrites, householdId, refresh]);
 
   const addItem = useCallback(async (text: string) => {
-    if (!householdId) return;
+    if (!householdId) return false;
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
+    setCaptureError(null);
     const nonce = crypto.randomUUID();
     const entry: PendingWrite = {
       nonce,
@@ -190,15 +192,17 @@ export function useHouseholdItems(membership: Membership | null) {
       confirmNonce(nonce);
       setPending(pendingRef.current.filter((candidate) => candidate.nonce !== nonce));
       await refresh();
+      return true;
     } catch (requestError) {
       const typed = requestError as ApiError;
-      diagnostics.record({ class: "write-failure", context: "items:create", outcome: isRetryableWriteError(typed.message) ? "queued" : "rejected", code: typed.code });
-      if (isRetryableWriteError(typed.message)) {
+      diagnostics.record({ class: "write-failure", context: "items:create", outcome: isRetryableWriteError(typed.message, typed.status) ? "queued" : "rejected", code: typed.code });
+      if (isRetryableWriteError(typed.message, typed.status)) {
         setOffline(true);
-        return;
+        return true;
       }
       setPending(pendingRef.current.filter((candidate) => candidate.nonce !== nonce));
-      setError(typed.message);
+      setCaptureError(typed.message);
+      return false;
     }
   }, [confirmNonce, householdId, membership?.color, membership?.display_name, refresh, setPending]);
 
@@ -237,6 +241,7 @@ export function useHouseholdItems(membership: Membership | null) {
     items,
     loading,
     error,
+    captureError,
     actionError,
     mutatingItemIds,
     offline,
