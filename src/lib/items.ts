@@ -124,12 +124,16 @@ export function useHouseholdItems(membership: Membership | null) {
   useEffect(() => {
     if (!storageKey) {
       pendingRef.current = [];
+      // Storage recovery necessarily happens after hydration.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPendingWrites([]);
       return;
     }
 
     const restored = loadPendingWrites(window.localStorage, storageKey) as PendingWrite[];
     pendingRef.current = restored;
+    // Storage recovery necessarily happens after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPendingWrites(restored);
     if (restored.length) void flushPendingWrites();
   }, [flushPendingWrites, storageKey]);
