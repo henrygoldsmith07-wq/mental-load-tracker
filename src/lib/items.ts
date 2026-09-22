@@ -137,9 +137,7 @@ export function useHouseholdItems(membership: Membership | null) {
     if (!storageKey) {
       pendingRef.current = [];
       // Storage recovery necessarily happens after hydration.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPendingWrites([]);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDurabilityLimited(false);
       return;
     }
@@ -147,7 +145,6 @@ export function useHouseholdItems(membership: Membership | null) {
     const restored = loadPendingWrites(window.localStorage, storageKey) as PendingWrite[];
     pendingRef.current = restored;
     // Storage recovery necessarily happens after hydration.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPendingWrites(restored);
     if (restored.length) void flushPendingWrites();
   }, [flushPendingWrites, storageKey]);
