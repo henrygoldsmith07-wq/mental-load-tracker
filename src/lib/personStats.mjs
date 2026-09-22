@@ -99,8 +99,15 @@ export function buildWeeklyPersonStats(items, now = new Date()) {
     if (!item) continue;
 
     if (item.created_at && isSameWeek(item.created_at, now)) {
-      const noticedName = String(item.noticed_by ?? "Household member");
-      const noticedColor = String(item.noticed_by_color ?? FALLBACK_COLOR);
+      const knownIdentity = item.created_by
+        ? identityByUserId.get(item.created_by)
+        : null;
+      const noticedName =
+        knownIdentity?.name ??
+        String(item.noticed_by ?? "Household member");
+      const noticedColor =
+        knownIdentity?.color ??
+        String(item.noticed_by_color ?? FALLBACK_COLOR);
       const key = item.created_by
         ? `user:${item.created_by}`
         : `legacy:${noticedName}`;
