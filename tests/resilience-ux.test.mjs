@@ -18,6 +18,8 @@ test("HTTP throttling and server failures keep captures queued", () => {
   assert.equal(isRetryableWriteError("Too early", 425), true);
   assert.equal(isRetryableWriteError("Invalid capture", 400), false);
   assert.equal(isRetryableWriteError("Forbidden", 403), false);
+  assert.equal(isRetryableWriteError("Failed to authorize", 403), false);
+  assert.equal(isRetryableWriteError("Failed to validate", 400), false);
 });
 
 test("hard-rejected captures are restored to the capture box", async () => {
