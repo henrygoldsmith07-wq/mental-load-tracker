@@ -47,3 +47,19 @@ test("the board exposes accessible capture and resolution controls", async ({ pa
   await expect(page.getByText("Accessibility probe item")).toBeVisible();
   await expect(page.getByRole("button", { name: "Mark as I did this" }).first()).toBeVisible();
 });
+
+
+test("a failed logout keeps the user on the board with a retryable error", async ({ page }) => {
+  await createOwner(page);
+  await page.route("**/api/auth/logout", async (route) => {
+    await route.abort();
+  });
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+
+  await expect(page).toHaveURL(/\/board/);
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Could not sign out" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+});
