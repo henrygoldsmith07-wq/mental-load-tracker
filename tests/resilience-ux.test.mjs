@@ -85,3 +85,39 @@ test("failed sign-out stays on the board and can be retried", async () => {
   assert.match(householdBar, /aria-busy=\{signingOut\}/);
   assert.match(householdBar, /Signing out…/);
 });
+
+
+test("weekly check-ins are isolated by household and signed-in user", async () => {
+  const pulse = await import("../src/lib/reviewPulse.mjs");
+  const values = new Map();
+  const storage = {
+    getItem(key) {
+      return values.get(key) ?? null;
+    },
+    setItem(key, value) {
+      values.set(key, value);
+    },
+    removeItem(key) {
+      values.delete(key);
+    },
+  };
+
+  const firstKey = pulse.reviewPulseStorageKey("household-a", "user-a");
+  const secondKey = pulse.reviewPulseStorageKey("household-a", "user-b");
+  const otherHouseholdKey = pulse.reviewPulseStorageKey("household-b", "user-a");
+  assert.notEqual(firstKey, secondKey);
+  assert.notEqual(firstKey, otherHouseholdKey);
+
+  const now = new Date("2026-09-20T12:00:00Z");
+  pulse.recordReviewOpened(storage, now, firstKey);
+  pulse.submitCheckIn(
+    storage,
+    { clarity: 3, followThrough: 2 },
+    now,
+    firstKey,
+  );
+
+  assert.equal(pulse.readPulseRecords(storage, firstKey).length, 1);
+  assert.deepEqual(pulse.readPulseRecords(storage, secondKey), []);
+  assert.deepEqual(pulse.readPulseRecords(storage, otherHouseholdKey), []);
+});
