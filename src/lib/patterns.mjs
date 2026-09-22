@@ -43,8 +43,18 @@ function monthStart(date, offsetMonths = 0) {
  * 1 (perfectly even). Intentionally simple and explainable over any number
  * of household members: distance of the busiest share from a fair split.
  */
-export function balanceFromShares(topShare) {
-  return 1 - Math.abs(topShare - 0.5) * 2;
+export function balanceFromShares(topShare, peopleCount = 2) {
+  const count = Math.max(1, Math.floor(Number(peopleCount) || 1));
+  if (count === 1) return 0;
+
+  const share = Math.min(1, Math.max(0, Number(topShare) || 0));
+  const fairShare = 1 / count;
+  if (share <= fairShare) return 1;
+
+  return Math.max(
+    0,
+    1 - (share - fairShare) / (1 - fairShare),
+  );
 }
 
 function identityKey(userId, name) {
@@ -68,10 +78,18 @@ function itemIdentity(item) {
 function resolverIdentity(item) {
   const noticed = itemIdentity(item);
   const name = String(item?.resolved_by ?? noticed.name);
-  const userId =
+  const explicitUserId =
     typeof item?.resolved_by_user_id === "string" && item.resolved_by_user_id
       ? item.resolved_by_user_id
       : null;
+
+  // Older/imported rows may have resolver names but no resolver user id.
+  // When the resolver name still matches the noticer, keep the known creator
+  // identity instead of inventing a false hand-off.
+  const userId =
+    explicitUserId ??
+    (name === noticed.name ? noticed.userId : null);
+
   return {
     key: identityKey(userId, name),
     userId,
@@ -179,7 +197,7 @@ function aggregateThemes(items, startMs, endMs) {
         topUserId: people[0]?.userId ?? null,
         topName: people[0]?.name ?? null,
         topShare,
-        balance: balanceFromShares(topShare),
+        balance: balanceFromShares(topShare, people.length),
         resolutions: theme.resolutions,
         handoffs: theme.handoffs,
         resolveTopKey: resolvers[0]?.key ?? null,
