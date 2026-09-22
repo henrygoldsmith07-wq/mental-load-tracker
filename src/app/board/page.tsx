@@ -49,7 +49,7 @@ export default function BoardPage() {
       !membershipLoading &&
       !membership
     ) {
-      if (membershipErrorStatus === 401) {
+      if (membershipErrorStatus === 401 && !authError) {
         void refreshAuth();
         return;
       }
@@ -58,6 +58,7 @@ export default function BoardPage() {
       }
     }
   }, [
+    authError,
     authLoading,
     membership,
     membershipError,
