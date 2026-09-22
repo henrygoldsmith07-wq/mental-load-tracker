@@ -40,7 +40,6 @@ export function useCurrentMembership(
   useEffect(() => {
     if (!enabled) {
       // A signed-out screen has no household to load.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setLoading(false);
       return;
     }
