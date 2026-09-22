@@ -188,6 +188,8 @@ export default function Board({
         <WeeklyDigest
           items={confirmedItems}
           currentName={membership.display_name}
+          householdId={membership.household_id}
+          userId={membership.user_id}
           studyArm={studyArmState}
         />
       )}
