@@ -197,3 +197,20 @@ test("signed-out membership state is cleared before another account can reuse th
   assert.match(disabledBranch, /setError\(null\)/);
   assert.match(disabledBranch, /setErrorStatus\(null\)/);
 });
+
+
+test("stale auth and membership responses cannot overwrite newer identity state", async () => {
+  const [auth, membership] = await Promise.all([
+    source("src/lib/auth.ts"),
+    source("src/lib/membership.ts"),
+  ]);
+
+  for (const hook of [auth, membership]) {
+    assert.match(hook, /requestGeneration/);
+    assert.match(hook, /generation !== requestGeneration\.current/);
+    assert.match(hook, /generation === requestGeneration\.current/);
+  }
+
+  assert.match(auth, /requestGeneration\.current \+= 1;\s*setSession\(null\)/);
+  assert.match(membership, /requestGeneration\.current \+= 1;[\s\S]*setMembership\(null\)/);
+});
