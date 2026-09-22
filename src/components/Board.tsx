@@ -26,6 +26,7 @@ export default function Board({ membership, onSignOut }: Props) {
     items,
     loading,
     error,
+    captureError,
     actionError,
     mutatingItemIds,
     offline,
@@ -127,6 +128,15 @@ export default function Board({ membership, onSignOut }: Props) {
         >
           {unsavedCount}{" "}
           {unsavedCount === 1 ? "capture is" : "captures are"} waiting to sync.
+        </p>
+      )}
+      {captureError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          That capture was not saved. Its text is back in the box so you can
+          edit it or try again.
         </p>
       )}
       {actionError && (
