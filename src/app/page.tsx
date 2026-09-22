@@ -33,7 +33,13 @@ export default function Home() {
   }, [authLoading, membership, membershipLoading, router, session]);
 
   if (!urlLoaded || authLoading || (session && membershipLoading) || (session && membership)) {
-    return null;
+    return (
+      <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
+        <p role="status" className="text-sm text-zinc-500 dark:text-zinc-400">
+          {session ? "Opening your household…" : "Loading Noticed…"}
+        </p>
+      </div>
+    );
   }
 
   return (
