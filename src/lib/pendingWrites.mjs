@@ -20,20 +20,25 @@ const MAX_PENDING_WRITES = 100;
  * }} StorageLike
  */
 
+/**
+ * @param {unknown} value
+ * @returns {value is PendingWrite}
+ */
 function isPendingWrite(value) {
+  if (!value || typeof value !== "object") return false;
+  const candidate = /** @type {Record<string, unknown>} */ (value);
+
   return Boolean(
-    value &&
-      typeof value === "object" &&
-      typeof value.nonce === "string" &&
-      value.nonce.length > 0 &&
-      typeof value.text === "string" &&
-      value.text.trim().length > 0 &&
-      typeof value.createdAt === "string" &&
-      Number.isFinite(Date.parse(value.createdAt)) &&
-      typeof value.noticedBy === "string" &&
-      value.noticedBy.length > 0 &&
-      typeof value.color === "string" &&
-      value.color.length > 0,
+    typeof candidate.nonce === "string" &&
+      candidate.nonce.length > 0 &&
+      typeof candidate.text === "string" &&
+      candidate.text.trim().length > 0 &&
+      typeof candidate.createdAt === "string" &&
+      Number.isFinite(Date.parse(candidate.createdAt)) &&
+      typeof candidate.noticedBy === "string" &&
+      candidate.noticedBy.length > 0 &&
+      typeof candidate.color === "string" &&
+      candidate.color.length > 0,
   );
 }
 
