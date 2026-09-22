@@ -13,6 +13,7 @@ export function useCurrentMembership(
   const [membership, setMembership] = useState<Membership | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
     if (!enabled) {
@@ -24,6 +25,7 @@ export function useCurrentMembership(
       const rows = await api<Membership[]>(`/api/memberships${query}`);
       setMembership(rows[0] ?? null);
       setError(null);
+      setErrorStatus(null);
     } catch (requestError) {
       const typed = requestError as ApiError;
       // A transient polling failure must not erase a membership that was
@@ -32,6 +34,7 @@ export function useCurrentMembership(
         setMembership(null);
       }
       setError(typed.message || "Could not load membership");
+      setErrorStatus(typed.status ?? null);
     } finally {
       setLoading(false);
     }
@@ -62,5 +65,5 @@ export function useCurrentMembership(
     };
   }, [enabled, refresh]);
 
-  return { membership, loading, error, refresh };
+  return { membership, loading, error, errorStatus, refresh };
 }
