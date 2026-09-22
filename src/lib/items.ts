@@ -31,6 +31,7 @@ export function useHouseholdItems(membership: Membership | null) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [mutatingItemIds, setMutatingItemIds] = useState<Set<string>>(() => new Set());
   const [offline, setOffline] = useState(false);
+  const [durabilityLimited, setDurabilityLimited] = useState(false);
   const [confirmedNonces, setConfirmedNonces] = useState<Set<string>>(() => new Set());
   const householdId = membership?.household_id ?? null;
   const storageKey = useMemo(
@@ -49,7 +50,14 @@ export function useHouseholdItems(membership: Membership | null) {
       pendingRef.current = next;
       setPendingWrites(next);
       if (storageKey && typeof window !== "undefined") {
-        savePendingWrites(window.localStorage, storageKey, next);
+        const fullyPersisted = savePendingWrites(
+          window.localStorage,
+          storageKey,
+          next,
+        );
+        setDurabilityLimited(next.length > 0 && !fullyPersisted);
+      } else if (next.length === 0) {
+        setDurabilityLimited(false);
       }
     },
     [storageKey],
@@ -131,6 +139,8 @@ export function useHouseholdItems(membership: Membership | null) {
       // Storage recovery necessarily happens after hydration.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setPendingWrites([]);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDurabilityLimited(false);
       return;
     }
 
@@ -245,6 +255,7 @@ export function useHouseholdItems(membership: Membership | null) {
     actionError,
     mutatingItemIds,
     offline,
+    durabilityLimited,
     unsavedCount: pendingWrites.length,
     addItem,
     resolveItem: (id: string) => setResolved(id, true),
