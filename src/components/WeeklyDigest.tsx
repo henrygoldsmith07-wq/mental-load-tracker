@@ -37,8 +37,13 @@ export default function WeeklyDigest({
   const summary = summarizeWeek(items);
   const review = useMemo(() => buildMonthlyReview(items), [items]);
   const quiz = useMemo(
-    () => makeAwarenessQuestion(review, currentName ?? null) as AwarenessQuiz,
-    [review, currentName],
+    () =>
+      makeAwarenessQuestion(
+        review,
+        currentName ?? null,
+        currentUserId,
+      ) as AwarenessQuiz,
+    [review, currentName, currentUserId],
   );
   const [pulsePending, setPulsePending] = useState(false);
 
