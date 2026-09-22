@@ -13,7 +13,12 @@ export default function BoardPage() {
   const [urlLoaded, setUrlLoaded] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
-  const { membership, loading: membershipLoading } = useCurrentMembership(preferredHouseholdId);
+  const {
+    membership,
+    loading: membershipLoading,
+    error: membershipError,
+    refresh: refreshMembership,
+  } = useCurrentMembership(preferredHouseholdId);
 
   useEffect(() => {
     const householdId = new URLSearchParams(window.location.search).get("household");
@@ -30,10 +35,25 @@ export default function BoardPage() {
   }, [authLoading, router, session, urlLoaded]);
 
   useEffect(() => {
-    if (urlLoaded && !authLoading && session && !membershipLoading && !membership) {
+    if (
+      urlLoaded &&
+      !authLoading &&
+      session &&
+      !membershipLoading &&
+      !membership &&
+      !membershipError
+    ) {
       router.replace("/");
     }
-  }, [authLoading, membership, membershipLoading, router, session, urlLoaded]);
+  }, [
+    authLoading,
+    membership,
+    membershipError,
+    membershipLoading,
+    router,
+    session,
+    urlLoaded,
+  ]);
 
   async function handleSignOut() {
     if (signingOut) return;
@@ -48,7 +68,7 @@ export default function BoardPage() {
     router.replace("/");
   }
 
-  if (!urlLoaded || authLoading || membershipLoading || !session || !membership) {
+  if (!urlLoaded || authLoading || membershipLoading || !session) {
     return (
       <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
         <p role="status" className="text-sm text-zinc-500 dark:text-zinc-400">
@@ -58,9 +78,38 @@ export default function BoardPage() {
     );
   }
 
+  if (!membership && membershipError) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
+        <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            Noticed could not verify your household right now.
+          </p>
+          <button
+            type="button"
+            onClick={() => void refreshMembership()}
+            className="min-h-11 rounded-md border border-zinc-300 px-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:focus-visible:outline-zinc-100"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!membership) return null;
+
   return (
     <div className="flex flex-1 flex-col items-center bg-zinc-50 px-6 py-10 dark:bg-black">
-      <main className="flex w-full flex-col items-center">
+      <main className="flex w-full flex-col items-center gap-3">
+        {membershipError && (
+          <p
+            role="status"
+            className="w-full max-w-2xl rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+          >
+            Household updates could not be checked. Showing the last verified membership.
+          </p>
+        )}
         <Board
           membership={membership}
           onSignOut={handleSignOut}
