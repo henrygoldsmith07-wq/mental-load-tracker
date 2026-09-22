@@ -48,6 +48,8 @@ export function useAuth(): AuthState & {
   }, []);
 
   useEffect(() => {
+    // Session verification intentionally updates hook state after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
     const onAuthChanged = () => void refresh();
     window.addEventListener(AUTH_CHANGED, onAuthChanged);
