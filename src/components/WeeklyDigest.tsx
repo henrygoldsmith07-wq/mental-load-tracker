@@ -7,34 +7,85 @@ import MonthlyPatterns from "@/components/MonthlyPatterns";
 import ReviewPulse, { type AwarenessQuiz } from "@/components/ReviewPulse";
 
 type PersonStats = {
+  key: string;
+  userId: string | null;
   name: string;
   color: string;
   noticed: number;
   resolved: number;
 };
 
-function buildStats(items: Item[]): PersonStats[] {
+export function buildStats(items: Item[]): PersonStats[] {
   const now = new Date();
-  const byName = new Map<string, PersonStats>();
+  const byIdentity = new Map<string, PersonStats>();
+  const identityByUserId = new Map<string, { name: string; color: string; createdAt: number }>();
 
-  function ensure(name: string, color: string): PersonStats {
-    const existing = byName.get(name);
+  for (const item of items) {
+    if (!item.created_by) continue;
+    const createdAt = new Date(item.created_at).getTime();
+    const existing = identityByUserId.get(item.created_by);
+    if (!existing || createdAt >= existing.createdAt) {
+      identityByUserId.set(item.created_by, {
+        name: item.noticed_by,
+        color: item.noticed_by_color,
+        createdAt,
+      });
+    }
+  }
+
+  function ensure(
+    key: string,
+    userId: string | null,
+    name: string,
+    color: string,
+  ): PersonStats {
+    const existing = byIdentity.get(key);
     if (existing) return existing;
-    const created: PersonStats = { name, color, noticed: 0, resolved: 0 };
-    byName.set(name, created);
+    const created: PersonStats = {
+      key,
+      userId,
+      name,
+      color,
+      noticed: 0,
+      resolved: 0,
+    };
+    byIdentity.set(key, created);
     return created;
   }
 
   for (const item of items) {
     if (isSameWeek(new Date(item.created_at), now)) {
-      ensure(item.noticed_by, item.noticed_by_color).noticed += 1;
+      const key = item.created_by ? `user:${item.created_by}` : `legacy:${item.noticed_by}`;
+      ensure(
+        key,
+        item.created_by,
+        item.noticed_by,
+        item.noticed_by_color,
+      ).noticed += 1;
     }
+
     if (item.resolved && item.resolved_at && isSameWeek(new Date(item.resolved_at), now)) {
-      ensure(item.resolved_by ?? item.noticed_by, item.noticed_by_color).resolved += 1;
+      const resolverId = item.resolved_by_user_id;
+      const resolverName = item.resolved_by ?? item.noticed_by;
+      const identity = resolverId ? identityByUserId.get(resolverId) : null;
+      const resolverColor =
+        identity?.color ??
+        (resolverId && resolverId === item.created_by
+          ? item.noticed_by_color
+          : "#71717a");
+      const key = resolverId ? `user:${resolverId}` : `legacy:${resolverName}`;
+      ensure(
+        key,
+        resolverId,
+        identity?.name ?? resolverName,
+        resolverColor,
+      ).resolved += 1;
     }
   }
 
-  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
+  return Array.from(byIdentity.values()).sort(
+    (a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key),
+  );
 }
 
 const WEEK_LABELS = ["Noticed", "Resolved", "Recurring", "Still open"] as const;
@@ -53,12 +104,14 @@ function StatBlock({ label, value }: { label: string; value: number }) {
 export default function WeeklyDigest({
   items,
   currentName,
+  currentUserId,
   householdId,
   userId,
   studyArm = null,
 }: {
   items: Item[];
   currentName?: string;
+  currentUserId: string;
   householdId: string;
   userId: string;
   studyArm?: "insight" | "control" | null;
@@ -144,14 +197,16 @@ export default function WeeklyDigest({
           </h3>
           <ul className="flex flex-wrap gap-x-6 gap-y-3">
             {stats.map((s) => (
-              <li key={s.name} className="flex items-center gap-3">
+              <li key={s.key} className="flex items-center gap-3">
                 <span
                   className="h-3 w-3 shrink-0 rounded-full"
                   style={{ backgroundColor: s.color }}
                   aria-hidden="true"
                 />
                 <div className="text-sm">
-                  <p className="font-medium">{s.name}</p>
+                  <p className="font-medium">
+                    {s.userId === currentUserId ? "You" : s.name}
+                  </p>
                   <p className="text-zinc-500 dark:text-zinc-400">
                     noticed {s.noticed} &middot; resolved {s.resolved}
                   </p>
