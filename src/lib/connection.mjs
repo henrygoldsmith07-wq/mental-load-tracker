@@ -25,13 +25,13 @@ export function nextBackoffMs(attempt, baseMs = 1_000, capMs = 30_000) {
  */
 export function isRetryableWriteError(message, status) {
   const numericStatus = Number(status);
-  if (
-    numericStatus === 408 ||
-    numericStatus === 425 ||
-    numericStatus === 429 ||
-    (numericStatus >= 500 && numericStatus <= 599)
-  ) {
-    return true;
+  if (Number.isInteger(numericStatus) && numericStatus >= 100 && numericStatus <= 599) {
+    return (
+      numericStatus === 408 ||
+      numericStatus === 425 ||
+      numericStatus === 429 ||
+      (numericStatus >= 500 && numericStatus <= 599)
+    );
   }
 
   const text = String(message ?? "").toLowerCase();
