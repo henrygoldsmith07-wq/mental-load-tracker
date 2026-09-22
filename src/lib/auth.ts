@@ -6,7 +6,11 @@ import { api, json, type ApiError } from "./api";
 export type AuthUser = { id: string; email: string; created_at: string };
 export type AuthSession = { user: AuthUser };
 
-type AuthState = { session: AuthSession | null; loading: boolean };
+type AuthState = {
+  session: AuthSession | null;
+  loading: boolean;
+  error: string | null;
+};
 type AuthResult = { data: { session: AuthSession | null } | null; error: ApiError | null };
 
 const AUTH_CHANGED = "noticed:auth-changed";
@@ -16,38 +20,55 @@ async function readSession(): Promise<AuthSession | null> {
   return result.session;
 }
 
-export function useAuth(): AuthState & { signOut: () => Promise<{ error: ApiError | null }> } {
+export function useAuth(): AuthState & {
+  signOut: () => Promise<{ error: ApiError | null }>;
+  refresh: () => Promise<void>;
+} {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const next = await readSession();
+      setSession(next);
+      setError(null);
+    } catch (requestError) {
+      // A transport/server failure is not evidence that the user signed out.
+      // Preserve the last verified session and surface a retryable error.
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not verify your session",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let mounted = true;
-    const refresh = () => {
-      readSession()
-        .then((next) => { if (mounted) setSession(next); })
-        .catch(() => { if (mounted) setSession(null); })
-        .finally(() => { if (mounted) setLoading(false); });
-    };
-    refresh();
-    window.addEventListener(AUTH_CHANGED, refresh);
+    void refresh();
+    const onAuthChanged = () => void refresh();
+    window.addEventListener(AUTH_CHANGED, onAuthChanged);
     return () => {
-      mounted = false;
-      window.removeEventListener(AUTH_CHANGED, refresh);
+      window.removeEventListener(AUTH_CHANGED, onAuthChanged);
     };
-  }, []);
+  }, [refresh]);
 
   const signOut = useCallback(async () => {
     try {
       await api<void>("/api/auth/logout", json("POST"));
       setSession(null);
+      setError(null);
       window.dispatchEvent(new Event(AUTH_CHANGED));
       return { error: null };
-    } catch (error) {
-      return { error: error as ApiError };
+    } catch (requestError) {
+      return { error: requestError as ApiError };
     }
   }, []);
 
-  return { session, loading, signOut };
+  return { session, loading, error, signOut, refresh };
 }
 
 async function authenticate(path: string, email: string, password: string): Promise<AuthResult> {
