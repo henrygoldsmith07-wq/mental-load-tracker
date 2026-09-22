@@ -8,7 +8,13 @@ import { useCurrentMembership } from "@/lib/membership";
 
 export default function BoardPage() {
   const router = useRouter();
-  const { session, loading: authLoading, signOut } = useAuth();
+  const {
+    session,
+    loading: authLoading,
+    error: authError,
+    signOut,
+    refresh: refreshAuth,
+  } = useAuth();
   const [preferredHouseholdId, setPreferredHouseholdId] = useState<string | null>(null);
   const [urlLoaded, setUrlLoaded] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -29,10 +35,10 @@ export default function BoardPage() {
   }, []);
 
   useEffect(() => {
-    if (urlLoaded && !authLoading && !session) {
+    if (urlLoaded && !authLoading && !session && !authError) {
       router.replace("/");
     }
-  }, [authLoading, router, session, urlLoaded]);
+  }, [authError, authLoading, router, session, urlLoaded]);
 
   useEffect(() => {
     if (
@@ -68,7 +74,7 @@ export default function BoardPage() {
     router.replace("/");
   }
 
-  if (!urlLoaded || authLoading || membershipLoading || !session) {
+  if (!urlLoaded || authLoading || (session && membershipLoading)) {
     return (
       <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
         <p role="status" className="text-sm text-zinc-500 dark:text-zinc-400">
@@ -77,6 +83,27 @@ export default function BoardPage() {
       </div>
     );
   }
+
+  if (!session && authError) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
+        <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            Noticed could not verify your session right now.
+          </p>
+          <button
+            type="button"
+            onClick={() => void refreshAuth()}
+            className="min-h-11 rounded-md border border-zinc-300 px-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:focus-visible:outline-zinc-100"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) return null;
 
   if (!membership && membershipError) {
     return (
