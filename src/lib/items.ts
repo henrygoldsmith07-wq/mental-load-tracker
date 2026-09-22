@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convergeItems, isRetryableWriteError } from "./connection.mjs";
 import { createDiagnostics } from "./diagnostics.mjs";
+import {
+  loadPendingWrites,
+  pendingWritesKey,
+  savePendingWrites,
+} from "./pendingWrites.mjs";
 import { api, json, type ApiError } from "./api";
 import type { Item, Membership } from "./types";
 
@@ -25,12 +30,26 @@ export function useHouseholdItems(membership: Membership | null) {
   const [offline, setOffline] = useState(false);
   const [confirmedNonces, setConfirmedNonces] = useState<Set<string>>(() => new Set());
   const householdId = membership?.household_id ?? null;
+  const storageKey = useMemo(
+    () =>
+      membership
+        ? pendingWritesKey(membership.user_id, membership.household_id)
+        : null,
+    [membership],
+  );
   const pendingRef = useRef<PendingWrite[]>([]);
+  const flushingRef = useRef(false);
 
-  const setPending = useCallback((next: PendingWrite[]) => {
-    pendingRef.current = next;
-    setPendingWrites(next);
-  }, []);
+  const setPending = useCallback(
+    (next: PendingWrite[]) => {
+      pendingRef.current = next;
+      setPendingWrites(next);
+      if (storageKey && typeof window !== "undefined") {
+        savePendingWrites(window.localStorage, storageKey, next);
+      }
+    },
+    [storageKey],
+  );
 
   const confirmNonce = useCallback((nonce: string) => {
     setConfirmedNonces((previous) => new Set(previous).add(nonce));
@@ -67,32 +86,53 @@ export function useHouseholdItems(membership: Membership | null) {
   }, [householdId]);
 
   const flushPendingWrites = useCallback(async () => {
-    if (!householdId) return;
-    let remaining = pendingRef.current;
-    while (remaining.length) {
-      const entry = remaining[0]!;
-      try {
-        await api<Item>(`/api/households/${householdId}/items`, json("POST", {
-          text: entry.text,
-          clientNonce: entry.nonce,
-        }));
-        confirmNonce(entry.nonce);
-        remaining = remaining.slice(1);
-        setPending(remaining);
-      } catch (requestError) {
-        const typed = requestError as ApiError;
-        if (isRetryableWriteError(typed.message)) {
-          setOffline(true);
-          break;
+    if (!householdId || flushingRef.current) return;
+    flushingRef.current = true;
+    try {
+      while (pendingRef.current.length) {
+        const entry = pendingRef.current[0]!;
+        try {
+          await api<Item>(`/api/households/${householdId}/items`, json("POST", {
+            text: entry.text,
+            clientNonce: entry.nonce,
+          }));
+          confirmNonce(entry.nonce);
+          setPending(
+            pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
+          );
+        } catch (requestError) {
+          const typed = requestError as ApiError;
+          if (isRetryableWriteError(typed.message)) {
+            setOffline(true);
+            break;
+          }
+
+          // A permanently rejected capture must not block later valid captures.
+          setPending(
+            pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
+          );
+          setError(typed.message);
         }
-        remaining = remaining.slice(1);
-        setPending(remaining);
-        setError(typed.message);
-        break;
       }
+
+      if (!pendingRef.current.length) await refresh();
+    } finally {
+      flushingRef.current = false;
     }
-    if (!pendingRef.current.length) await refresh();
   }, [confirmNonce, householdId, refresh, setPending]);
+
+  useEffect(() => {
+    if (!storageKey) {
+      pendingRef.current = [];
+      setPendingWrites([]);
+      return;
+    }
+
+    const restored = loadPendingWrites(window.localStorage, storageKey) as PendingWrite[];
+    pendingRef.current = restored;
+    setPendingWrites(restored);
+    if (restored.length) void flushPendingWrites();
+  }, [flushPendingWrites, storageKey]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -102,13 +142,20 @@ export function useHouseholdItems(membership: Membership | null) {
 
   useEffect(() => {
     if (!householdId) return;
-    const interval = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
+
+    const sync = () => {
+      void refresh();
+      if (pendingRef.current.length) void flushPendingWrites();
+    };
+    const interval = window.setInterval(sync, POLL_INTERVAL_MS);
     const onOnline = () => {
       setOffline(false);
-      void refresh();
-      void flushPendingWrites();
+      sync();
     };
-    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") sync();
+    };
+
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
