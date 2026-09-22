@@ -18,10 +18,17 @@ import {
 
 type Props = {
   membership: Membership;
-  onSignOut: () => void;
+  onSignOut: () => void | Promise<void>;
+  signingOut?: boolean;
+  signOutError?: string | null;
 };
 
-export default function Board({ membership, onSignOut }: Props) {
+export default function Board({
+  membership,
+  onSignOut,
+  signingOut = false,
+  signOutError = null,
+}: Props) {
   const {
     items,
     loading,
@@ -104,7 +111,19 @@ export default function Board({ membership, onSignOut }: Props) {
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
-      <HouseholdBar membership={membership} onSignOut={onSignOut} />
+      <HouseholdBar
+        membership={membership}
+        onSignOut={onSignOut}
+        signingOut={signingOut}
+      />
+      {signOutError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          {signOutError}
+        </p>
+      )}
       {membership.role === "owner" && (
         <InvitePanel
           householdId={membership.household_id}
