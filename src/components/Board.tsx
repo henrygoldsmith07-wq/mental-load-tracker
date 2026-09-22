@@ -26,6 +26,8 @@ export default function Board({ membership, onSignOut }: Props) {
     items,
     loading,
     error,
+    actionError,
+    mutatingItemIds,
     offline,
     unsavedCount,
     addItem,
@@ -127,12 +129,22 @@ export default function Board({ membership, onSignOut }: Props) {
           {unsavedCount === 1 ? "capture is" : "captures are"} waiting to sync.
         </p>
       )}
+      {actionError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          That change was not confirmed. We are refreshing the household so the
+          item stays accurate; you can try again.
+        </p>
+      )}
       {error && (
         <p
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          We could not sync this household. Your access may have been removed; sign out and sign in again.
+          Noticed could not refresh this household. Check your connection, or
+          sign in again if your household access changed.
         </p>
       )}
       <InvisibleWorkMemory
@@ -161,6 +173,7 @@ export default function Board({ membership, onSignOut }: Props) {
           onResolve={resolveItem}
           onReopen={reopenItem}
           currentName={membership.display_name}
+          mutatingItemIds={mutatingItemIds}
         />
       )}
     </div>
