@@ -58,13 +58,19 @@ export default function InvitePanel({ householdId, householdName }: Props) {
   const [copied, setCopied] = useState(false);
   const [emailCopied, setEmailCopied] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const panelId = useId();
 
   async function loadInvitations() {
     const result = await listHouseholdInvitations(householdId);
-    if (result.error) setError(result.error);
-    else setInvitations(result.data);
+    if (result.error) {
+      setError(result.error);
+      return false;
+    }
+    setInvitations(result.data);
+    setError(null);
+    return true;
   }
 
   useEffect(() => {
@@ -75,11 +81,12 @@ export default function InvitePanel({ householdId, householdName }: Props) {
   }, [open]);
 
   async function createInvite() {
+    if (loading) return;
     setLoading(true);
     setError(null);
     const result = await createHouseholdInvitation(householdId);
-    setLoading(false);
     if (result.error || !result.data) {
+      setLoading(false);
       setError(result.error ?? "Could not create an invitation.");
       return;
     }
@@ -91,31 +98,46 @@ export default function InvitePanel({ householdId, householdName }: Props) {
     setInviteUrl(url);
     setInviteExpiresAt(result.data.expiresAt ?? null);
     await loadInvitations();
+    setLoading(false);
   }
 
   async function copyInvite() {
     if (!inviteUrl) return;
-    await navigator.clipboard.writeText(inviteUrl);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopied(true);
+      setError(null);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Could not copy the invitation link. Select the link and copy it manually.");
+    }
   }
 
   async function copyInviteEmail() {
     if (!inviteUrl) return;
     const { subject, body } = buildInviteEmail(inviteUrl, inviteExpiresAt, householdName);
-    await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
-    setEmailCopied(true);
-    window.setTimeout(() => setEmailCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`);
+      setEmailCopied(true);
+      setError(null);
+      window.setTimeout(() => setEmailCopied(false), 2000);
+    } catch {
+      setError("Could not copy the invitation email. Select the draft and copy it manually.");
+    }
   }
 
   async function revoke(invitationId: string) {
+    if (revokingId) return;
+    setRevokingId(invitationId);
     setError(null);
     const result = await revokeHouseholdInvitation(householdId, invitationId);
     if (result.error) {
       setError(result.error);
+      setRevokingId(null);
       return;
     }
     await loadInvitations();
+    setRevokingId(null);
   }
 
   return (
@@ -145,6 +167,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
             type="button"
             onClick={createInvite}
             disabled={loading}
+            aria-busy={loading}
             className="min-h-11 self-start rounded-md bg-zinc-900 px-3 py-2 font-semibold text-white transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 dark:focus-visible:outline-zinc-100"
             data-testid="create-invite"
           >
@@ -229,12 +252,18 @@ export default function InvitePanel({ householdId, householdName }: Props) {
                       <button
                         type="button"
                         onClick={() => revoke(invitation.invitation_id)}
-                        aria-label={`Revoke the invitation expiring ${new Date(
-                          invitation.expires_at,
-                        ).toLocaleDateString()}`}
+                        disabled={revokingId !== null}
+                        aria-busy={revokingId === invitation.invitation_id}
+                        aria-label={
+                          revokingId === invitation.invitation_id
+                            ? "Revoking invitation"
+                            : `Revoke the invitation expiring ${new Date(
+                                invitation.expires_at,
+                              ).toLocaleDateString()}`
+                        }
                         className="min-h-11 px-1 font-medium text-red-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700 dark:text-red-400"
                       >
-                        Revoke
+                        {revokingId === invitation.invitation_id ? "Revoking…" : "Revoke"}
                       </button>
                     )}
                   </div>
