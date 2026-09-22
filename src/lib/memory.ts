@@ -225,15 +225,24 @@ export function detectRecurringWork(
 }
 
 /** Items another household member resolved during the current week. */
-export function handledByOtherThisWeek(items: Item[], currentName: string, now = new Date()): Item[] {
+export function handledByOtherThisWeek(
+  items: Item[],
+  currentUserId: string,
+  currentName: string,
+  now = new Date(),
+): Item[] {
   return items
     .filter((item) => {
       const resolvedAt = validDate(item.resolved_at);
+      const resolvedByOther = item.resolved_by_user_id
+        ? item.resolved_by_user_id !== currentUserId
+        : Boolean(item.resolved_by && item.resolved_by !== currentName);
+
       return Boolean(
         !item.pending &&
           item.resolved &&
           item.resolved_by &&
-          item.resolved_by !== currentName &&
+          resolvedByOther &&
           resolvedAt &&
           isSameWeekAs(resolvedAt, now),
       );
