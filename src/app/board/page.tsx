@@ -23,6 +23,7 @@ export default function BoardPage() {
     membership,
     loading: membershipLoading,
     error: membershipError,
+    errorStatus: membershipErrorStatus,
     refresh: refreshMembership,
   } = useCurrentMembership(preferredHouseholdId, Boolean(session));
 
@@ -46,16 +47,23 @@ export default function BoardPage() {
       !authLoading &&
       session &&
       !membershipLoading &&
-      !membership &&
-      !membershipError
+      !membership
     ) {
-      router.replace("/");
+      if (membershipErrorStatus === 401) {
+        void refreshAuth();
+        return;
+      }
+      if (!membershipError || membershipErrorStatus === 403 || membershipErrorStatus === 404) {
+        router.replace("/");
+      }
     }
   }, [
     authLoading,
     membership,
     membershipError,
+    membershipErrorStatus,
     membershipLoading,
+    refreshAuth,
     router,
     session,
     urlLoaded,
