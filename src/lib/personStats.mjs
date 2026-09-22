@@ -2,6 +2,31 @@
 
 const FALLBACK_COLOR = "#71717a";
 
+/**
+ * @typedef {{
+ *   created_by?: string | null,
+ *   created_at?: string,
+ *   noticed_by?: string,
+ *   noticed_by_color?: string,
+ *   resolved?: boolean,
+ *   resolved_at?: string | null,
+ *   resolved_by?: string | null,
+ *   resolved_by_user_id?: string | null
+ * }} PersonStatItem
+ */
+
+/**
+ * @typedef {{
+ *   key: string,
+ *   userId: string | null,
+ *   name: string,
+ *   color: string,
+ *   noticed: number,
+ *   resolved: number
+ * }} PersonStat
+ */
+
+/** @param {Date | string | number} value */
 function startOfWeek(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
@@ -10,6 +35,10 @@ function startOfWeek(value) {
   return date;
 }
 
+/**
+ * @param {Date | string | number} left
+ * @param {Date | string | number} right
+ */
 function isSameWeek(left, right) {
   const a = startOfWeek(left);
   const b = startOfWeek(right);
@@ -20,20 +49,14 @@ function isSameWeek(left, right) {
  * Build weekly person stats using stable user ids whenever they exist.
  * Legacy rows without ids still fall back to display names.
  *
- * @param {Array<{
- *   created_by?: string | null,
- *   created_at?: string,
- *   noticed_by?: string,
- *   noticed_by_color?: string,
- *   resolved?: boolean,
- *   resolved_at?: string | null,
- *   resolved_by?: string | null,
- *   resolved_by_user_id?: string | null
- * }>} items
+ * @param {PersonStatItem[]} items
  * @param {Date} [now]
+ * @returns {PersonStat[]}
  */
 export function buildWeeklyPersonStats(items, now = new Date()) {
+  /** @type {Map<string, PersonStat>} */
   const byIdentity = new Map();
+  /** @type {Map<string, { name: string, color: string, createdAt: number }>} */
   const identityByUserId = new Map();
 
   for (const item of items) {
@@ -50,6 +73,13 @@ export function buildWeeklyPersonStats(items, now = new Date()) {
     }
   }
 
+  /**
+   * @param {string} key
+   * @param {string | null} userId
+   * @param {string} name
+   * @param {string} color
+   * @returns {PersonStat}
+   */
   function ensure(key, userId, name, color) {
     const existing = byIdentity.get(key);
     if (existing) return existing;
