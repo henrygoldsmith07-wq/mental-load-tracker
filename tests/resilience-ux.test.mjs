@@ -121,3 +121,16 @@ test("weekly check-ins are isolated by household and signed-in user", async () =
   assert.deepEqual(pulse.readPulseRecords(storage, secondKey), []);
   assert.deepEqual(pulse.readPulseRecords(storage, otherHouseholdKey), []);
 });
+
+
+test("the board warns when unsynced captures are not reload-safe", async () => {
+  const [items, board] = await Promise.all([
+    source("src/lib/items.ts"),
+    source("src/components/Board.tsx"),
+  ]);
+
+  assert.match(items, /durabilityLimited/);
+  assert.match(items, /setDurabilityLimited/);
+  assert.match(board, /could not store the full waiting queue/);
+  assert.match(board, /reloading could lose unsynced captures/);
+});
