@@ -21,7 +21,7 @@ export default function Home() {
     loading: membershipLoading,
     error: membershipError,
     refresh: refreshMembership,
-  } = useCurrentMembership();
+  } = useCurrentMembership(null, Boolean(session));
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [urlLoaded, setUrlLoaded] = useState(false);
 
