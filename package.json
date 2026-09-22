@@ -11,7 +11,7 @@
     "start": "next start",
     "lint": "eslint",
     "type-check": "tsc --noEmit",
-    "test:app": "node --test tests/application.test.mjs tests/pending-writes.test.mjs tests/item-actions.test.mjs tests/resilience-ux.test.mjs",
+    "test:app": "node --test tests/application.test.mjs tests/pending-writes.test.mjs tests/item-actions.test.mjs tests/resilience-ux.test.mjs tests/person-stats.test.mjs",
     "test:security": "vitest run tests/backend.integration.test.ts",
     "test:e2e": "playwright test"
   },
