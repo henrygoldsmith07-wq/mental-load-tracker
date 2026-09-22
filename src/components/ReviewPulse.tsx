@@ -63,13 +63,17 @@ export default function ReviewPulse({
 
   useEffect(() => {
     try {
-      recordReviewOpened(window.localStorage, new Date(), storageKey);
+      const storage = window.localStorage;
+      recordReviewOpened(storage, new Date(), storageKey);
+      // Browser-only storage read; must happen after hydration.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRecords(readPulseRecords(storage, storageKey) as PulseRecords);
     } catch {
-      // Storage unavailable — the pulse simply never appears.
+      // Storage unavailable — the optional pulse stays hidden.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDismissed(true);
+      setRecords([]);
     }
-    // Browser-only storage read; must happen after hydration.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setRecords(readPulseRecords(window.localStorage, storageKey) as PulseRecords);
     setReady(true);
   }, [storageKey]);
 
