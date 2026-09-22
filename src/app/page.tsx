@@ -49,11 +49,13 @@ export default function Home() {
       session &&
       !membershipLoading &&
       !membership &&
-      membershipErrorStatus === 401
+      membershipErrorStatus === 401 &&
+      !authError
     ) {
       void refreshAuth();
     }
   }, [
+    authError,
     authLoading,
     membership,
     membershipErrorStatus,
