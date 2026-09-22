@@ -20,6 +20,7 @@ export default function Home() {
     membership,
     loading: membershipLoading,
     error: membershipError,
+    errorStatus: membershipErrorStatus,
     refresh: refreshMembership,
   } = useCurrentMembership(null, Boolean(session));
   const [inviteToken, setInviteToken] = useState<string | null>(null);
@@ -41,6 +42,25 @@ export default function Home() {
       router.replace(`/board?household=${encodeURIComponent(membership.household_id)}`);
     }
   }, [authLoading, membership, membershipLoading, router, session]);
+
+  useEffect(() => {
+    if (
+      !authLoading &&
+      session &&
+      !membershipLoading &&
+      !membership &&
+      membershipErrorStatus === 401
+    ) {
+      void refreshAuth();
+    }
+  }, [
+    authLoading,
+    membership,
+    membershipErrorStatus,
+    membershipLoading,
+    refreshAuth,
+    session,
+  ]);
 
   if (!urlLoaded || authLoading || (session && membershipLoading) || (session && membership)) {
     return (
