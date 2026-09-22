@@ -7,7 +7,13 @@ import { buildMonthlyReview, findUpcoming } from "@/lib/patterns.mjs";
 const MAX_THEME_BARS = 6;
 const MAX_RECURRING_SHOWN = 4;
 
-type ThemePerson = { name: string; count: number; color?: string | null };
+type ThemePerson = {
+  key?: string;
+  userId?: string | null;
+  name: string;
+  count: number;
+  color?: string | null;
+};
 type MonthlyTheme = {
   id: string;
   label: string;
@@ -22,7 +28,7 @@ type MonthlyReview = {
     bounced: boolean;
     firstSeen?: string;
     weeksBack?: number;
-    noticedBy: [string, number][];
+    noticedBy: [string, number, string | null?, string?][];
   }[];
   upcoming?: { text: string; label: string; daysAhead: number }[];
   forecast?: { weekday: string; count: number; total: number; sentence: string } | null;
@@ -112,7 +118,7 @@ export default function MonthlyPatterns({ items, review }: Props) {
               >
                 {theme.people.map((person) => (
                   <span
-                    key={person.name}
+                    key={person.key ?? person.name}
                     aria-hidden="true"
                     title={`${person.name}: ${person.count}`}
                     style={{
