@@ -14,6 +14,14 @@ import type { Item, Membership } from "./types";
 const POLL_INTERVAL_MS = 20_000;
 const diagnostics = createDiagnostics();
 
+function browserStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 type PendingWrite = {
   nonce: string;
   text: string;
@@ -50,11 +58,10 @@ export function useHouseholdItems(membership: Membership | null) {
       pendingRef.current = next;
       setPendingWrites(next);
       if (storageKey && typeof window !== "undefined") {
-        const fullyPersisted = savePendingWrites(
-          window.localStorage,
-          storageKey,
-          next,
-        );
+        const storage = browserStorage();
+        const fullyPersisted = storage
+          ? savePendingWrites(storage, storageKey, next)
+          : false;
         setDurabilityLimited(next.length > 0 && !fullyPersisted);
       } else if (next.length === 0) {
         setDurabilityLimited(false);
@@ -143,7 +150,10 @@ export function useHouseholdItems(membership: Membership | null) {
       return;
     }
 
-    const restored = loadPendingWrites(window.localStorage, storageKey) as PendingWrite[];
+    const storage = browserStorage();
+    const restored = storage
+      ? (loadPendingWrites(storage, storageKey) as PendingWrite[])
+      : [];
     pendingRef.current = restored;
     // Storage recovery necessarily happens after hydration.
     setPendingWrites(restored);
