@@ -137,6 +137,7 @@ export function useHouseholdItems(membership: Membership | null) {
     if (!storageKey) {
       pendingRef.current = [];
       // Storage recovery necessarily happens after hydration.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPendingWrites([]);
       setDurabilityLimited(false);
       return;
