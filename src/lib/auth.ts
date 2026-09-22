@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, json, type ApiError } from "./api";
 
 export type AuthUser = { id: string; email: string; created_at: string };
@@ -27,14 +27,18 @@ export function useAuth(): AuthState & {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
+    const generation = ++requestGeneration.current;
     setLoading(true);
     try {
       const next = await readSession();
+      if (generation !== requestGeneration.current) return;
       setSession(next);
       setError(null);
     } catch (requestError) {
+      if (generation !== requestGeneration.current) return;
       // A transport/server failure is not evidence that the user signed out.
       // Preserve the last verified session and surface a retryable error.
       setError(
@@ -43,7 +47,9 @@ export function useAuth(): AuthState & {
           : "Could not verify your session",
       );
     } finally {
-      setLoading(false);
+      if (generation === requestGeneration.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -61,6 +67,7 @@ export function useAuth(): AuthState & {
   const signOut = useCallback(async () => {
     try {
       await api<void>("/api/auth/logout", json("POST"));
+      requestGeneration.current += 1;
       setSession(null);
       setError(null);
       window.dispatchEvent(new Event(AUTH_CHANGED));
