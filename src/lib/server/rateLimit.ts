@@ -17,10 +17,15 @@ export function rateLimitKey(scope: string, value: string): string {
   return `${scope}:${digest}`;
 }
 
-export function requestFingerprint(request: NextRequest): string {
+export function requestFingerprint(request: NextRequest): string | null {
+  // Forwarded IP headers are only trustworthy when the operator explicitly
+  // controls the reverse proxy in front of Noticed. Otherwise a client could
+  // spoof them and evade or poison an IP bucket.
+  if (process.env.NOTICED_TRUST_PROXY !== "1") return null;
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   const realIp = request.headers.get("x-real-ip")?.trim();
-  return rateLimitKey("ip", forwarded || realIp || "unknown");
+  const value = forwarded || realIp;
+  return value ? rateLimitKey("ip", value) : null;
 }
 
 export function assertRateLimit(key: string, limit: number, windowMs: number, now = Date.now()) {
