@@ -1,14 +1,10 @@
 /**
  * Study identity (noticed-review-v4).
  *
- * Household arm is HOUSEHOLD-AUTHORITATIVE: it lives in the shared backend
- * and is written once, so every partner/device in
- * the household reads the same immutable arm. No per-browser randomisation.
- *
- * Participant identity is device-local and personal: each partner receives
- * their own participantStudyId bound to the household's study id. Partners
- * never share participant ids. Both id kinds are opaque UUIDs — the only
- * fields permitted as pseudonymous join keys in research exports.
+ * The household intervention only becomes active after both members explicitly
+ * opt in. Consent is recorded per authenticated household member on the local
+ * backend; the immutable study arm is created once the two-person household is
+ * fully consented. Participant identity remains device-local and pseudonymous.
  */
 
 import { STUDY_VERSION } from "./study.mjs";
@@ -26,14 +22,10 @@ function readAll(storage) {
 
 function writeAll(storage, all) {
   try {
-    storage.setItem(KEY_SAFE(), JSON.stringify(all));
+    storage.setItem(PARTICIPANT_KEY, JSON.stringify(all));
   } catch {
     // Storage unavailable — study mode is optional by design.
   }
-}
-
-function KEY_SAFE() {
-  return PARTICIPANT_KEY;
 }
 
 function uuid() {
@@ -46,31 +38,47 @@ function uuid() {
   });
 }
 
-/**
- * Read/create the household assignment through the authoritative backend.
- * The authenticated endpoint inserts-if-absent under a database transaction,
- * so the first call fixes the household arm forever and
- * every later caller (any partner, any device) reads the same row.
- */
-export async function getOrCreateHouseholdAssignment(householdId) {
-  const response = await fetch(`/api/households/${encodeURIComponent(householdId)}/study`, {
-    method: "POST",
-    credentials: "same-origin",
-  });
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload?.error?.message || "Could not enrol household");
-  const data = payload.data;
+function normalizeStatus(data) {
+  const assignment = data?.assignment;
   return {
-    householdStudyId: data.household_study_id,
-    arm: data.arm,
-    assignedAt: data.assigned_at,
-    studyVersion: data.study_version,
+    active: Boolean(data?.active),
+    awaitingPartner: Boolean(data?.awaitingPartner),
+    memberCount: Number(data?.memberCount ?? 0),
+    consentedCount: Number(data?.consentedCount ?? 0),
+    assignment: assignment
+      ? {
+          householdStudyId: assignment.household_study_id,
+          arm: assignment.arm,
+          assignedAt: assignment.assigned_at,
+          studyVersion: assignment.study_version,
+        }
+      : null,
   };
+}
+
+async function statusRequest(householdId, init) {
+  const response = await fetch(
+    `/api/households/${encodeURIComponent(householdId)}/study`,
+    { credentials: "same-origin", ...init },
+  );
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(payload?.error?.message || "Could not update research mode");
+  }
+  return normalizeStatus(payload?.data);
+}
+
+export function getHouseholdStudyStatus(householdId) {
+  return statusRequest(householdId, { method: "GET" });
+}
+
+export function setHouseholdStudyConsent(householdId, consent) {
+  return statusRequest(householdId, { method: consent ? "POST" : "DELETE" });
 }
 
 /**
  * This person's own membership in an enrolled household: one stable
- * participantStudyId per participant, never shared between partners.
+ * participantStudyId per participant-device, never shared between partners.
  */
 export function getParticipantMembership(
   storage,
@@ -95,10 +103,10 @@ export function getParticipantMembership(
   return { participantStudyId, householdStudyId: hsId, enrolledAt };
 }
 
-
 /**
- * Remove this device's participant identity when consent is withdrawn.
- * The household assignment remains immutable on the backend.
+ * Remove this device's participant identity when the user withdraws locally.
+ * The backend keeps the immutable historical assignment, but the household
+ * intervention is inactive whenever either member is no longer consented.
  */
 export function forgetParticipantMembership(storage, householdStudyId = null) {
   const all = readAll(storage);
