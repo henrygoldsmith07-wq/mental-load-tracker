@@ -26,6 +26,7 @@ export default function WeeklyDigest({
   householdId,
   userId,
   studyArm = null,
+  studyActive = false,
   onPulsePendingChange,
 }: {
   items: Item[];
@@ -34,6 +35,7 @@ export default function WeeklyDigest({
   householdId: string;
   userId: string;
   studyArm?: "insight" | "control" | null;
+  studyActive?: boolean;
   onPulsePendingChange?: (pending: boolean) => void;
 }) {
   const summary = summarizeWeek(items);
@@ -47,7 +49,7 @@ export default function WeeklyDigest({
       ) as AwarenessQuiz,
     [review, currentName, currentUserId],
   );
-  const [pulsePending, setPulsePending] = useState(false);
+  const [pulsePending, setPulsePending] = useState(true);
   const handlePulsePendingChange = useCallback(
     (pending: boolean) => {
       setPulsePending(pending);
@@ -159,7 +161,7 @@ export default function WeeklyDigest({
       {/* A pre-reveal probe is only meaningful if inferred insight content is
           genuinely absent before the check-in settles. Control households
           never receive the inferred pattern layer. */}
-      {studyArm !== "control" && !pulsePending && (
+      {!pulsePending && (!studyActive || studyArm === "insight") && (
         <details className="group">
           <summary className="cursor-pointer text-sm font-medium text-zinc-600 hover:text-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 dark:focus-visible:outline-zinc-100">
             This month&apos;s patterns

@@ -41,10 +41,11 @@ test("the pre-reveal gate covers all study insight surfaces", async () => {
 
   assert.match(board, /<StudyPanel/);
   assert.match(board, /studyArmState === "insight" && !reviewPulsePending/);
+  assert.match(board, /studyActive=\{studyActive\}/);
   assert.match(board, /showInsightSurfaces &&/);
   assert.match(board, /<InvisibleWorkMemory/);
   assert.match(board, /<QuietForecast/);
-  assert.match(digest, /studyArm !== "control" && !pulsePending/);
+  assert.match(digest, /!pulsePending && \(!studyActive \|\| studyArm === "insight"\)/);
   assert.doesNotMatch(digest, /answer the check-in first to try it from memory/);
 });
 
@@ -58,4 +59,14 @@ test("quiet forecast needs three separate weeks before predicting", () => {
 
   assert.deepEqual(forecastUpcomingWork([capture(2), capture(9)], now), []);
   assert.equal(forecastUpcomingWork([capture(2), capture(9), capture(16)], now).length, 1);
+});
+
+
+test("pending state is closed until the pulse has hydrated", async () => {
+  const [digest, pulse] = await Promise.all([
+    source("src/components/WeeklyDigest.tsx"),
+    source("src/components/ReviewPulse.tsx"),
+  ]);
+  assert.match(digest, /useState\(true\)/);
+  assert.match(pulse, /if \(ready\) onPendingChange\?\.\(ask\)/);
 });

@@ -86,8 +86,8 @@ export default function ReviewPulse({
   const summary = useMemo(() => summarizePulse(records), [records]);
 
   useEffect(() => {
-    onPendingChange?.(ask);
-  }, [ask, onPendingChange]);
+    if (ready) onPendingChange?.(ask);
+  }, [ask, onPendingChange, ready]);
 
   function answer(key: "clarity" | "followThrough", value: number) {
     // Selection is temporary component state; nothing persists until an

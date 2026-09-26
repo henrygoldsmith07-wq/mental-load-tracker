@@ -59,7 +59,7 @@ export default function Board({
     participantStudyId: string;
   } | null>(null);
   const [consentStatus, setConsentStatus] = useState<ConsentStatus | undefined>(undefined);
-  const [reviewPulsePending, setReviewPulsePending] = useState(false);
+  const [reviewPulsePending, setReviewPulsePending] = useState(true);
   const [memoryRevealed, setMemoryRevealed] = useState(false);
   const confirmedItems = useMemo(
     () => items.filter((item) => !item.pending),
@@ -106,17 +106,19 @@ export default function Board({
   }, []);
 
   useEffect(() => {
+    let consent: ConsentStatus = "undecided";
+    try {
+      consent = readStudyConsent(window.localStorage);
+    } catch {
+      consent = "undecided";
+    }
     // Browser-only consent read; ordinary use stays outside the study.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setConsentStatus(readStudyConsent(window.localStorage));
+    setConsentStatus(consent);
   }, []);
 
   useEffect(() => {
-    if (consentStatus !== "granted") {
-      setStudyArm(null);
-      setStudyIdentity(null);
-      return;
-    }
+    if (consentStatus !== "granted") return;
 
     let cancelled = false;
     void (async () => {
@@ -248,6 +250,7 @@ export default function Board({
         householdId={membership.household_id}
         userId={membership.user_id}
         studyArm={studyArmState}
+        studyActive={studyActive}
         onPulsePendingChange={setReviewPulsePending}
       />
       {showInsightSurfaces && (

@@ -5,6 +5,14 @@ import {
   withdrawStudyConsent,
 } from "@/lib/studyConsent.mjs";
 
+function localStorageOrNull(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 type Props = {
   status?: "granted" | "declined" | "undecided";
   enrolled: boolean;
@@ -27,8 +35,9 @@ export default function StudyPanel({ status, enrolled, onDecided, onWithdrawn }:
           <button
             type="button"
             onClick={() => {
-              withdrawStudyConsent(window.localStorage);
-              onWithdrawn();
+              if (withdrawStudyConsent(localStorageOrNull())) {
+                onWithdrawn();
+              }
             }}
             data-testid="study-leave"
             className="shrink-0 text-xs text-zinc-500 underline hover:text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:hover:text-zinc-300 dark:focus-visible:outline-zinc-100"
@@ -56,7 +65,7 @@ export default function StudyPanel({ status, enrolled, onDecided, onWithdrawn }:
         <button
           type="button"
           onClick={() => {
-            if (decideStudyConsent(window.localStorage, "granted")) {
+            if (decideStudyConsent(localStorageOrNull(), "granted")) {
               onDecided("granted");
             }
           }}
@@ -68,7 +77,7 @@ export default function StudyPanel({ status, enrolled, onDecided, onWithdrawn }:
         <button
           type="button"
           onClick={() => {
-            if (decideStudyConsent(window.localStorage, "declined")) {
+            if (decideStudyConsent(localStorageOrNull(), "declined")) {
               onDecided("declined");
             }
           }}
