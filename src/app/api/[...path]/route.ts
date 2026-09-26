@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDatabase } from "@/lib/server/db";
 import { BackendError } from "@/lib/server/errors";
@@ -11,17 +12,20 @@ import {
   createItem,
   createSession,
   deleteHousehold,
-  enrollStudy,
+  getStudyStatus,
   leaveHousehold,
   listAuditEvents,
+  listHouseholdMembers,
   listInvitations,
   listItems,
   listMemberships,
   registerUser,
   removeMember,
+  resetPassword,
   revokeInvitation,
   revokeSession,
   setItemResolved,
+  setStudyConsent,
   transferOwnership,
   verifyPassword,
 } from "@/lib/server/noticed";
@@ -87,12 +91,17 @@ async function dispatch(request: NextRequest, context: Context) {
     db.prepare("SELECT 1").get();
     return okay({ status: "ok", service: "noticed", time: new Date().toISOString() });
   }
+  if (segments[0] === "config" && method === "GET") {
+    return okay({
+      legacyClaimEnabled: process.env.NOTICED_ENABLE_LEGACY_CLAIM === "1",
+    });
+  }
 
   if (segments[0] === "auth" && segments[1] === "register" && method === "POST") {
     const input = await body(request);
     const fingerprint = requestFingerprint(request);
     assertRateLimit("register:global", 50, 60_000);
-    assertRateLimit(`register:${fingerprint}`, 5, 10 * 60_000);
+    if (fingerprint) assertRateLimit(`register:${fingerprint}`, 5, 10 * 60_000);
     const user = await registerUser(db, input.email, input.password);
     const session = createSession(db, user.id, SESSION_DAYS);
     const response = okay({ session: { user }, user }, 201);
@@ -103,13 +112,24 @@ async function dispatch(request: NextRequest, context: Context) {
     const input = await body(request);
     const fingerprint = requestFingerprint(request);
     const emailKey = rateLimitKey("login-email", String(input.email ?? "").trim().toLowerCase());
-    assertRateLimit(`login:${fingerprint}`, 30, 10 * 60_000);
+    if (fingerprint) assertRateLimit(`login:${fingerprint}`, 30, 10 * 60_000);
     assertRateLimit(emailKey, 10, 10 * 60_000);
     const user = await verifyPassword(db, input.email, input.password);
     const session = createSession(db, user.id, SESSION_DAYS);
     const response = okay({ session: { user }, user });
     response.cookies.set(sessionCookie(session.token, session.expiresAt));
     return response;
+  }
+  if (segments[0] === "auth" && segments[1] === "reset-password" && method === "POST") {
+    const input = await body(request);
+    const fingerprint = requestFingerprint(request);
+    if (fingerprint) assertRateLimit(`password-reset:${fingerprint}`, 10, 15 * 60_000);
+    assertRateLimit(
+      rateLimitKey("password-reset-token", String(input.token ?? "")),
+      5,
+      15 * 60_000,
+    );
+    return okay(await resetPassword(db, input.token, input.password));
   }
   if (segments[0] === "auth" && segments[1] === "session" && method === "GET") {
     const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
@@ -157,6 +177,9 @@ async function dispatch(request: NextRequest, context: Context) {
     if (segments[2] === "invitations" && segments[3] && method === "DELETE") {
       return okay(revokeInvitation(db, user.id, householdId, segments[3]));
     }
+    if (segments[2] === "members" && segments.length === 3 && method === "GET") {
+      return okay(listHouseholdMembers(db, user.id, householdId));
+    }
     if (segments[2] === "members" && segments[3] && method === "DELETE") {
       return okay(removeMember(db, user.id, householdId, segments[3]));
     }
@@ -166,7 +189,15 @@ async function dispatch(request: NextRequest, context: Context) {
     }
     if (segments[2] === "leave" && method === "POST") return okay(leaveHousehold(db, user.id, householdId));
     if (segments[2] === "audit" && method === "GET") return okay(listAuditEvents(db, user.id, householdId));
-    if (segments[2] === "study" && method === "POST") return okay(enrollStudy(db, user.id, householdId));
+    if (segments[2] === "study" && method === "GET") {
+      return okay(getStudyStatus(db, user.id, householdId));
+    }
+    if (segments[2] === "study" && method === "POST") {
+      return okay(setStudyConsent(db, user.id, householdId, true));
+    }
+    if (segments[2] === "study" && method === "DELETE") {
+      return okay(setStudyConsent(db, user.id, householdId, false));
+    }
     if (segments[2] === "items" && method === "GET") return okay(listItems(db, user.id, householdId));
     if (segments[2] === "items" && method === "POST") {
       const input = await body(request);
@@ -182,17 +213,43 @@ async function dispatch(request: NextRequest, context: Context) {
 }
 
 async function handler(request: NextRequest, context: Context) {
+  const requestId = randomUUID();
   try {
-    return await dispatch(request, context);
+    const response = await dispatch(request, context);
+    response.headers.set("X-Request-Id", requestId);
+    return response;
   } catch (error) {
     if (error instanceof BackendError) {
-      return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: error.status });
+      const response = NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status },
+      );
+      response.headers.set("X-Request-Id", requestId);
+      if (error.status >= 500) {
+        console.error(JSON.stringify({
+          evt: "noticed_request_error",
+          requestId,
+          method: request.method,
+          status: error.status,
+          code: error.code,
+        }));
+      }
+      return response;
     }
-    console.error(error);
-    return NextResponse.json(
+    console.error(JSON.stringify({
+      evt: "noticed_request_error",
+      requestId,
+      method: request.method,
+      status: 500,
+      code: "internal_error",
+      error: error instanceof Error ? error.name : "unknown",
+    }));
+    const response = NextResponse.json(
       { error: { code: "internal_error", message: "An unexpected error occurred" } },
       { status: 500 },
     );
+    response.headers.set("X-Request-Id", requestId);
+    return response;
   }
 }
 
