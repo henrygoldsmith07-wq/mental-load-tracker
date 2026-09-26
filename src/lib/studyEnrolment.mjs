@@ -94,3 +94,29 @@ export function getParticipantMembership(
   const { participantStudyId, householdStudyId: hsId, enrolledAt } = membership;
   return { participantStudyId, householdStudyId: hsId, enrolledAt };
 }
+
+
+/**
+ * Remove this device's participant identity when consent is withdrawn.
+ * The household assignment remains immutable on the backend.
+ */
+export function forgetParticipantMembership(storage, householdStudyId = null) {
+  const all = readAll(storage);
+  let changed = false;
+  for (const [participantId, membership] of Object.entries(all)) {
+    if (!householdStudyId || membership?.householdStudyId === householdStudyId) {
+      delete all[participantId];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    if (Object.keys(all).length === 0 && typeof storage.removeItem === "function") {
+      storage.removeItem(PARTICIPANT_KEY);
+    } else {
+      writeAll(storage, all);
+    }
+  } catch {
+    // Storage unavailable — study mode is optional by design.
+  }
+}

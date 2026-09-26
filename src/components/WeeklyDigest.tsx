@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { Item } from "@/lib/types";
 import { buildWeeklyPersonStats } from "@/lib/personStats.mjs";
 import { summarizeWeek } from "@/lib/weekly.mjs";
@@ -26,6 +26,7 @@ export default function WeeklyDigest({
   householdId,
   userId,
   studyArm = null,
+  onPulsePendingChange,
 }: {
   items: Item[];
   currentName?: string;
@@ -33,6 +34,7 @@ export default function WeeklyDigest({
   householdId: string;
   userId: string;
   studyArm?: "insight" | "control" | null;
+  onPulsePendingChange?: (pending: boolean) => void;
 }) {
   const summary = summarizeWeek(items);
   const review = useMemo(() => buildMonthlyReview(items), [items]);
@@ -46,6 +48,13 @@ export default function WeeklyDigest({
     [review, currentName, currentUserId],
   );
   const [pulsePending, setPulsePending] = useState(false);
+  const handlePulsePendingChange = useCallback(
+    (pending: boolean) => {
+      setPulsePending(pending);
+      onPulsePendingChange?.(pending);
+    },
+    [onPulsePendingChange],
+  );
 
   if (summary.noticed === 0 && summary.resolved === 0) {
     return null;
@@ -142,19 +151,18 @@ export default function WeeklyDigest({
 
       <ReviewPulse
         quiz={quiz}
-        onPendingChange={setPulsePending}
+        onPendingChange={handlePulsePendingChange}
         householdId={householdId}
         userId={userId}
       />
 
-      {/* Control arm receives the identical measurement battery and factual
-          recap, but never the insight layer (patterns/starters/horizon). */}
-      {studyArm !== "control" && (
+      {/* A pre-reveal probe is only meaningful if inferred insight content is
+          genuinely absent before the check-in settles. Control households
+          never receive the inferred pattern layer. */}
+      {studyArm !== "control" && !pulsePending && (
         <details className="group">
           <summary className="cursor-pointer text-sm font-medium text-zinc-600 hover:text-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 dark:focus-visible:outline-zinc-100">
-            {pulsePending
-              ? "This month's patterns — answer the check-in first to try it from memory"
-              : "This month's patterns"}
+            This month&apos;s patterns
           </summary>
           <div className="mt-3">
             <MonthlyPatterns items={items} review={review} />

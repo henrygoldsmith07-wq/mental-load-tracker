@@ -6,12 +6,15 @@ import InvitePanel from "@/components/InvitePanel";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
 import QuietForecast from "@/components/QuietForecast";
+import StudyPanel from "@/components/StudyPanel";
 import WeeklyDigest from "@/components/WeeklyDigest";
 import { handledByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
+import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  forgetParticipantMembership,
   getOrCreateHouseholdAssignment,
   getParticipantMembership,
 } from "@/lib/studyEnrolment.mjs";
@@ -22,6 +25,8 @@ type Props = {
   signingOut?: boolean;
   signOutError?: string | null;
 };
+
+type ConsentStatus = "granted" | "declined" | "undecided";
 
 export default function Board({
   membership,
@@ -49,6 +54,12 @@ export default function Board({
   // in the household shares one immutable arm; each partner keeps a personal
   // participantStudyId on their device.
   const [studyArmState, setStudyArm] = useState<"insight" | "control" | null>(null);
+  const [studyIdentity, setStudyIdentity] = useState<{
+    householdStudyId: string;
+    participantStudyId: string;
+  } | null>(null);
+  const [consentStatus, setConsentStatus] = useState<ConsentStatus | undefined>(undefined);
+  const [reviewPulsePending, setReviewPulsePending] = useState(false);
   const [memoryRevealed, setMemoryRevealed] = useState(false);
   const confirmedItems = useMemo(
     () => items.filter((item) => !item.pending),
@@ -63,9 +74,18 @@ export default function Board({
       ),
     [confirmedItems, membership.display_name, membership.user_id],
   );
+  const studyActive = consentStatus === "granted";
+  const memoryExperienceEnabled =
+    !studyActive || studyArmState === "insight" || studyArmState === null;
+  const showInsightSurfaces =
+    !studyActive || (studyArmState === "insight" && !reviewPulsePending);
+
   const hiddenItemIds = useMemo(
-    () => (memoryRevealed ? [] : handledByPartner.map((item) => item.id)),
-    [handledByPartner, memoryRevealed],
+    () =>
+      memoryExperienceEnabled && !memoryRevealed
+        ? handledByPartner.map((item) => item.id)
+        : [],
+    [handledByPartner, memoryExperienceEnabled, memoryRevealed],
   );
   const visibleItems = useMemo(
     () =>
@@ -86,34 +106,58 @@ export default function Board({
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    try {
-      if (
-        window.localStorage.getItem("noticed.study-consent.v4") !== "granted"
-      ) {
-        return;
-      }
-      void (async () => {
-        try {
-          const assignment = await getOrCreateHouseholdAssignment(membership.household_id);
-          getParticipantMembership(
-            window.localStorage,
-            assignment,
-          );
-          if (!cancelled) {
-            setStudyArm(assignment.arm);
-          }
-        } catch {
-          // Backend unavailable — the review runs without study mode.
-        }
-      })();
-    } catch {
-      // Storage unavailable.
+    // Browser-only consent read; ordinary use stays outside the study.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setConsentStatus(readStudyConsent(window.localStorage));
+  }, []);
+
+  useEffect(() => {
+    if (consentStatus !== "granted") {
+      setStudyArm(null);
+      setStudyIdentity(null);
+      return;
     }
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const assignment = await getOrCreateHouseholdAssignment(membership.household_id);
+        const participant = getParticipantMembership(window.localStorage, assignment);
+        if (!cancelled) {
+          setStudyArm(assignment.arm);
+          setStudyIdentity({
+            householdStudyId: assignment.householdStudyId,
+            participantStudyId: participant.participantStudyId,
+          });
+        }
+      } catch {
+        // Keep study-only insight content closed if assignment is unavailable.
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [membership.household_id]);
+  }, [consentStatus, membership.household_id]);
+
+  const handleStudyDecision = useCallback((decision: "granted" | "declined") => {
+    setConsentStatus(decision);
+  }, []);
+
+  const handleStudyWithdrawn = useCallback(() => {
+    try {
+      forgetParticipantMembership(
+        window.localStorage,
+        studyIdentity?.householdStudyId ?? null,
+      );
+    } catch {
+      // Storage unavailable — nothing durable to forget.
+    }
+    setStudyArm(null);
+    setStudyIdentity(null);
+    setConsentStatus("undecided");
+    setReviewPulsePending(false);
+  }, [studyIdentity?.householdStudyId]);
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
@@ -137,6 +181,12 @@ export default function Board({
         />
       )}
       <CaptureBar onCapture={addItem} />
+      <StudyPanel
+        status={consentStatus}
+        enrolled={studyIdentity != null}
+        onDecided={handleStudyDecision}
+        onWithdrawn={handleStudyWithdrawn}
+      />
       {offline && (
         <p
           role="status"
@@ -191,23 +241,26 @@ export default function Board({
           sign in again if your household access changed.
         </p>
       )}
-      <InvisibleWorkMemory
+      <WeeklyDigest
+        items={confirmedItems}
+        currentName={membership.display_name}
+        currentUserId={membership.user_id}
         householdId={membership.household_id}
         userId={membership.user_id}
-        currentName={membership.display_name}
-        items={confirmedItems}
-        onReviewChange={handleMemoryChange}
+        studyArm={studyArmState}
+        onPulsePendingChange={setReviewPulsePending}
       />
-      <QuietForecast items={forecastItems} />
-      {hiddenItemIds.length === 0 && (
-        <WeeklyDigest
-          items={confirmedItems}
-          currentName={membership.display_name}
-          currentUserId={membership.user_id}
-          householdId={membership.household_id}
-          userId={membership.user_id}
-          studyArm={studyArmState}
-        />
+      {showInsightSurfaces && (
+        <>
+          <InvisibleWorkMemory
+            householdId={membership.household_id}
+            userId={membership.user_id}
+            currentName={membership.display_name}
+            items={confirmedItems}
+            onReviewChange={handleMemoryChange}
+          />
+          <QuietForecast items={forecastItems} />
+        </>
       )}
       {loading ? (
         <p className="text-sm text-zinc-500" role="status">

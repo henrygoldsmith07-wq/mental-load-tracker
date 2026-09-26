@@ -188,7 +188,8 @@ export function forecastUpcomingWork(
   const forecast = [];
   for (const cluster of clusterCaptures(captures)) {
     const weeks = new Set(cluster.items.map((item) => weekKey(item.date)));
-    if (cluster.items.length < 2 || weeks.size < 2) continue;
+    // Two coincidentally similar weeks are not enough to forecast a household rhythm.
+    if (cluster.items.length < 3 || weeks.size < 3) continue;
 
     const dayCounts = new Map();
     for (const item of cluster.items) {

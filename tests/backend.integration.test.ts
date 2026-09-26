@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, type Database } from "../src/lib/server/db";
 import { BackendError } from "../src/lib/server/errors";
+import { assertRateLimit, resetRateLimitsForTests } from "../src/lib/server/rateLimit";
 import {
   acceptInvitation, authenticateSession, createHousehold, createInvitation,
   createItem, createSession, enrollStudy, listAuditEvents, listItems,
@@ -9,7 +10,10 @@ import {
 
 let db: Database;
 beforeEach(() => { db = openDatabase(":memory:"); });
-afterEach(() => db.close());
+afterEach(() => {
+  db.close();
+  resetRateLimitsForTests();
+});
 
 async function user(email: string) {
   return registerUser(db, email, "correct-horse-battery-staple");
@@ -79,5 +83,36 @@ describe("household isolation", () => {
     const audit = listAuditEvents(db, owner.id, household.householdId);
     expect(audit.some((event) => event.action === "household_created")).toBe(true);
     expect(JSON.stringify(audit)).not.toContain("correct-horse");
+  });
+});
+
+
+describe("product boundaries", () => {
+  it("keeps new accounts to one household and households to two people", async () => {
+    const owner = await user("pair-owner@example.com");
+    const member = await user("pair-member@example.com");
+    const outsider = await user("pair-outsider@example.com");
+
+    const first = createHousehold(db, owner.id, "Owner", "#6366f1");
+    expect(() => createHousehold(db, owner.id, "Owner", "#6366f1"))
+      .toThrowError(BackendError);
+
+    const invite = createInvitation(db, owner.id, first.householdId);
+    acceptInvitation(db, member.id, invite.token, "Member", "#ec4899");
+    expect(() => createInvitation(db, owner.id, first.householdId))
+      .toThrowError(BackendError);
+
+    createHousehold(db, outsider.id, "Outsider", "#0ea5e9");
+    expect(() => acceptInvitation(db, outsider.id, invite.token, "Outsider", "#0ea5e9"))
+      .toThrowError(BackendError);
+  });
+
+  it("throttles repeated sensitive attempts", () => {
+    assertRateLimit("login:test", 2, 60_000, 1000);
+    assertRateLimit("login:test", 2, 60_000, 1001);
+    expect(() => assertRateLimit("login:test", 2, 60_000, 1002))
+      .toThrowError(BackendError);
+    expect(() => assertRateLimit("login:test", 2, 60_000, 61_001))
+      .not.toThrow();
   });
 });
