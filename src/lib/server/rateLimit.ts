@@ -1,0 +1,41 @@
+import { createHash } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { BackendError } from "./errors";
+
+type Bucket = { count: number; resetAt: number };
+const globalStore = globalThis as typeof globalThis & {
+  noticedRateLimits?: Map<string, Bucket>;
+};
+
+function store() {
+  if (!globalStore.noticedRateLimits) globalStore.noticedRateLimits = new Map();
+  return globalStore.noticedRateLimits;
+}
+
+export function rateLimitKey(scope: string, value: string): string {
+  const digest = createHash("sha256").update(value).digest("hex").slice(0, 24);
+  return `${scope}:${digest}`;
+}
+
+export function requestFingerprint(request: NextRequest): string {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  return rateLimitKey("ip", forwarded || realIp || "unknown");
+}
+
+export function assertRateLimit(key: string, limit: number, windowMs: number, now = Date.now()) {
+  const buckets = store();
+  const current = buckets.get(key);
+  if (!current || current.resetAt <= now) {
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    return;
+  }
+  if (current.count >= limit) {
+    throw new BackendError(429, "rate_limited", "Too many attempts. Please wait and try again.");
+  }
+  current.count += 1;
+}
+
+export function resetRateLimitsForTests() {
+  store().clear();
+}

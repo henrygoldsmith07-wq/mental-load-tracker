@@ -9,7 +9,7 @@ A shared board for the invisible labour of running a household. Noticed now incl
 - Membership-scoped households and items
 - Owner-only, one-time invitations stored as hashes and expiring after seven days
 - Idempotent offline capture retries using per-user client nonces
-- Item and invitation rate limits
+- Item, invitation, authentication, and legacy-migration rate limits
 - Owner-only household audit records
 - Household-consistent research assignment
 - Automatic, transactional SQLite migrations
@@ -62,4 +62,4 @@ See [MIGRATING_FROM_SUPABASE.md](./MIGRATING_FROM_SUPABASE.md). Do not cancel th
 
 ## Product scope
 
-Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, and quiet forecast remain local product features; the backend only synchronizes the household record and enforces access.
+Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. New accounts are intentionally limited to one two-person household so the product stays a shared-memory tool rather than a group task manager. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, and quiet forecast remain local product features; the backend only synchronizes the household record and enforces access.

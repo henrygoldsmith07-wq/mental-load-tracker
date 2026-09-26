@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDatabase } from "@/lib/server/db";
 import { BackendError } from "@/lib/server/errors";
+import { assertRateLimit, rateLimitKey, requestFingerprint } from "@/lib/server/rateLimit";
 import {
   acceptInvitation,
   authenticateSession,
@@ -89,6 +90,9 @@ async function dispatch(request: NextRequest, context: Context) {
 
   if (segments[0] === "auth" && segments[1] === "register" && method === "POST") {
     const input = await body(request);
+    const fingerprint = requestFingerprint(request);
+    assertRateLimit("register:global", 50, 60_000);
+    assertRateLimit(`register:${fingerprint}`, 5, 10 * 60_000);
     const user = await registerUser(db, input.email, input.password);
     const session = createSession(db, user.id, SESSION_DAYS);
     const response = okay({ session: { user }, user }, 201);
@@ -97,6 +101,10 @@ async function dispatch(request: NextRequest, context: Context) {
   }
   if (segments[0] === "auth" && segments[1] === "login" && method === "POST") {
     const input = await body(request);
+    const fingerprint = requestFingerprint(request);
+    const emailKey = rateLimitKey("login-email", String(input.email ?? "").trim().toLowerCase());
+    assertRateLimit(`login:${fingerprint}`, 30, 10 * 60_000);
+    assertRateLimit(emailKey, 10, 10 * 60_000);
     const user = await verifyPassword(db, input.email, input.password);
     const session = createSession(db, user.id, SESSION_DAYS);
     const response = okay({ session: { user }, user });
@@ -129,6 +137,10 @@ async function dispatch(request: NextRequest, context: Context) {
     return okay(acceptInvitation(db, user.id, input.token, input.displayName, input.color));
   }
   if (segments[0] === "households" && segments[1] === "claim-legacy" && method === "POST") {
+    if (process.env.NOTICED_ENABLE_LEGACY_CLAIM === "0") {
+      throw new BackendError(404, "legacy_claim_disabled", "Legacy household migration is disabled");
+    }
+    assertRateLimit(rateLimitKey("legacy-claim", user.id), 5, 60 * 60_000);
     const input = await body(request);
     return okay(claimLegacyHousehold(db, user.id, input.legacyCode, input.displayName, input.color));
   }
