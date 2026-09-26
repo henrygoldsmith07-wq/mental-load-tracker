@@ -69,3 +69,39 @@ test("two partners coordinate one household while another stays blind to it", as
   await contextB.close();
   await contextC.close();
 });
+
+
+test("same-name partners still count as different people", async ({ browser }) => {
+  const suffix = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const captureText = `Same-name identity probe ${suffix}`;
+
+  const contextA = await browser.newContext();
+  const pageA = await contextA.newPage();
+  await createOwner(pageA, "Alex");
+
+  await pageA.getByTestId("invite-toggle").click();
+  await pageA.getByTestId("create-invite").click();
+  const inviteLink = await pageA.getByTestId("invite-link").inputValue();
+
+  const contextB = await browser.newContext();
+  const pageB = await contextB.newPage();
+  await pageB.goto(inviteLink);
+  await createAccount(pageB, email("same-name-partner"));
+  await pageB.getByLabel("Your name").fill("Alex");
+  await pageB.getByRole("button", { name: "Join household" }).click();
+  await expect(pageB).toHaveURL(/\/board/);
+
+  await pageA.getByLabel("Add what you noticed this week").fill(captureText);
+  await pageA.getByRole("button", { name: "Log it" }).click();
+  await expect(pageB.getByText(captureText, { exact: true })).toBeVisible({ timeout: 25_000 });
+
+  await pageB.getByRole("button", { name: "Mark as I did this" }).first().click();
+  await expect(pageB.getByRole("button", { name: /Marked as I did this/ }).first()).toBeVisible();
+
+  await pageA.reload();
+  await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible({ timeout: 25_000 });
+  await expect(pageA.getByText(/Before we show what Alex handled/)).toBeVisible();
+
+  await contextA.close();
+  await contextB.close();
+});

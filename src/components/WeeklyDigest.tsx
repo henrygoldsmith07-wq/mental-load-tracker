@@ -1,41 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { Item } from "@/lib/types";
-import { isSameWeek } from "@/lib/date";
+import { buildWeeklyPersonStats } from "@/lib/personStats.mjs";
 import { summarizeWeek } from "@/lib/weekly.mjs";
 import { buildMonthlyReview, makeAwarenessQuestion } from "@/lib/patterns.mjs";
 import MonthlyPatterns from "@/components/MonthlyPatterns";
 import ReviewPulse, { type AwarenessQuiz } from "@/components/ReviewPulse";
-
-type PersonStats = {
-  name: string;
-  color: string;
-  noticed: number;
-  resolved: number;
-};
-
-function buildStats(items: Item[]): PersonStats[] {
-  const now = new Date();
-  const byName = new Map<string, PersonStats>();
-
-  function ensure(name: string, color: string): PersonStats {
-    const existing = byName.get(name);
-    if (existing) return existing;
-    const created: PersonStats = { name, color, noticed: 0, resolved: 0 };
-    byName.set(name, created);
-    return created;
-  }
-
-  for (const item of items) {
-    if (isSameWeek(new Date(item.created_at), now)) {
-      ensure(item.noticed_by, item.noticed_by_color).noticed += 1;
-    }
-    if (item.resolved && item.resolved_at && isSameWeek(new Date(item.resolved_at), now)) {
-      ensure(item.resolved_by ?? item.noticed_by, item.noticed_by_color).resolved += 1;
-    }
-  }
-
-  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
-}
 
 const WEEK_LABELS = ["Noticed", "Resolved", "Recurring", "Still open"] as const;
 
@@ -53,25 +22,47 @@ function StatBlock({ label, value }: { label: string; value: number }) {
 export default function WeeklyDigest({
   items,
   currentName,
+  currentUserId,
+  householdId,
+  userId,
   studyArm = null,
+  studyActive = false,
+  onPulsePendingChange,
 }: {
   items: Item[];
   currentName?: string;
+  currentUserId: string;
+  householdId: string;
+  userId: string;
   studyArm?: "insight" | "control" | null;
+  studyActive?: boolean;
+  onPulsePendingChange?: (pending: boolean) => void;
 }) {
   const summary = summarizeWeek(items);
   const review = useMemo(() => buildMonthlyReview(items), [items]);
   const quiz = useMemo(
-    () => makeAwarenessQuestion(review, currentName ?? null) as AwarenessQuiz,
-    [review, currentName],
+    () =>
+      makeAwarenessQuestion(
+        review,
+        currentName ?? null,
+        currentUserId,
+      ) as AwarenessQuiz,
+    [review, currentName, currentUserId],
   );
-  const [pulsePending, setPulsePending] = useState(false);
+  const [pulsePending, setPulsePending] = useState(true);
+  const handlePulsePendingChange = useCallback(
+    (pending: boolean) => {
+      setPulsePending(pending);
+      onPulsePendingChange?.(pending);
+    },
+    [onPulsePendingChange],
+  );
 
   if (summary.noticed === 0 && summary.resolved === 0) {
     return null;
   }
 
-  const stats = buildStats(items);
+  const stats = buildWeeklyPersonStats(items);
   const counts = [
     summary.noticed,
     summary.resolved,
@@ -140,14 +131,16 @@ export default function WeeklyDigest({
           </h3>
           <ul className="flex flex-wrap gap-x-6 gap-y-3">
             {stats.map((s) => (
-              <li key={s.name} className="flex items-center gap-3">
+              <li key={s.key} className="flex items-center gap-3">
                 <span
                   className="h-3 w-3 shrink-0 rounded-full"
                   style={{ backgroundColor: s.color }}
                   aria-hidden="true"
                 />
                 <div className="text-sm">
-                  <p className="font-medium">{s.name}</p>
+                  <p className="font-medium">
+                    {s.userId === currentUserId ? "You" : s.name}
+                  </p>
                   <p className="text-zinc-500 dark:text-zinc-400">
                     noticed {s.noticed} &middot; resolved {s.resolved}
                   </p>
@@ -158,16 +151,20 @@ export default function WeeklyDigest({
         </div>
       )}
 
-      <ReviewPulse quiz={quiz} onPendingChange={setPulsePending} />
+      <ReviewPulse
+        quiz={quiz}
+        onPendingChange={handlePulsePendingChange}
+        householdId={householdId}
+        userId={userId}
+      />
 
-      {/* Control arm receives the identical measurement battery and factual
-          recap, but never the insight layer (patterns/starters/horizon). */}
-      {studyArm !== "control" && (
+      {/* A pre-reveal probe is only meaningful if inferred insight content is
+          genuinely absent before the check-in settles. Control households
+          never receive the inferred pattern layer. */}
+      {!pulsePending && (!studyActive || studyArm === "insight") && (
         <details className="group">
           <summary className="cursor-pointer text-sm font-medium text-zinc-600 hover:text-zinc-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 dark:focus-visible:outline-zinc-100">
-            {pulsePending
-              ? "This month's patterns — answer the check-in first to try it from memory"
-              : "This month's patterns"}
+            This month&apos;s patterns
           </summary>
           <div className="mt-3">
             <MonthlyPatterns items={items} review={review} />

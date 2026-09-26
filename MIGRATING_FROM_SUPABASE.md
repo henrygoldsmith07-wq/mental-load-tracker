@@ -12,5 +12,6 @@ For an existing production project:
 6. Start Noticed with `NOTICED_DATABASE_PATH` pointing to the imported database.
 7. Verify two-account household sharing, cross-household denial, item resolution, and database backup/restore.
 8. Deploy the new frontend/backend together, then retire Supabase only after a rollback window.
+9. After the legacy-code migration window closes, set `NOTICED_ENABLE_LEGACY_CLAIM=0` so the bridge is no longer exposed.
 
 The target schema is [backend/migrations/001_initial.sql](./backend/migrations/001_initial.sql). A production importer must be written against the exact exported columns and user-reset plan; guessing that mapping risks orphaning memberships or assigning data to the wrong account.

@@ -23,7 +23,17 @@ export function nextBackoffMs(attempt, baseMs = 1_000, capMs = 30_000) {
  * Writes that failed for transient reasons stay queued for a retry; writes
  * rejected by validation or permissions are surfaced immediately instead.
  */
-export function isRetryableWriteError(message) {
+export function isRetryableWriteError(message, status) {
+  const numericStatus = Number(status);
+  if (Number.isInteger(numericStatus) && numericStatus >= 100 && numericStatus <= 599) {
+    return (
+      numericStatus === 408 ||
+      numericStatus === 425 ||
+      numericStatus === 429 ||
+      (numericStatus >= 500 && numericStatus <= 599)
+    );
+  }
+
   const text = String(message ?? "").toLowerCase();
   return (
     text.includes("fetch") ||

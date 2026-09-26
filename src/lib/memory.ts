@@ -1,4 +1,5 @@
 import type { Item } from "./types";
+import { clusterByTopic, topicSimilarity, topicTokens } from "./textSimilarity.mjs";
 
 /**
  * A small, deliberately explainable model of a household rhythm. The model
@@ -24,35 +25,6 @@ export type RecallResult = {
   extras: string[];
   percentage: number;
 };
-
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "and",
-  "are",
-  "at",
-  "check",
-  "for",
-  "i",
-  "in",
-  "is",
-  "it",
-  "my",
-  "need",
-  "needs",
-  "of",
-  "on",
-  "organise",
-  "organize",
-  "please",
-  "the",
-  "to",
-  "up",
-  "what",
-  "with",
-  "would",
-  "you",
-]);
 
 function validDate(value: string | null | undefined): Date | null {
   if (!value) return null;
@@ -88,43 +60,14 @@ function dayName(day: number): string {
   );
 }
 
-function singularize(token: string): string {
-  if (token.length > 4 && token.endsWith("ies")) return `${token.slice(0, -3)}y`;
-  if (token.length > 4 && token.endsWith("s")) return token.slice(0, -1);
-  return token;
-}
-
 /** Convert a free-text item into comparable, non-judgmental topic words. */
 export function memoryTokens(text: string): string[] {
-  const words = text
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(singularize)
-    .filter((word) => !STOP_WORDS.has(word));
-
-  return Array.from(new Set(words));
+  return topicTokens(text);
 }
 
-/**
- * Similarity is intentionally transparent: it is the overlap of topic words
- * plus a containment check for short variants such as “school requirements”
- * and “check school requirements for next week”.
- */
+/** Shared explainable similarity used by memory and forecasting. */
 export function memorySimilarity(left: string, right: string): number {
-  const leftTokens = memoryTokens(left);
-  const rightTokens = memoryTokens(right);
-  if (leftTokens.length === 0 || rightTokens.length === 0) return 0;
-
-  const rightSet = new Set(rightTokens);
-  const intersection = leftTokens.filter((token) => rightSet.has(token)).length;
-  if (intersection === 0) return 0;
-  const union = new Set([...leftTokens, ...rightTokens]).size;
-  const jaccard = intersection / union;
-  const containment = intersection / Math.min(leftTokens.length, rightTokens.length);
-  return Math.max(jaccard, containment * 0.9);
+  return topicSimilarity(left, right);
 }
 
 type PatternCluster = {
@@ -133,31 +76,7 @@ type PatternCluster = {
 };
 
 function clusterItems(items: Item[]): PatternCluster[] {
-  const clusters: PatternCluster[] = [];
-
-  for (const item of items) {
-    const tokens = memoryTokens(item.text);
-    if (tokens.length === 0) continue;
-
-    let best: PatternCluster | null = null;
-    let bestScore = 0;
-    for (const cluster of clusters) {
-      const score = memorySimilarity(item.text, cluster.representative);
-      if (score > bestScore) {
-        best = cluster;
-        bestScore = score;
-      }
-    }
-
-    // A single shared generic word (e.g. “school”) is not a recurring topic.
-    if (best && bestScore >= 0.56) {
-      best.items.push(item);
-    } else {
-      clusters.push({ items: [item], representative: item.text });
-    }
-  }
-
-  return clusters;
+  return clusterByTopic(items, (item: Item) => item.text) as PatternCluster[];
 }
 
 function patternId(label: string): string {
@@ -225,15 +144,24 @@ export function detectRecurringWork(
 }
 
 /** Items another household member resolved during the current week. */
-export function handledByOtherThisWeek(items: Item[], currentName: string, now = new Date()): Item[] {
+export function handledByOtherThisWeek(
+  items: Item[],
+  currentUserId: string,
+  currentName: string,
+  now = new Date(),
+): Item[] {
   return items
     .filter((item) => {
       const resolvedAt = validDate(item.resolved_at);
+      const resolvedByOther = item.resolved_by_user_id
+        ? item.resolved_by_user_id !== currentUserId
+        : Boolean(item.resolved_by && item.resolved_by !== currentName);
+
       return Boolean(
         !item.pending &&
           item.resolved &&
           item.resolved_by &&
-          item.resolved_by !== currentName &&
+          resolvedByOther &&
           resolvedAt &&
           isSameWeekAs(resolvedAt, now),
       );

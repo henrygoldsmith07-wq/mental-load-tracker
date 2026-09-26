@@ -9,7 +9,7 @@ A shared board for the invisible labour of running a household. Noticed now incl
 - Membership-scoped households and items
 - Owner-only, one-time invitations stored as hashes and expiring after seven days
 - Idempotent offline capture retries using per-user client nonces
-- Item and invitation rate limits
+- Item, invitation, authentication, and legacy-migration rate limits
 - Owner-only household audit records
 - Household-consistent research assignment
 - Automatic, transactional SQLite migrations
@@ -50,7 +50,7 @@ docker compose up -d --build
 
 The `noticed_data` volume persists the database. Put HTTPS in front of the service in production; Caddy or another reverse proxy can handle certificates. Set `NOTICED_APP_ORIGIN` when the public origin differs from the origin Next.js sees behind the proxy.
 
-This SQLite deployment intentionally supports one application instance. Multiple replicas cannot safely share a local SQLite volume; move the same service layer to PostgreSQL before horizontally scaling.
+This SQLite deployment intentionally supports one application instance. Multiple replicas cannot safely share a local SQLite volume; move the same service layer to PostgreSQL before horizontally scaling. Serverless deployments with ephemeral filesystems (including a default Vercel Functions deployment) are not a supported persistence target for this backend; use the Docker/self-hosted path or move the service layer to durable PostgreSQL first.
 
 ## Backups
 
@@ -62,4 +62,11 @@ See [MIGRATING_FROM_SUPABASE.md](./MIGRATING_FROM_SUPABASE.md). Do not cancel th
 
 ## Product scope
 
-Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, and quiet forecast remain local product features; the backend only synchronizes the household record and enforces access.
+Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. New accounts are intentionally limited to one two-person household so the product stays a shared-memory tool rather than a group task manager. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, quiet forecast, and kind-of-work breakdown remain local product features; the backend only synchronizes the household record and enforces access.
+
+
+### Kind of work
+
+Categories answer what a capture was about. The kind-of-work layer answers what it took: **anticipation**, **working it out**, **deciding**, or **keeping track**. Anticipation and keeping track are the least visible because they often leave nothing tangible behind.
+
+This layer is deliberately conservative. Unclear captures stay unclassified; distribution claims require at least eight classified captures and five captures per person. Stable user ids keep same-name household members separate, and ambiguous same-name comparisons are not surfaced as person-to-person claims. The output remains an observation and a conversation starter, never a score or assignment.

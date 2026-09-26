@@ -43,8 +43,65 @@ function monthStart(date, offsetMonths = 0) {
  * 1 (perfectly even). Intentionally simple and explainable over any number
  * of household members: distance of the busiest share from a fair split.
  */
-export function balanceFromShares(topShare) {
-  return 1 - Math.abs(topShare - 0.5) * 2;
+export function balanceFromShares(topShare, peopleCount = 2) {
+  const count = Math.max(1, Math.floor(Number(peopleCount) || 1));
+  if (count === 1) return 0;
+
+  const share = Math.min(1, Math.max(0, Number(topShare) || 0));
+  const fairShare = 1 / count;
+  if (share <= fairShare) return 1;
+
+  return Math.max(
+    0,
+    1 - (share - fairShare) / (1 - fairShare),
+  );
+}
+
+function identityKey(userId, name) {
+  return userId ? `user:${userId}` : `legacy:${name}`;
+}
+
+function itemIdentity(item) {
+  const name = String(item?.noticed_by ?? "Someone");
+  const userId =
+    typeof item?.created_by === "string" && item.created_by
+      ? item.created_by
+      : null;
+  return {
+    key: identityKey(userId, name),
+    userId,
+    name,
+    color: item?.noticed_by_color ?? null,
+  };
+}
+
+function resolverIdentity(item) {
+  const noticed = itemIdentity(item);
+  const name = String(item?.resolved_by ?? noticed.name);
+  const explicitUserId =
+    typeof item?.resolved_by_user_id === "string" && item.resolved_by_user_id
+      ? item.resolved_by_user_id
+      : null;
+
+  // Older/imported rows may have resolver names but no resolver user id.
+  // When the resolver name still matches the noticer, keep the known creator
+  // identity instead of inventing a false hand-off.
+  const userId =
+    explicitUserId ??
+    (name === noticed.name ? noticed.userId : null);
+
+  return {
+    key: identityKey(userId, name),
+    userId,
+    name,
+  };
+}
+
+function sameIdentity(person, reviewerName, reviewerUserId) {
+  if (person?.userId && reviewerUserId) {
+    return person.userId === reviewerUserId;
+  }
+  return Boolean(reviewerName && person?.name === reviewerName);
 }
 
 function aggregateThemes(items, startMs, endMs) {
@@ -75,16 +132,20 @@ function aggregateThemes(items, startMs, endMs) {
 
     const entry = ensureTheme(category);
     entry.count += 1;
-    const person = String(item.noticed_by ?? "Someone");
-    const personEntry =
-      entry.byPerson.get(person) ?? { count: 0, color: item.noticed_by_color };
+    const person = itemIdentity(item);
+    const personEntry = entry.byPerson.get(person.key) ?? {
+      ...person,
+      count: 0,
+    };
     personEntry.count += 1;
-    entry.byPerson.set(person, personEntry);
+    // Prefer the newest visible identity for the same stable user id.
+    personEntry.name = person.name;
+    personEntry.color = person.color ?? personEntry.color;
+    entry.byPerson.set(person.key, personEntry);
   }
 
-  // Pass two: who ended up closing each theme's items this month. Noticing
-  // is the invisible half of a responsibility; attributing the resolution
-  // too is what makes "who carries this" visible as one whole loop.
+  // Pass two: who ended up closing each theme's items this month. Stable ids
+  // keep same-name household members separate and make hand-offs accurate.
   for (const item of items) {
     if (!item.resolved || !item.resolved_at) continue;
     const resolvedAt = new Date(item.resolved_at).getTime();
@@ -94,38 +155,57 @@ function aggregateThemes(items, startMs, endMs) {
 
     const entry = ensureTheme(category);
     entry.resolutions += 1;
-    const noticedBy = String(item.noticed_by ?? "Someone");
-    const resolver = String(item.resolved_by ?? noticedBy ?? "Someone");
-    if (resolver !== noticedBy) entry.handoffs += 1;
-    entry.byResolver.set(resolver, (entry.byResolver.get(resolver) ?? 0) + 1);
+    const noticed = itemIdentity(item);
+    const resolver = resolverIdentity(item);
+    if (resolver.key !== noticed.key) entry.handoffs += 1;
+    const resolverEntry = entry.byResolver.get(resolver.key) ?? {
+      ...resolver,
+      count: 0,
+    };
+    resolverEntry.count += 1;
+    resolverEntry.name = resolver.name;
+    entry.byResolver.set(resolver.key, resolverEntry);
   }
 
   return Array.from(themes.values())
     .map((theme) => {
-      const people = Array.from(theme.byPerson.entries())
-        .map(([name, { count, color }]) => ({ name, count, color }))
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      const people = Array.from(theme.byPerson.values())
+        .sort(
+          (a, b) =>
+            b.count - a.count ||
+            a.name.localeCompare(b.name) ||
+            a.key.localeCompare(b.key),
+        );
       const total = people.reduce((sum, p) => sum + p.count, 0) || 1;
       const topShare = people[0] ? people[0].count / total : 0;
 
-      const resolvers = Array.from(theme.byResolver.entries()).sort(
-        (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+      const resolvers = Array.from(theme.byResolver.values()).sort(
+        (a, b) =>
+          b.count - a.count ||
+          a.name.localeCompare(b.name) ||
+          a.key.localeCompare(b.key),
       );
       const resolutionTotal =
-        resolvers.reduce((sum, [, count]) => sum + count, 0) || 1;
+        resolvers.reduce((sum, resolver) => sum + resolver.count, 0) || 1;
 
       return {
         id: theme.id,
         label: theme.label,
         count: theme.count,
         people,
+        topKey: people[0]?.key ?? null,
+        topUserId: people[0]?.userId ?? null,
         topName: people[0]?.name ?? null,
         topShare,
-        balance: balanceFromShares(topShare),
+        balance: balanceFromShares(topShare, people.length),
         resolutions: theme.resolutions,
         handoffs: theme.handoffs,
-        resolveTopName: resolvers[0]?.[0] ?? null,
-        resolveTopShare: resolvers.length ? resolvers[0][1] / resolutionTotal : 0,
+        resolveTopKey: resolvers[0]?.key ?? null,
+        resolveTopUserId: resolvers[0]?.userId ?? null,
+        resolveTopName: resolvers[0]?.name ?? null,
+        resolveTopShare: resolvers.length
+          ? resolvers[0].count / resolutionTotal
+          : 0,
       };
     })
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
@@ -176,8 +256,11 @@ export function findRecurringOpen(items, endMs, now = new Date()) {
 
     const byPerson = new Map();
     for (const item of ordered) {
-      const person = String(item.noticed_by ?? "Someone");
-      byPerson.set(person, (byPerson.get(person) ?? 0) + 1);
+      const person = itemIdentity(item);
+      const existing = byPerson.get(person.key) ?? { ...person, count: 0 };
+      existing.count += 1;
+      existing.name = person.name;
+      byPerson.set(person.key, existing);
     }
 
     const firstSeenMs = Math.min(
@@ -191,7 +274,19 @@ export function findRecurringOpen(items, endMs, now = new Date()) {
       lastSeen: latest.created_at,
       firstSeen: new Date(firstSeenMs).toISOString(),
       weeksBack: Math.max(1, Math.round((now.getTime() - firstSeenMs) / WEEK_MS)),
-      noticedBy: Array.from(byPerson.entries()).sort((a, b) => b[1] - a[1]),
+      noticedBy: Array.from(byPerson.values())
+        .sort(
+          (a, b) =>
+            b.count - a.count ||
+            a.name.localeCompare(b.name) ||
+            a.key.localeCompare(b.key),
+        )
+        .map((person) => [
+          person.name,
+          person.count,
+          person.userId,
+          person.key,
+        ]),
     });
   }
 
@@ -271,7 +366,7 @@ export function buildInsights(themes, recurringOpen) {
       theme.topShare >= CONCENTRATION_MIN_SHARE &&
       theme.people.length >= 2 &&
       theme.resolutions >= SOLO_CARRY_MIN_RESOLUTIONS &&
-      theme.resolveTopName === theme.topName &&
+      theme.resolveTopKey === theme.topKey &&
       theme.resolveTopShare >= CONCENTRATION_MIN_SHARE;
 
     if (soloCarry) {
@@ -521,27 +616,42 @@ export function buildMonthlyReview(items, now = new Date()) {
  * ...
  * @param {object} review
  * @param {string|null} [reviewerName] signed-in member; enables partner semantics
+ * @param {string|null} [reviewerUserId] stable signed-in user id when available
  * @returns {{ id: string, prompt: string, options: {id:string,label:string}[], correctId: string } | null}
  */
-export function makeAwarenessQuestion(review, reviewerName = null) {
+export function makeAwarenessQuestion(
+  review,
+  reviewerName = null,
+  reviewerUserId = null,
+) {
   const reviewer = typeof reviewerName === "string" ? reviewerName : null;
+  const reviewerId =
+    typeof reviewerUserId === "string" && reviewerUserId
+      ? reviewerUserId
+      : null;
   const recurring = Array.isArray(review?.recurringOpen)
     ? [...review.recurringOpen]
     : [];
 
-  const othersCount = (entry, name) =>
+  const othersCount = (entry, name, userId) =>
     (entry.noticedBy ?? [])
-      .filter(([person]) => person !== name)
+      .filter(([personName, , personUserId]) =>
+        !sameIdentity(
+          { name: personName, userId: personUserId ?? null },
+          name,
+          userId,
+        ),
+      )
       .reduce((sum, [, n]) => sum + n, 0);
 
   if (recurring.length >= 3 && reviewer) {
     const ranked = [...recurring].sort(
-      (a, b) => othersCount(b, reviewer) - othersCount(a, reviewer),
+      (a, b) => othersCount(b, reviewer, reviewerId) - othersCount(a, reviewer, reviewerId),
     );
-    const top = othersCount(ranked[0], reviewer);
+    const top = othersCount(ranked[0], reviewer, reviewerId);
     if (
       top >= 2 &&
-      top > othersCount(ranked[1], reviewer) &&
+      top > othersCount(ranked[1], reviewer, reviewerId) &&
       ranked[0].occurrences >= 2
     ) {
       return {
@@ -566,8 +676,6 @@ export function makeAwarenessQuestion(review, reviewerName = null) {
       return {
         type: "recurring-household",
         questionVersion: AWARENESS_QUESTION_VERSION,
-        type: "recurring-household",
-        questionVersion: AWARENESS_QUESTION_VERSION,
         id: `recurring:${ranked[0].text.length}:${ranked[0].occurrences}`,
         prompt:
           "Which responsibility has needed the most reminders this month?",
@@ -583,10 +691,13 @@ export function makeAwarenessQuestion(review, reviewerName = null) {
 
   const themes = Array.isArray(review?.themes) ? review.themes : [];
   const themeScore = (theme) =>
-    reviewerName
+    reviewer
       ? theme.people
-          .filter((p) => p.name !== reviewer)
-          .reduce((sum, p) => sum + p.count, 0)
+          .filter(
+            (person) =>
+              !sameIdentity(person, reviewer, reviewerId),
+          )
+          .reduce((sum, person) => sum + person.count, 0)
       : theme.count;
 
   if (themes.length >= 3 && themes[0].count >= 2) {

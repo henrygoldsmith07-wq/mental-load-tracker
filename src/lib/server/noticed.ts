@@ -6,6 +6,7 @@ import { assert, BackendError } from "./errors";
 
 const COLOR = /^#[0-9a-f]{6}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const HOUSEHOLD_MAX_MEMBERS = 2;
 
 type MembershipRow = {
   household_id: string;
@@ -85,6 +86,36 @@ function requireOwner(db: Database, householdId: string, userId: string): Member
   return row;
 }
 
+function membershipCountForUser(db: Database, userId: string): number {
+  const row = db.prepare("SELECT COUNT(*) AS count FROM household_memberships WHERE user_id = ?")
+    .get(userId) as { count: number };
+  return Number(row.count);
+}
+
+function householdMemberCount(db: Database, householdId: string): number {
+  const row = db.prepare("SELECT COUNT(*) AS count FROM household_memberships WHERE household_id = ?")
+    .get(householdId) as { count: number };
+  return Number(row.count);
+}
+
+function requireAvailableHouseholdSlot(db: Database, userId: string, householdId?: string) {
+  if (householdId && membership(db, householdId, userId)) return;
+  assert(
+    membershipCountForUser(db, userId) === 0,
+    409,
+    "household_membership_exists",
+    "Noticed supports one household per account; leave your current household before joining another",
+  );
+  if (householdId) {
+    assert(
+      householdMemberCount(db, householdId) < HOUSEHOLD_MAX_MEMBERS,
+      409,
+      "household_full",
+      "Noticed households are designed for two people",
+    );
+  }
+}
+
 export async function registerUser(db: Database, emailInput: unknown, passwordInput: unknown) {
   assert(typeof emailInput === "string" && EMAIL.test(emailInput.trim()) && emailInput.length <= 254,
     400, "invalid_email", "Enter a valid email address");
@@ -122,6 +153,14 @@ export function createSession(db: Database, userId: string, days = 30) {
   const id = randomUUID();
   const secret = randomBytes(32).toString("base64url");
   const now = new Date();
+  // Authentication rejects expired/revoked rows regardless; this bounded
+  // cleanup simply prevents a long-running self-host from accumulating them.
+  db.prepare(`DELETE FROM sessions
+    WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)`)
+    .run(
+      now.toISOString(),
+      new Date(now.getTime() - 7 * 86_400_000).toISOString(),
+    );
   const expiresAt = new Date(now.getTime() + days * 86_400_000);
   db.prepare(`INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?)`)
@@ -164,6 +203,7 @@ export function createHousehold(db: Database, userId: string, displayName: unkno
   const householdId = randomUUID();
   const now = new Date().toISOString();
   return transaction(db, () => {
+    requireAvailableHouseholdSlot(db, userId);
     db.prepare("INSERT INTO households (id, name, created_at) VALUES (?, 'Our household', ?)")
       .run(householdId, now);
     db.prepare(`INSERT INTO household_memberships
@@ -177,6 +217,12 @@ export function createHousehold(db: Database, userId: string, displayName: unkno
 
 export function createInvitation(db: Database, userId: string, householdId: string) {
   requireOwner(db, householdId, userId);
+  assert(
+    householdMemberCount(db, householdId) < HOUSEHOLD_MAX_MEMBERS,
+    409,
+    "household_full",
+    "This two-person household already has both members",
+  );
   const now = new Date();
   const active = db.prepare(`SELECT COUNT(*) AS count FROM household_invitations
     WHERE household_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?`)
@@ -227,6 +273,7 @@ export function acceptInvitation(db: Database, userId: string, token: unknown, d
     assert(invitation, 400, "invalid_invitation", "That invitation is no longer valid");
     const existing = membership(db, invitation.household_id, userId);
     if (!existing) {
+      requireAvailableHouseholdSlot(db, userId, invitation.household_id);
       db.prepare(`INSERT INTO household_memberships
         (household_id, user_id, role, display_name, color, created_at, updated_at)
         VALUES (?, ?, 'member', ?, ?, ?, ?)`)
@@ -245,6 +292,7 @@ export function claimLegacyHousehold(db: Database, userId: string, legacyCode: u
   assert(typeof legacyCode === "string" && legacyCode.trim(), 400, "invalid_legacy_code", "Legacy code is required");
   const identity = validateIdentity(displayName, color);
   return transaction(db, () => {
+    requireAvailableHouseholdSlot(db, userId);
     const household = db.prepare(`SELECT id, name FROM households WHERE legacy_code = ?
       AND legacy_claimed_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM household_memberships m WHERE m.household_id = households.id

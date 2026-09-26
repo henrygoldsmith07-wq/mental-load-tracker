@@ -21,6 +21,10 @@
 const KEY = "noticed.review-pulse.v1";
 export const PULSE_SCALE = ["No", "A little", "Mostly", "Yes"];
 
+export function reviewPulseStorageKey(householdId, userId) {
+  return `${KEY}:${encodeURIComponent(String(householdId))}:${encodeURIComponent(String(userId))}`;
+}
+
 // Stamped onto every submitted observation so history remembers which
 // engines produced it, independent of whatever runs at export time.
 import { STUDY_VERSION, PATTERN_ENGINE_VERSION } from "./study.mjs";
@@ -42,30 +46,30 @@ export function weekKey(now = new Date()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function readAll(storage) {
+export function readPulseRecords(storage, storageKey = KEY) {
   try {
-    const parsed = JSON.parse(storage.getItem(KEY) ?? "[]");
+    const parsed = JSON.parse(storage.getItem(storageKey) ?? "[]");
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-function writeAll(storage, records) {
+function writeAll(storage, records, storageKey = KEY) {
   try {
-    storage.setItem(KEY, JSON.stringify(records));
+    storage.setItem(storageKey, JSON.stringify(records));
   } catch {
     // Storage unavailable (private mode, quota) — the pulse is optional by design.
   }
 }
 
 /** Mark that the weekly review panel was rendered this week. Idempotent. */
-export function recordReviewOpened(storage, now = new Date()) {
-  const records = readAll(storage);
+export function recordReviewOpened(storage, now = new Date(), storageKey = KEY) {
+  const records = readPulseRecords(storage, storageKey);
   const week = weekKey(now);
   if (!records.some((record) => record.week === week && record.openedAt)) {
     records.push({ week, openedAt: new Date(now).toISOString() });
-    writeAll(storage, records);
+    writeAll(storage, records, storageKey);
   }
   return records;
 }
@@ -90,8 +94,8 @@ export function needsPulse(records, now = new Date()) {
  * reload the questions do not reappear, and the study classifies the week as
  * `skipped` — distinct from answered and from not-opened.
  */
-export function skipCheckIn(storage, now = new Date()) {
-  const records = readAll(storage);
+export function skipCheckIn(storage, now = new Date(), storageKey = KEY) {
+  const records = readPulseRecords(storage, storageKey);
   const week = weekKey(now);
   const existing = records.find((r) => r.week === week);
   if (existing) {
@@ -99,7 +103,7 @@ export function skipCheckIn(storage, now = new Date()) {
   } else {
     records.push({ week, skippedAt: new Date(now).toISOString() });
   }
-  writeAll(storage, records);
+  writeAll(storage, records, storageKey);
   return records;
 }
 
@@ -123,6 +127,7 @@ export function submitCheckIn(
   storage,
   { clarity, followThrough, awareness } = {},
   now = new Date(),
+  storageKey = KEY,
 ) {
   const valid = (v) =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 3;
@@ -131,7 +136,7 @@ export function submitCheckIn(
       "a weekly observation requires both clarity and follow-through (0-3); missing answers must stay missing",
     );
   }
-  const records = readAll(storage);
+  const records = readPulseRecords(storage, storageKey);
   const week = weekKey(now);
   let entry = records.find((r) => r.week === week);
   if (!entry) {
@@ -157,7 +162,7 @@ export function submitCheckIn(
   entry.studyVersion = STUDY_VERSION;
   entry.pulseQuestionVersion = PULSE_QUESTION_VERSION;
   entry.patternEngineVersion = PATTERN_ENGINE_VERSION;
-  writeAll(storage, records);
+  writeAll(storage, records, storageKey);
   return records;
 }
 

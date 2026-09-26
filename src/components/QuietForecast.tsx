@@ -50,7 +50,10 @@ function CopyStarterButton({ entry }: { entry: ForecastEntry }) {
 }
 
 function ForecastRow({ entry }: { entry: ForecastEntry }) {
-  const rhythmLabel = entry.consistency >= 0.75 ? "steady rhythm" : "emerging rhythm";
+  const rhythmLabel =
+    entry.weeksSeen >= 4 && entry.consistency >= 0.75
+      ? "steady rhythm"
+      : "emerging rhythm";
 
   return (
     <li

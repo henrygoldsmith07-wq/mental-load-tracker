@@ -1,8 +1,10 @@
+import { clusterByTopic, topicTokens } from "./textSimilarity.mjs";
+
 /**
  * A small, conservative horizon for Noticed's anticipatory layer.
  *
  * The forecast is derived only from captures already on the board. It looks
- * for a topic that has appeared across at least two separate weeks, then
+ * for a topic that has appeared across at least three separate weeks, then
  * projects its most common weekday into the next seven days. This is a
  * "may surface" signal, never a deadline: no item is created, assigned, or
  * sent anywhere.
@@ -13,35 +15,6 @@
 const DAY_MS = 86_400_000;
 const FORECAST_WINDOW_DAYS = 7;
 const HISTORY_WINDOW_DAYS = 84;
-
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "and",
-  "are",
-  "at",
-  "check",
-  "for",
-  "i",
-  "in",
-  "is",
-  "it",
-  "my",
-  "need",
-  "needs",
-  "of",
-  "on",
-  "organise",
-  "organize",
-  "please",
-  "the",
-  "to",
-  "up",
-  "what",
-  "with",
-  "would",
-  "you",
-]);
 
 function startOfDay(value) {
   const date = new Date(value);
@@ -66,63 +39,6 @@ function validDate(value) {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function singularize(token) {
-  if (token.length > 4 && token.endsWith("ies")) return `${token.slice(0, -3)}y`;
-  if (token.length > 4 && token.endsWith("s")) return token.slice(0, -1);
-  return token;
-}
-
-function tokens(text) {
-  return Array.from(
-    new Set(
-      String(text ?? "")
-        .toLocaleLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, " ")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-        .map(singularize)
-        .filter((word) => !STOP_WORDS.has(word)),
-    ),
-  );
-}
-
-function similarity(left, right) {
-  const leftTokens = tokens(left);
-  const rightTokens = tokens(right);
-  if (leftTokens.length === 0 || rightTokens.length === 0) return 0;
-
-  const rightSet = new Set(rightTokens);
-  const intersection = leftTokens.filter((token) => rightSet.has(token)).length;
-  if (intersection === 0) return 0;
-  const union = new Set([...leftTokens, ...rightTokens]).size;
-  const jaccard = intersection / union;
-  const containment = intersection / Math.min(leftTokens.length, rightTokens.length);
-  return Math.max(jaccard, containment * 0.9);
-}
-
-function clusterCaptures(captures) {
-  const clusters = [];
-
-  for (const capture of captures) {
-    let best = null;
-    let bestScore = 0;
-    for (const cluster of clusters) {
-      const score = similarity(capture.text, cluster.representative);
-      if (score > bestScore) {
-        best = cluster;
-        bestScore = score;
-      }
-    }
-
-    // One generic shared word is not enough to call something a rhythm.
-    if (best && bestScore >= 0.56) best.items.push(capture);
-    else clusters.push({ representative: capture.text, items: [capture] });
-  }
-
-  return clusters;
 }
 
 function dayName(day) {
@@ -186,9 +102,10 @@ export function forecastUpcomingWork(
     .filter((capture) => capture.text.length > 0);
 
   const forecast = [];
-  for (const cluster of clusterCaptures(captures)) {
+  for (const cluster of clusterByTopic(captures, (capture) => capture.text)) {
     const weeks = new Set(cluster.items.map((item) => weekKey(item.date)));
-    if (cluster.items.length < 2 || weeks.size < 2) continue;
+    // Two coincidentally similar weeks are not enough to forecast a household rhythm.
+    if (cluster.items.length < 3 || weeks.size < 3) continue;
 
     const dayCounts = new Map();
     for (const item of cluster.items) {
@@ -210,7 +127,7 @@ export function forecastUpcomingWork(
     const consistency = Number((typicalDayCount / cluster.items.length).toFixed(2));
     const examples = Array.from(new Set(cluster.items.map((item) => item.text))).slice(0, 3);
     forecast.push({
-      id: `${tokens(label).join("-") || "quiet-forecast"}-${dateKey(nextDate)}`,
+      id: `${topicTokens(label).join("-") || "quiet-forecast"}-${dateKey(nextDate)}`,
       label,
       nextDate: dateKey(nextDate),
       daysUntil,

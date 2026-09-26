@@ -5,7 +5,9 @@ import {
   PULSE_SCALE,
   formatPulseHistory,
   needsPulse,
+  readPulseRecords,
   recordReviewOpened,
+  reviewPulseStorageKey,
   skipCheckIn,
   submitCheckIn,
   summarizePulse,
@@ -29,14 +31,6 @@ export type AwarenessQuiz = {
   correctId: string;
 } | null;
 
-function readStored(): PulseRecords {
-  try {
-    return JSON.parse(window.localStorage.getItem("noticed.review-pulse.v1") ?? "[]");
-  } catch {
-    return [];
-  }
-}
-
 const QUESTIONS = [
   { key: "clarity" as const, text: "I have a clear picture of what my partner is carrying." },
   { key: "followThrough" as const, text: "Things we noticed actually got done." },
@@ -45,10 +39,14 @@ const QUESTIONS = [
 export default function ReviewPulse({
   quiz,
   onPendingChange,
+  householdId,
+  userId,
 }: {
   quiz?: AwarenessQuiz;
   onPendingChange?: (pending: boolean) => void;
-} = {}) {
+  householdId: string;
+  userId: string;
+}) {
   const [ready, setReady] = useState(false);
   const [records, setRecords] = useState<PulseRecords>([]);
   const [dismissed, setDismissed] = useState(false);
@@ -58,18 +56,28 @@ export default function ReviewPulse({
   // Local-only until BOTH self-reports exist — missing stays null, never 0.
   const [clarity, setClarity] = useState<number | null>(null);
   const [followThrough, setFollowThrough] = useState<number | null>(null);
+  const storageKey = useMemo(
+    () => reviewPulseStorageKey(householdId, userId),
+    [householdId, userId],
+  );
 
   useEffect(() => {
     try {
-      recordReviewOpened(window.localStorage);
+      const storage = window.localStorage;
+      recordReviewOpened(storage, new Date(), storageKey);
+      // Browser-only storage read; must happen after hydration.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRecords(readPulseRecords(storage, storageKey) as PulseRecords);
     } catch {
-      // Storage unavailable — the pulse simply never appears.
+      // Storage unavailable — the optional pulse stays hidden.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDismissed(true);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRecords([]);
     }
-    // Browser-only storage read; must happen after hydration.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setRecords(readStored());
     setReady(true);
-  }, []);
+  }, [storageKey]);
 
   const ask = useMemo(
     () => ready && !dismissed && needsPulse(records),
@@ -78,8 +86,8 @@ export default function ReviewPulse({
   const summary = useMemo(() => summarizePulse(records), [records]);
 
   useEffect(() => {
-    onPendingChange?.(ask);
-  }, [ask, onPendingChange]);
+    if (ready) onPendingChange?.(ask);
+  }, [ask, onPendingChange, ready]);
 
   function answer(key: "clarity" | "followThrough", value: number) {
     // Selection is temporary component state; nothing persists until an
@@ -90,7 +98,9 @@ export default function ReviewPulse({
 
   function deferWeek() {
     try {
-      setRecords(skipCheckIn(window.localStorage) as PulseRecords);
+      setRecords(
+        skipCheckIn(window.localStorage, new Date(), storageKey) as PulseRecords,
+      );
     } catch {
       setDismissed(true);
     }
@@ -190,22 +200,27 @@ export default function ReviewPulse({
               disabled={!bothAnswered}
               onClick={() => {
                 try {
-                  const next = submitCheckIn(window.localStorage, {
-                    clarity: clarity ?? 0,
-                    followThrough: followThrough ?? 0,
-                    awareness:
-                      quiz === undefined
-                        ? undefined
-                        : {
-                            offered: quiz != null,
-                            correct: scoreAwarenessAnswer(
-                              quiz ?? null,
-                              quizChoice,
-                            ),
-                            type: quiz?.type,
-                            version: quiz?.questionVersion,
-                          },
-                  });
+                  const next = submitCheckIn(
+                    window.localStorage,
+                    {
+                      clarity: clarity ?? 0,
+                      followThrough: followThrough ?? 0,
+                      awareness:
+                        quiz === undefined
+                          ? undefined
+                          : {
+                              offered: quiz != null,
+                              correct: scoreAwarenessAnswer(
+                                quiz ?? null,
+                                quizChoice,
+                              ),
+                              type: quiz?.type,
+                              version: quiz?.questionVersion,
+                            },
+                    },
+                    new Date(),
+                    storageKey,
+                  );
                   setRecords(next as PulseRecords);
                 } catch {
                   // Unreachable while the button is gated on bothAnswered.
@@ -221,7 +236,7 @@ export default function ReviewPulse({
               </p>
             )}
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Stays on this device. No accounts, no analytics.
+              Stays on this device and is kept separate for this household account. No analytics.
             </p>
           </>
         )}

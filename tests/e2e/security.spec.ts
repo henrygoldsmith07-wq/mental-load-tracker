@@ -11,6 +11,7 @@ async function createOwner(page: Page) {
   await page.getByLabel("Your name").fill("Test owner");
   await page.getByRole("button", { name: "Create household" }).click();
   await expect(page).toHaveURL(/\/board/);
+  return email;
 }
 
 test("unauthenticated users reach the authentication gate", async ({ page }) => {
@@ -46,4 +47,37 @@ test("the board exposes accessible capture and resolution controls", async ({ pa
   await page.getByRole("button", { name: "Log it" }).click();
   await expect(page.getByText("Accessibility probe item")).toBeVisible();
   await expect(page.getByRole("button", { name: "Mark as I did this" }).first()).toBeVisible();
+});
+
+
+test("a failed logout keeps the user on the board with a retryable error", async ({ page }) => {
+  await createOwner(page);
+  await page.route("**/api/auth/logout", async (route) => {
+    await route.abort();
+  });
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+
+  await expect(page).toHaveURL(/\/board/);
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Could not sign out" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
+});
+
+
+test("a returning owner signs back into the existing household without onboarding", async ({ page }) => {
+  const address = await createOwner(page);
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Sign in to Noticed" })).toBeVisible();
+
+  await page.getByLabel("Email").fill(address);
+  await page.getByLabel("Password").fill("correct-horse-battery-staple");
+  await page.locator('button[type="submit"]').click();
+
+  await expect(page).toHaveURL(/\/board\?household=/, { timeout: 15_000 });
+  await expect(page.getByText("Invite someone to this household")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create household" })).not.toBeVisible();
 });

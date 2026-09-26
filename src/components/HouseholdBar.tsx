@@ -4,10 +4,15 @@ import type { Membership } from "@/lib/types";
 
 type Props = {
   membership: Membership;
-  onSignOut: () => void;
+  onSignOut: () => void | Promise<void>;
+  signingOut?: boolean;
 };
 
-export default function HouseholdBar({ membership, onSignOut }: Props) {
+export default function HouseholdBar({
+  membership,
+  onSignOut,
+  signingOut = false,
+}: Props) {
   return (
     <div className="flex w-full flex-wrap items-center justify-between gap-3 border-b border-zinc-200 pb-4 dark:border-zinc-800">
       <div className="flex items-center gap-2">
@@ -26,9 +31,11 @@ export default function HouseholdBar({ membership, onSignOut }: Props) {
       <button
         type="button"
         onClick={onSignOut}
-        className="min-h-11 px-1 text-sm text-zinc-600 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:text-zinc-300 dark:focus-visible:outline-zinc-100"
+        disabled={signingOut}
+        aria-busy={signingOut}
+        className="min-h-11 px-1 text-sm text-zinc-600 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-zinc-300 dark:focus-visible:outline-zinc-100"
       >
-        Sign out
+        {signingOut ? "Signing out…" : "Sign out"}
       </button>
     </div>
   );

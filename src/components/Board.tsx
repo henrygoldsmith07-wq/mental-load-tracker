@@ -5,28 +5,45 @@ import HouseholdBar from "@/components/HouseholdBar";
 import InvitePanel from "@/components/InvitePanel";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
+import LoadKinds from "@/components/LoadKinds";
 import QuietForecast from "@/components/QuietForecast";
+import StudyPanel from "@/components/StudyPanel";
 import WeeklyDigest from "@/components/WeeklyDigest";
 import { handledByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
+import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  forgetParticipantMembership,
   getOrCreateHouseholdAssignment,
   getParticipantMembership,
 } from "@/lib/studyEnrolment.mjs";
 
 type Props = {
   membership: Membership;
-  onSignOut: () => void;
+  onSignOut: () => void | Promise<void>;
+  signingOut?: boolean;
+  signOutError?: string | null;
 };
 
-export default function Board({ membership, onSignOut }: Props) {
+type ConsentStatus = "granted" | "declined" | "undecided";
+
+export default function Board({
+  membership,
+  onSignOut,
+  signingOut = false,
+  signOutError = null,
+}: Props) {
   const {
     items,
     loading,
     error,
+    captureError,
+    actionError,
+    mutatingItemIds,
     offline,
+    durabilityLimited,
     unsavedCount,
     addItem,
     resolveItem,
@@ -38,18 +55,38 @@ export default function Board({ membership, onSignOut }: Props) {
   // in the household shares one immutable arm; each partner keeps a personal
   // participantStudyId on their device.
   const [studyArmState, setStudyArm] = useState<"insight" | "control" | null>(null);
+  const [studyIdentity, setStudyIdentity] = useState<{
+    householdStudyId: string;
+    participantStudyId: string;
+  } | null>(null);
+  const [consentStatus, setConsentStatus] = useState<ConsentStatus | undefined>(undefined);
+  const [reviewPulsePending, setReviewPulsePending] = useState(true);
   const [memoryRevealed, setMemoryRevealed] = useState(false);
   const confirmedItems = useMemo(
     () => items.filter((item) => !item.pending),
     [items],
   );
   const handledByPartner = useMemo(
-    () => handledByOtherThisWeek(confirmedItems, membership.display_name),
-    [confirmedItems, membership.display_name],
+    () =>
+      handledByOtherThisWeek(
+        confirmedItems,
+        membership.user_id,
+        membership.display_name,
+      ),
+    [confirmedItems, membership.display_name, membership.user_id],
   );
+  const studyActive = consentStatus === "granted";
+  const memoryExperienceEnabled =
+    !studyActive || studyArmState === "insight";
+  const showInsightSurfaces =
+    !studyActive || (studyArmState === "insight" && !reviewPulsePending);
+
   const hiddenItemIds = useMemo(
-    () => (memoryRevealed ? [] : handledByPartner.map((item) => item.id)),
-    [handledByPartner, memoryRevealed],
+    () =>
+      memoryExperienceEnabled && !memoryRevealed
+        ? handledByPartner.map((item) => item.id)
+        : [],
+    [handledByPartner, memoryExperienceEnabled, memoryRevealed],
   );
   const visibleItems = useMemo(
     () =>
@@ -70,38 +107,76 @@ export default function Board({ membership, onSignOut }: Props) {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    let consent: ConsentStatus = "undecided";
     try {
-      if (
-        window.localStorage.getItem("noticed.study-consent.v4") !== "granted"
-      ) {
-        return;
-      }
-      void (async () => {
-        try {
-          const assignment = await getOrCreateHouseholdAssignment(membership.household_id);
-          getParticipantMembership(
-            window.localStorage,
-            assignment,
-          );
-          if (!cancelled) {
-            setStudyArm(assignment.arm);
-          }
-        } catch {
-          // Backend unavailable — the review runs without study mode.
-        }
-      })();
+      consent = readStudyConsent(window.localStorage);
     } catch {
-      // Storage unavailable.
+      consent = "undecided";
     }
+    // Browser-only consent read; ordinary use stays outside the study.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setConsentStatus(consent);
+  }, []);
+
+  useEffect(() => {
+    if (consentStatus !== "granted") return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const assignment = await getOrCreateHouseholdAssignment(membership.household_id);
+        const participant = getParticipantMembership(window.localStorage, assignment);
+        if (!cancelled) {
+          setStudyArm(assignment.arm);
+          setStudyIdentity({
+            householdStudyId: assignment.householdStudyId,
+            participantStudyId: participant.participantStudyId,
+          });
+        }
+      } catch {
+        // Keep study-only insight content closed if assignment is unavailable.
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [membership.household_id]);
+  }, [consentStatus, membership.household_id]);
+
+  const handleStudyDecision = useCallback((decision: "granted" | "declined") => {
+    setConsentStatus(decision);
+  }, []);
+
+  const handleStudyWithdrawn = useCallback(() => {
+    try {
+      forgetParticipantMembership(
+        window.localStorage,
+        studyIdentity?.householdStudyId ?? null,
+      );
+    } catch {
+      // Storage unavailable — nothing durable to forget.
+    }
+    setStudyArm(null);
+    setStudyIdentity(null);
+    setConsentStatus("undecided");
+    setReviewPulsePending(false);
+  }, [studyIdentity?.householdStudyId]);
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
-      <HouseholdBar membership={membership} onSignOut={onSignOut} />
+      <HouseholdBar
+        membership={membership}
+        onSignOut={onSignOut}
+        signingOut={signingOut}
+      />
+      {signOutError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          {signOutError}
+        </p>
+      )}
       {membership.role === "owner" && (
         <InvitePanel
           householdId={membership.household_id}
@@ -109,13 +184,19 @@ export default function Board({ membership, onSignOut }: Props) {
         />
       )}
       <CaptureBar onCapture={addItem} />
+      <StudyPanel
+        status={consentStatus}
+        enrolled={studyIdentity != null}
+        onDecided={handleStudyDecision}
+        onWithdrawn={handleStudyWithdrawn}
+      />
       {offline && (
         <p
           role="status"
           className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"
         >
-          You appear to be offline. Captures are kept on this device and sent
-          when the connection returns.
+          Noticed cannot sync right now. Captures stay on this device and retry
+          automatically when syncing is available again.
         </p>
       )}
       {unsavedCount > 0 && (
@@ -127,28 +208,64 @@ export default function Board({ membership, onSignOut }: Props) {
           {unsavedCount === 1 ? "capture is" : "captures are"} waiting to sync.
         </p>
       )}
+      {unsavedCount > 0 && durabilityLimited && (
+        <p
+          role="alert"
+          className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+        >
+          Your browser could not store the full waiting queue. Keep this tab
+          open until it syncs; reloading could lose unsynced captures.
+        </p>
+      )}
+      {captureError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          That capture was not saved. Its text is back in the box so you can
+          edit it or try again.
+        </p>
+      )}
+      {actionError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          That change was not confirmed. We are refreshing the household so the
+          item stays accurate; you can try again.
+        </p>
+      )}
       {error && (
         <p
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          We could not sync this household. Your access may have been removed; sign out and sign in again.
+          Noticed could not refresh this household. Check your connection, or
+          sign in again if your household access changed.
         </p>
       )}
-      <InvisibleWorkMemory
+      <WeeklyDigest
+        items={confirmedItems}
+        currentName={membership.display_name}
+        currentUserId={membership.user_id}
         householdId={membership.household_id}
         userId={membership.user_id}
-        currentName={membership.display_name}
-        items={confirmedItems}
-        onReviewChange={handleMemoryChange}
+        studyArm={studyArmState}
+        studyActive={studyActive}
+        onPulsePendingChange={setReviewPulsePending}
       />
-      <QuietForecast items={forecastItems} />
-      {hiddenItemIds.length === 0 && (
-        <WeeklyDigest
-          items={confirmedItems}
-          currentName={membership.display_name}
-          studyArm={studyArmState}
-        />
+      {showInsightSurfaces && (
+        <>
+          <InvisibleWorkMemory
+            householdId={membership.household_id}
+            userId={membership.user_id}
+            currentName={membership.display_name}
+            items={confirmedItems}
+            onReviewChange={handleMemoryChange}
+          />
+          <QuietForecast items={forecastItems} />
+          <LoadKinds items={confirmedItems} />
+        </>
       )}
       {loading ? (
         <p className="text-sm text-zinc-500" role="status">
@@ -161,6 +278,7 @@ export default function Board({ membership, onSignOut }: Props) {
           onResolve={resolveItem}
           onReopen={reopenItem}
           currentName={membership.display_name}
+          mutatingItemIds={mutatingItemIds}
         />
       )}
     </div>

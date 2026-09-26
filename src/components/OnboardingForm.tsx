@@ -15,7 +15,7 @@ type Props = {
 
 type Mode = "start" | "invite" | "legacy";
 
-function invitationTokenFromInput(value: string) {
+export function invitationTokenFromInput(value: string) {
   const trimmed = value.trim();
   try {
     const url = new URL(trimmed);
@@ -106,17 +106,17 @@ export default function OnboardingForm({ initialInvitationToken, onComplete }: P
 
       {mode === "invite" && (
         <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Invitation token</span>
+          <span className="font-medium">Invitation link or token</span>
           <input
             value={invitationToken}
             onChange={(e) => setInvitationToken(e.target.value)}
-            placeholder="Paste the invite link token"
+            placeholder="Paste the invitation link or token"
             className="rounded-md border border-zinc-300 bg-transparent px-3 py-2 font-mono text-xs focus-visible:border-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-500 dark:border-zinc-700"
-            maxLength={64}
+            maxLength={2048}
             required
           />
           <span className="text-xs text-zinc-500 dark:text-zinc-400">
-            Invitations expire after 7 days and can be revoked by the owner.
+            You can paste the full Noticed invitation link or just its token. Invitations expire after 7 days and can be revoked by the owner.
           </span>
         </label>
       )}

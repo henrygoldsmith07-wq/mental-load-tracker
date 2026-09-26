@@ -3,11 +3,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convergeItems, isRetryableWriteError } from "./connection.mjs";
 import { createDiagnostics } from "./diagnostics.mjs";
+import {
+  loadPendingWrites,
+  pendingWritesKey,
+  savePendingWrites,
+} from "./pendingWrites.mjs";
 import { api, json, type ApiError } from "./api";
 import type { Item, Membership } from "./types";
 
 const POLL_INTERVAL_MS = 20_000;
 const diagnostics = createDiagnostics();
+
+function browserStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
 
 type PendingWrite = {
   nonce: string;
@@ -22,15 +35,40 @@ export function useHouseholdItems(membership: Membership | null) {
   const [pendingWrites, setPendingWrites] = useState<PendingWrite[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [captureError, setCaptureError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [mutatingItemIds, setMutatingItemIds] = useState<Set<string>>(() => new Set());
   const [offline, setOffline] = useState(false);
+  const [durabilityLimited, setDurabilityLimited] = useState(false);
   const [confirmedNonces, setConfirmedNonces] = useState<Set<string>>(() => new Set());
   const householdId = membership?.household_id ?? null;
+  const storageKey = useMemo(
+    () =>
+      membership
+        ? pendingWritesKey(membership.user_id, membership.household_id)
+        : null,
+    [membership],
+  );
   const pendingRef = useRef<PendingWrite[]>([]);
+  const flushingRef = useRef(false);
+  const mutatingRef = useRef(new Set<string>());
 
-  const setPending = useCallback((next: PendingWrite[]) => {
-    pendingRef.current = next;
-    setPendingWrites(next);
-  }, []);
+  const setPending = useCallback(
+    (next: PendingWrite[]) => {
+      pendingRef.current = next;
+      setPendingWrites(next);
+      if (storageKey && typeof window !== "undefined") {
+        const storage = browserStorage();
+        const fullyPersisted = storage
+          ? savePendingWrites(storage, storageKey, next)
+          : false;
+        setDurabilityLimited(next.length > 0 && !fullyPersisted);
+      } else if (next.length === 0) {
+        setDurabilityLimited(false);
+      }
+    },
+    [storageKey],
+  );
 
   const confirmNonce = useCallback((nonce: string) => {
     setConfirmedNonces((previous) => new Set(previous).add(nonce));
@@ -67,32 +105,60 @@ export function useHouseholdItems(membership: Membership | null) {
   }, [householdId]);
 
   const flushPendingWrites = useCallback(async () => {
-    if (!householdId) return;
-    let remaining = pendingRef.current;
-    while (remaining.length) {
-      const entry = remaining[0]!;
-      try {
-        await api<Item>(`/api/households/${householdId}/items`, json("POST", {
-          text: entry.text,
-          clientNonce: entry.nonce,
-        }));
-        confirmNonce(entry.nonce);
-        remaining = remaining.slice(1);
-        setPending(remaining);
-      } catch (requestError) {
-        const typed = requestError as ApiError;
-        if (isRetryableWriteError(typed.message)) {
-          setOffline(true);
-          break;
+    if (!householdId || flushingRef.current) return;
+    flushingRef.current = true;
+    try {
+      while (pendingRef.current.length) {
+        const entry = pendingRef.current[0]!;
+        try {
+          await api<Item>(`/api/households/${householdId}/items`, json("POST", {
+            text: entry.text,
+            clientNonce: entry.nonce,
+          }));
+          confirmNonce(entry.nonce);
+          setPending(
+            pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
+          );
+        } catch (requestError) {
+          const typed = requestError as ApiError;
+          if (isRetryableWriteError(typed.message, typed.status)) {
+            setOffline(true);
+            break;
+          }
+
+          // A permanently rejected capture must not block later valid captures.
+          setPending(
+            pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
+          );
+          setCaptureError(typed.message);
         }
-        remaining = remaining.slice(1);
-        setPending(remaining);
-        setError(typed.message);
-        break;
       }
+
+      if (!pendingRef.current.length) await refresh();
+    } finally {
+      flushingRef.current = false;
     }
-    if (!pendingRef.current.length) await refresh();
   }, [confirmNonce, householdId, refresh, setPending]);
+
+  useEffect(() => {
+    if (!storageKey) {
+      pendingRef.current = [];
+      // Storage recovery necessarily happens after hydration.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPendingWrites([]);
+      setDurabilityLimited(false);
+      return;
+    }
+
+    const storage = browserStorage();
+    const restored = storage
+      ? (loadPendingWrites(storage, storageKey) as PendingWrite[])
+      : [];
+    pendingRef.current = restored;
+    // Storage recovery necessarily happens after hydration.
+    setPendingWrites(restored);
+    if (restored.length) void flushPendingWrites();
+  }, [flushPendingWrites, storageKey]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -102,13 +168,20 @@ export function useHouseholdItems(membership: Membership | null) {
 
   useEffect(() => {
     if (!householdId) return;
-    const interval = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
+
+    const sync = () => {
+      void refresh();
+      if (pendingRef.current.length) void flushPendingWrites();
+    };
+    const interval = window.setInterval(sync, POLL_INTERVAL_MS);
     const onOnline = () => {
       setOffline(false);
-      void refresh();
-      void flushPendingWrites();
+      sync();
     };
-    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") sync();
+    };
+
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
@@ -119,9 +192,10 @@ export function useHouseholdItems(membership: Membership | null) {
   }, [flushPendingWrites, householdId, refresh]);
 
   const addItem = useCallback(async (text: string) => {
-    if (!householdId) return;
+    if (!householdId) return false;
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
+    setCaptureError(null);
     const nonce = crypto.randomUUID();
     const entry: PendingWrite = {
       nonce,
@@ -136,33 +210,62 @@ export function useHouseholdItems(membership: Membership | null) {
       confirmNonce(nonce);
       setPending(pendingRef.current.filter((candidate) => candidate.nonce !== nonce));
       await refresh();
+      return true;
     } catch (requestError) {
       const typed = requestError as ApiError;
-      diagnostics.record({ class: "write-failure", context: "items:create", outcome: isRetryableWriteError(typed.message) ? "queued" : "rejected", code: typed.code });
-      if (isRetryableWriteError(typed.message)) {
+      diagnostics.record({ class: "write-failure", context: "items:create", outcome: isRetryableWriteError(typed.message, typed.status) ? "queued" : "rejected", code: typed.code });
+      if (isRetryableWriteError(typed.message, typed.status)) {
         setOffline(true);
-        return;
+        return true;
       }
       setPending(pendingRef.current.filter((candidate) => candidate.nonce !== nonce));
-      setError(typed.message);
+      setCaptureError(typed.message);
+      return false;
     }
   }, [confirmNonce, householdId, membership?.color, membership?.display_name, refresh, setPending]);
 
   const setResolved = useCallback(async (id: string, resolved: boolean) => {
-    if (id.startsWith("pending:")) return;
+    if (id.startsWith("pending:") || mutatingRef.current.has(id)) return;
+
+    mutatingRef.current.add(id);
+    setActionError(null);
+    setMutatingItemIds((previous) => new Set(previous).add(id));
     try {
-      await api<Item>(`/api/items/${id}/resolved`, json("PATCH", { resolved }));
-      setError(null);
+      const updated = await api<Item>(
+        `/api/items/${id}/resolved`,
+        json("PATCH", { resolved }),
+      );
+      setServerItems((previous) =>
+        previous.map((item) => (item.id === id ? updated : item)),
+      );
     } catch (requestError) {
       const typed = requestError as ApiError;
       diagnostics.record({ class: "write-failure", context: "items:resolve", outcome: "error", code: typed.code });
-      setError(typed.message);
+      setActionError(typed.message);
+    } finally {
+      mutatingRef.current.delete(id);
+      setMutatingItemIds((previous) => {
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+      // Reconcile in the background in case a response was lost after the
+      // server committed the change, or another household member changed it.
+      void refresh();
     }
-    await refresh();
   }, [refresh]);
 
   return {
-    items, loading, error, offline, unsavedCount: pendingWrites.length, addItem,
+    items,
+    loading,
+    error,
+    captureError,
+    actionError,
+    mutatingItemIds,
+    offline,
+    durabilityLimited,
+    unsavedCount: pendingWrites.length,
+    addItem,
     resolveItem: (id: string) => setResolved(id, true),
     reopenItem: (id: string) => setResolved(id, false),
   };
