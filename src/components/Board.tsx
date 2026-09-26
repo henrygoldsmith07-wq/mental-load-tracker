@@ -2,6 +2,7 @@
 
 import CaptureBar from "@/components/CaptureBar";
 import HouseholdBar from "@/components/HouseholdBar";
+import HouseholdSettings from "@/components/HouseholdSettings";
 import InvitePanel from "@/components/InvitePanel";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
@@ -25,6 +26,8 @@ type Props = {
   onSignOut: () => void | Promise<void>;
   signingOut?: boolean;
   signOutError?: string | null;
+  onHouseholdExit: () => void;
+  onMembershipChanged: () => void | Promise<void>;
 };
 
 type ConsentStatus = "granted" | "declined" | "undecided";
@@ -34,6 +37,8 @@ export default function Board({
   onSignOut,
   signingOut = false,
   signOutError = null,
+  onHouseholdExit,
+  onMembershipChanged,
 }: Props) {
   const {
     items,
@@ -183,6 +188,11 @@ export default function Board({
           householdName={membership.household_name}
         />
       )}
+      <HouseholdSettings
+        membership={membership}
+        onHouseholdExit={onHouseholdExit}
+        onMembershipChanged={onMembershipChanged}
+      />
       <CaptureBar onCapture={addItem} />
       <StudyPanel
         status={consentStatus}

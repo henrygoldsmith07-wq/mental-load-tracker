@@ -151,6 +151,8 @@ export default function BoardPage() {
           onSignOut={handleSignOut}
           signingOut={signingOut}
           signOutError={signOutError}
+          onHouseholdExit={() => router.replace("/")}
+          onMembershipChanged={refreshMembership}
         />
       </main>
     </div>

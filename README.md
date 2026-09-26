@@ -54,7 +54,21 @@ This SQLite deployment intentionally supports one application instance. Multiple
 
 ## Backups
 
-Back up `/app/data/noticed.db` from the Docker volume. For a live instance, use SQLite's online backup API or `VACUUM INTO` rather than copying only the main file while WAL writes may be in progress. Test a restore before relying on the backup.
+Create a transactionally safe SQLite backup with:
+
+```bash
+npm run backup
+```
+
+For Docker:
+
+```bash
+docker compose exec noticed npm run backup
+```
+
+The command uses SQLite `VACUUM INTO`, verifies the result with `PRAGMA quick_check`, and writes timestamped copies to `data/backups/` by default. In Docker that directory is inside the persistent `noticed_data` volume. Set `NOTICED_BACKUP_DIR` to write somewhere else.
+
+Copy verified backups off the application host as part of your deployment routine, and periodically prove that a backup can be restored. Do not copy only the live `noticed.db` file while WAL writes may be in progress.
 
 ## Migrating existing Supabase data
 

@@ -4,8 +4,9 @@ import { BackendError } from "../src/lib/server/errors";
 import { assertRateLimit, resetRateLimitsForTests } from "../src/lib/server/rateLimit";
 import {
   acceptInvitation, authenticateSession, createHousehold, createInvitation,
-  createItem, createSession, enrollStudy, listAuditEvents, listItems,
-  listMemberships, registerUser, setItemResolved, verifyPassword,
+  createItem, createSession, deleteHousehold, enrollStudy, leaveHousehold,
+  listAuditEvents, listHouseholdMembers, listItems, listMemberships,
+  registerUser, removeMember, setItemResolved, transferOwnership, verifyPassword,
 } from "../src/lib/server/noticed";
 
 let db: Database;
@@ -114,5 +115,44 @@ describe("product boundaries", () => {
       .toThrowError(BackendError);
     expect(() => assertRateLimit("login:test", 2, 60_000, 61_001))
       .not.toThrow();
+  });
+});
+
+
+describe("household administration", () => {
+  it("exposes only safe member identity fields and supports the two-person lifecycle", async () => {
+    const owner = await user("admin-owner@example.com");
+    const partner = await user("admin-partner@example.com");
+    const household = createHousehold(db, owner.id, "Alex", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Alex", "#ec4899");
+
+    const members = listHouseholdMembers(db, owner.id, household.householdId) as Array<Record<string, unknown>>;
+    expect(members).toHaveLength(2);
+    expect(members.map((member) => member.user_id)).toEqual([owner.id, partner.id]);
+    expect(JSON.stringify(members)).not.toContain("@example.com");
+
+    expect(transferOwnership(db, owner.id, household.householdId, partner.id)).toBe(true);
+    expect(listMemberships(db, partner.id)[0]?.role).toBe("owner");
+    expect(listMemberships(db, owner.id)[0]?.role).toBe("member");
+
+    expect(removeMember(db, partner.id, household.householdId, owner.id)).toBe(true);
+    expect(listMemberships(db, owner.id)).toHaveLength(0);
+    expect(() => listHouseholdMembers(db, owner.id, household.householdId)).toThrowError(BackendError);
+
+    expect(deleteHousehold(db, partner.id, household.householdId)).toBe(true);
+    expect(listMemberships(db, partner.id)).toHaveLength(0);
+  });
+
+  it("lets a member leave without deleting the partner's household", async () => {
+    const owner = await user("leave-owner@example.com");
+    const partner = await user("leave-partner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+
+    expect(leaveHousehold(db, partner.id, household.householdId)).toBe(true);
+    expect(listMemberships(db, partner.id)).toHaveLength(0);
+    expect(listMemberships(db, owner.id)).toHaveLength(1);
   });
 });

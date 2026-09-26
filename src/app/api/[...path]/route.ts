@@ -17,6 +17,7 @@ import {
   listInvitations,
   listItems,
   listMemberships,
+  listHouseholdMembers,
   registerUser,
   removeMember,
   revokeInvitation,
@@ -156,6 +157,9 @@ async function dispatch(request: NextRequest, context: Context) {
     }
     if (segments[2] === "invitations" && segments[3] && method === "DELETE") {
       return okay(revokeInvitation(db, user.id, householdId, segments[3]));
+    }
+    if (segments[2] === "members" && segments.length === 3 && method === "GET") {
+      return okay(listHouseholdMembers(db, user.id, householdId));
     }
     if (segments[2] === "members" && segments[3] && method === "DELETE") {
       return okay(removeMember(db, user.id, householdId, segments[3]));
