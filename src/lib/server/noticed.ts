@@ -153,6 +153,14 @@ export function createSession(db: Database, userId: string, days = 30) {
   const id = randomUUID();
   const secret = randomBytes(32).toString("base64url");
   const now = new Date();
+  // Authentication rejects expired/revoked rows regardless; this bounded
+  // cleanup simply prevents a long-running self-host from accumulating them.
+  db.prepare(`DELETE FROM sessions
+    WHERE expires_at <= ? OR (revoked_at IS NOT NULL AND revoked_at <= ?)`)
+    .run(
+      now.toISOString(),
+      new Date(now.getTime() - 7 * 86_400_000).toISOString(),
+    );
   const expiresAt = new Date(now.getTime() + days * 86_400_000);
   db.prepare(`INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?)`)

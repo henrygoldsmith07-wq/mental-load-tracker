@@ -25,6 +25,16 @@ export function requestFingerprint(request: NextRequest): string {
 
 export function assertRateLimit(key: string, limit: number, windowMs: number, now = Date.now()) {
   const buckets = store();
+
+  // The limiter is intentionally process-local for a single-instance SQLite
+  // deployment. Opportunistically prune expired buckets so arbitrary clients
+  // cannot make the map grow without bound.
+  if (buckets.size > 1_000) {
+    for (const [bucketKey, bucket] of buckets) {
+      if (bucket.resetAt <= now) buckets.delete(bucketKey);
+    }
+  }
+
   const current = buckets.get(key);
   if (!current || current.resetAt <= now) {
     buckets.set(key, { count: 1, resetAt: now + windowMs });
