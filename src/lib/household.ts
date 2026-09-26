@@ -1,7 +1,12 @@
 "use client";
 
 import { api, json } from "./api";
-import type { HouseholdInvitation, HouseholdRole } from "./types";
+import type {
+  HouseholdAuditEvent,
+  HouseholdInvitation,
+  HouseholdMember,
+  HouseholdRole,
+} from "./types";
 
 export type HouseholdResult = { householdId: string; householdName: string; role: HouseholdRole };
 export type InvitationResult = { invitationId: string; token: string; expiresAt: string };
@@ -56,5 +61,62 @@ export async function revokeHouseholdInvitation(householdId: string, invitationI
     return { data, error: null };
   } catch (error) {
     return { data: false, error: error instanceof Error ? error.message : "Could not revoke the invitation." };
+  }
+}
+
+
+export async function listHouseholdMembers(householdId: string) {
+  try {
+    return {
+      data: await api<HouseholdMember[]>(`/api/households/${householdId}/members`),
+      error: null,
+    };
+  } catch (error) {
+    return {
+      data: [] as HouseholdMember[],
+      error: error instanceof Error ? error.message : "Could not load household members.",
+    };
+  }
+}
+
+export function removeHouseholdMember(householdId: string, userId: string) {
+  return result(
+    () => api<boolean>(`/api/households/${householdId}/members/${userId}`, json("DELETE")),
+    "Could not remove that household member.",
+  );
+}
+
+export function transferHouseholdOwnership(householdId: string, userId: string) {
+  return result(
+    () => api<boolean>(`/api/households/${householdId}/transfer`, json("POST", { userId })),
+    "Could not transfer household ownership.",
+  );
+}
+
+export function leaveHousehold(householdId: string) {
+  return result(
+    () => api<boolean>(`/api/households/${householdId}/leave`, json("POST")),
+    "Could not leave the household.",
+  );
+}
+
+export function deleteHousehold(householdId: string) {
+  return result(
+    () => api<boolean>(`/api/households/${householdId}`, json("DELETE")),
+    "Could not delete the household.",
+  );
+}
+
+export async function listHouseholdAuditEvents(householdId: string) {
+  try {
+    return {
+      data: await api<HouseholdAuditEvent[]>(`/api/households/${householdId}/audit`),
+      error: null,
+    };
+  } catch (error) {
+    return {
+      data: [] as HouseholdAuditEvent[],
+      error: error instanceof Error ? error.message : "Could not load household history.",
+    };
   }
 }

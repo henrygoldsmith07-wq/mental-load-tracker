@@ -198,6 +198,15 @@ export function listMemberships(db: Database, userId: string, preferredHousehold
   return rows;
 }
 
+export function listHouseholdMembers(db: Database, userId: string, householdId: string) {
+  requireMember(db, householdId, userId);
+  return db.prepare(`SELECT user_id, role, display_name, color, created_at, updated_at
+    FROM household_memberships
+    WHERE household_id = ?
+    ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, created_at, user_id`)
+    .all(householdId);
+}
+
 export function createHousehold(db: Database, userId: string, displayName: unknown, color: unknown) {
   const identity = validateIdentity(displayName, color);
   const householdId = randomUUID();
