@@ -62,4 +62,11 @@ See [MIGRATING_FROM_SUPABASE.md](./MIGRATING_FROM_SUPABASE.md). Do not cancel th
 
 ## Product scope
 
-Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. New accounts are intentionally limited to one two-person household so the product stays a shared-memory tool rather than a group task manager. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, and quiet forecast remain local product features; the backend only synchronizes the household record and enforces access.
+Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. New accounts are intentionally limited to one two-person household so the product stays a shared-memory tool rather than a group task manager. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, quiet forecast, and kind-of-work breakdown remain local product features; the backend only synchronizes the household record and enforces access.
+
+
+### Kind of work
+
+Categories answer what a capture was about. The kind-of-work layer answers what it took: **anticipation**, **working it out**, **deciding**, or **keeping track**. Anticipation and keeping track are the least visible because they often leave nothing tangible behind.
+
+This layer is deliberately conservative. Unclear captures stay unclassified; distribution claims require at least eight classified captures and five captures per person. Stable user ids keep same-name household members separate, and ambiguous same-name comparisons are not surfaced as person-to-person claims. The output remains an observation and a conversation starter, never a score or assignment.
