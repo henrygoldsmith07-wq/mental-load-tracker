@@ -51,6 +51,12 @@ function validateIdentity(displayName: unknown, color: unknown) {
   return { displayName: displayName.trim(), color };
 }
 
+function validatePassword(passwordInput: unknown): string {
+  assert(typeof passwordInput === "string" && passwordInput.length >= 10 && passwordInput.length <= 128,
+    400, "invalid_password", "Password must be between 10 and 128 characters");
+  return passwordInput;
+}
+
 function recordEvent(
   db: Database,
   householdId: string,
@@ -119,11 +125,10 @@ function requireAvailableHouseholdSlot(db: Database, userId: string, householdId
 export async function registerUser(db: Database, emailInput: unknown, passwordInput: unknown) {
   assert(typeof emailInput === "string" && EMAIL.test(emailInput.trim()) && emailInput.length <= 254,
     400, "invalid_email", "Enter a valid email address");
-  assert(typeof passwordInput === "string" && passwordInput.length >= 10 && passwordInput.length <= 128,
-    400, "invalid_password", "Password must be between 10 and 128 characters");
+  const password = validatePassword(passwordInput);
   const email = emailInput.trim().toLowerCase();
   const user = { id: randomUUID(), email, created_at: new Date().toISOString() };
-  const passwordHash = await bcrypt.hash(passwordInput, 12);
+  const passwordHash = await bcrypt.hash(password, 12);
   try {
     db.prepare("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)")
       .run(user.id, email, passwordHash, user.created_at);
@@ -147,6 +152,28 @@ export async function verifyPassword(db: Database, emailInput: unknown, password
     throw new BackendError(401, "invalid_credentials", "Email or password is incorrect");
   }
   return { id: user.id, email: user.email, created_at: user.created_at };
+}
+
+export async function resetPassword(db: Database, tokenInput: unknown, passwordInput: unknown) {
+  assert(typeof tokenInput === "string" && /^[a-f0-9]{64}$/i.test(tokenInput),
+    400, "invalid_reset_token", "That password reset link is invalid or expired");
+  const password = validatePassword(passwordInput);
+  const now = new Date().toISOString();
+  const row = db.prepare(`SELECT id, user_id FROM password_reset_tokens
+    WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`)
+    .get(sha256(tokenInput), now) as { id: string; user_id: string } | undefined;
+  assert(row, 400, "invalid_reset_token", "That password reset link is invalid or expired");
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  transaction(db, () => {
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, row.user_id);
+    const consumed = db.prepare(`UPDATE password_reset_tokens SET used_at = ?
+      WHERE id = ? AND used_at IS NULL`).run(now, row.id);
+    assert(consumed.changes === 1, 409, "reset_token_consumed", "That password reset link has already been used");
+    db.prepare("UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?")
+      .run(now, row.user_id);
+  });
+  return true;
 }
 
 export function createSession(db: Database, userId: string, days = 30) {
@@ -196,6 +223,14 @@ export function listMemberships(db: Database, userId: string, preferredHousehold
     ORDER BY m.created_at LIMIT 1`)
     .all(...(preferredHouseholdId ? [userId, preferredHouseholdId] : [userId])) as MembershipRow[];
   return rows;
+}
+
+export function listHouseholdMembers(db: Database, userId: string, householdId: string) {
+  requireMember(db, householdId, userId);
+  return db.prepare(`SELECT user_id, role, display_name, color, created_at, updated_at
+    FROM household_memberships WHERE household_id = ?
+    ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, created_at`)
+    .all(householdId);
 }
 
 export function createHousehold(db: Database, userId: string, displayName: unknown, color: unknown) {
@@ -355,10 +390,19 @@ export function setItemResolved(db: Database, userId: string, itemId: string, re
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 
-export function enrollStudy(db: Database, userId: string, householdId: string) {
-  requireMember(db, householdId, userId);
-  const existing = db.prepare("SELECT * FROM study_household_assignments WHERE household_id = ?")
+function activeStudyConsentCount(db: Database, householdId: string): number {
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM study_consents
+    WHERE household_id = ? AND withdrawn_at IS NULL`).get(householdId) as { count: number };
+  return Number(row.count);
+}
+
+function existingStudyAssignment(db: Database, householdId: string) {
+  return db.prepare("SELECT * FROM study_household_assignments WHERE household_id = ?")
     .get(householdId) as Record<string, string> | undefined;
+}
+
+function ensureStudyAssignment(db: Database, householdId: string) {
+  const existing = existingStudyAssignment(db, householdId);
   if (existing) return existing;
   const row = {
     household_study_id: randomUUID(), household_id: householdId,
@@ -372,12 +416,70 @@ export function enrollStudy(db: Database, userId: string, householdId: string) {
     return row;
   } catch (error) {
     if (!String(error).includes("UNIQUE constraint failed")) throw error;
-    return db.prepare("SELECT * FROM study_household_assignments WHERE household_id = ?").get(householdId);
+    return existingStudyAssignment(db, householdId)!;
   }
+}
+
+export function getStudyStatus(db: Database, userId: string, householdId: string) {
+  requireMember(db, householdId, userId);
+  const members = householdMemberCount(db, householdId);
+  const consented = activeStudyConsentCount(db, householdId);
+  const active = members === HOUSEHOLD_MAX_MEMBERS && consented === members;
+  const self = db.prepare(`SELECT withdrawn_at FROM study_consents
+    WHERE household_id = ? AND user_id = ?`).get(householdId, userId) as
+      | { withdrawn_at: string | null }
+      | undefined;
+  const assignment = active ? existingStudyAssignment(db, householdId) : undefined;
+  return {
+    active,
+    awaitingPartner: Boolean(self && !self.withdrawn_at && !active),
+    memberCount: members,
+    consentedCount: consented,
+    assignment: assignment ?? null,
+  };
+}
+
+export function setStudyConsent(
+  db: Database,
+  userId: string,
+  householdId: string,
+  consent: boolean,
+) {
+  requireMember(db, householdId, userId);
+  const now = new Date().toISOString();
+  if (consent) {
+    db.prepare(`INSERT INTO study_consents
+      (household_id, user_id, consented_at, withdrawn_at)
+      VALUES (?, ?, ?, NULL)
+      ON CONFLICT(household_id, user_id) DO UPDATE SET
+        consented_at = excluded.consented_at,
+        withdrawn_at = NULL`)
+      .run(householdId, userId, now);
+  } else {
+    db.prepare(`UPDATE study_consents SET withdrawn_at = ?
+      WHERE household_id = ? AND user_id = ? AND withdrawn_at IS NULL`)
+      .run(now, householdId, userId);
+  }
+
+  const members = householdMemberCount(db, householdId);
+  const consented = activeStudyConsentCount(db, householdId);
+  if (consent && members === HOUSEHOLD_MAX_MEMBERS && consented === members) {
+    ensureStudyAssignment(db, householdId);
+  }
+  return getStudyStatus(db, userId, householdId);
+}
+
+export function enrollStudy(db: Database, userId: string, householdId: string) {
+  const status = getStudyStatus(db, userId, householdId);
+  assert(status.active, 409, "study_consent_incomplete",
+    "Both household members must opt in before research mode starts");
+  return status.assignment ?? ensureStudyAssignment(db, householdId);
 }
 
 export function removeMember(db: Database, ownerId: string, householdId: string, targetUserId: string) {
   requireOwner(db, householdId, ownerId);
+  db.prepare("DELETE FROM study_consents WHERE household_id = ? AND user_id = ?")
+    .run(householdId, targetUserId);
   const result = db.prepare("DELETE FROM household_memberships WHERE household_id = ? AND user_id = ? AND role = 'member'")
     .run(householdId, targetUserId);
   if (result.changes) recordEvent(db, householdId, "member_removed", ownerId, targetUserId);
@@ -408,6 +510,7 @@ export function leaveHousehold(db: Database, userId: string, householdId: string
     return true;
   }
   recordEvent(db, householdId, "member_removed", userId, userId, { how: "left" });
+  db.prepare("DELETE FROM study_consents WHERE household_id = ? AND user_id = ?").run(householdId, userId);
   db.prepare("DELETE FROM household_memberships WHERE household_id = ? AND user_id = ?").run(householdId, userId);
   return true;
 }
