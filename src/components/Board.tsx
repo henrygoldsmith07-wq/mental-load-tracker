@@ -77,7 +77,7 @@ export default function Board({
   );
   const studyActive = consentStatus === "granted";
   const memoryExperienceEnabled =
-    !studyActive || studyArmState === "insight" || studyArmState === null;
+    !studyActive || studyArmState === "insight";
   const showInsightSurfaces =
     !studyActive || (studyArmState === "insight" && !reviewPulsePending);
 

@@ -42,6 +42,7 @@ test("the pre-reveal gate covers all study insight surfaces", async () => {
   assert.match(board, /<StudyPanel/);
   assert.match(board, /studyArmState === "insight" && !reviewPulsePending/);
   assert.match(board, /studyActive=\{studyActive\}/);
+  assert.doesNotMatch(board, /studyArmState === "insight" \|\| studyArmState === null/);
   assert.match(board, /showInsightSurfaces &&/);
   assert.match(board, /<InvisibleWorkMemory/);
   assert.match(board, /<QuietForecast/);
