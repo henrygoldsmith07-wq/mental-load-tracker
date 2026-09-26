@@ -4,7 +4,7 @@ import { clusterByTopic, topicTokens } from "./textSimilarity.mjs";
  * A small, conservative horizon for Noticed's anticipatory layer.
  *
  * The forecast is derived only from captures already on the board. It looks
- * for a topic that has appeared across at least two separate weeks, then
+ * for a topic that has appeared across at least three separate weeks, then
  * projects its most common weekday into the next seven days. This is a
  * "may surface" signal, never a deadline: no item is created, assigned, or
  * sent anywhere.
@@ -15,6 +15,31 @@ import { clusterByTopic, topicTokens } from "./textSimilarity.mjs";
 const DAY_MS = 86_400_000;
 const FORECAST_WINDOW_DAYS = 7;
 const HISTORY_WINDOW_DAYS = 84;
+
+function startOfDay(value) {
+  const date = new Date(value);
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
+function dateKey(value) {
+  const date = startOfDay(value);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function weekKey(value) {
+  const date = startOfDay(value);
+  date.setDate(date.getDate() - date.getDay());
+  return dateKey(date);
+}
+
+function validDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 function dayName(day) {
   return new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(

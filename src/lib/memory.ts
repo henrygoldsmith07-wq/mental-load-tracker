@@ -26,6 +26,40 @@ export type RecallResult = {
   percentage: number;
 };
 
+function validDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function dateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function weekStart(date: Date): Date {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - start.getDay());
+  return start;
+}
+
+function weekKey(date: Date): string {
+  return dateKey(weekStart(date));
+}
+
+function isSameWeekAs(date: Date, now: Date): boolean {
+  return weekKey(date) === weekKey(now);
+}
+
+function dayName(day: number): string {
+  return new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(
+    new Date(2024, 0, 7 + day),
+  );
+}
+
 /** Convert a free-text item into comparable, non-judgmental topic words. */
 export function memoryTokens(text: string): string[] {
   return topicTokens(text);
