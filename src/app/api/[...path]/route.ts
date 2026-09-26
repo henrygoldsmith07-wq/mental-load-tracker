@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDatabase } from "@/lib/server/db";
 import { BackendError } from "@/lib/server/errors";
 import { assertRateLimit, rateLimitKey, requestFingerprint } from "@/lib/server/rateLimit";
+import { apiRouteLabel, recordApiDiagnostic } from "@/lib/server/telemetry";
 import {
   acceptInvitation,
   authenticateSession,
@@ -186,17 +188,59 @@ async function dispatch(request: NextRequest, context: Context) {
 }
 
 async function handler(request: NextRequest, context: Context) {
+  const startedAt = Date.now();
+  const requestId = randomUUID();
+  const route = apiRouteLabel((await context.params).path, request.method);
+
   try {
-    return await dispatch(request, context);
-  } catch (error) {
-    if (error instanceof BackendError) {
-      return NextResponse.json({ error: { code: error.code, message: error.message } }, { status: error.status });
+    const response = await dispatch(request, context);
+    const durationMs = Date.now() - startedAt;
+    if (durationMs >= 1_000) {
+      recordApiDiagnostic({
+        requestId,
+        route,
+        method: request.method,
+        status: response.status,
+        code: "slow_request",
+        durationMs,
+      });
     }
-    console.error(error);
-    return NextResponse.json(
+    response.headers.set("X-Request-ID", requestId);
+    return response;
+  } catch (error) {
+    const durationMs = Date.now() - startedAt;
+    if (error instanceof BackendError) {
+      recordApiDiagnostic({
+        requestId,
+        route,
+        method: request.method,
+        status: error.status,
+        code: error.code,
+        durationMs,
+      });
+      const response = NextResponse.json(
+        { error: { code: error.code, message: error.message } },
+        { status: error.status },
+      );
+      response.headers.set("X-Request-ID", requestId);
+      return response;
+    }
+
+    recordApiDiagnostic({
+      requestId,
+      route,
+      method: request.method,
+      status: 500,
+      code: "internal_error",
+      durationMs,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    const response = NextResponse.json(
       { error: { code: "internal_error", message: "An unexpected error occurred" } },
       { status: 500 },
     );
+    response.headers.set("X-Request-ID", requestId);
+    return response;
   }
 }
 

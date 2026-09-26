@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, type Database } from "../src/lib/server/db";
 import { BackendError } from "../src/lib/server/errors";
 import { assertRateLimit, resetRateLimitsForTests } from "../src/lib/server/rateLimit";
+import { apiRouteLabel, formatApiDiagnostic } from "../src/lib/server/telemetry";
 import {
   acceptInvitation, authenticateSession, createHousehold, createInvitation,
   createItem, createSession, deleteHousehold, enrollStudy, leaveHousehold,
@@ -154,5 +155,38 @@ describe("household administration", () => {
     expect(leaveHousehold(db, partner.id, household.householdId)).toBe(true);
     expect(listMemberships(db, partner.id)).toHaveLength(0);
     expect(listMemberships(db, owner.id)).toHaveLength(1);
+  });
+});
+
+
+describe("privacy-safe API diagnostics", () => {
+  it("collapses dynamic identifiers into bounded route labels", () => {
+    expect(apiRouteLabel(["households", "household-secret", "members", "user-secret"], "DELETE"))
+      .toBe("household-member");
+    expect(apiRouteLabel(["items", "item-secret", "resolved"], "PATCH"))
+      .toBe("item-resolved");
+  });
+
+  it("formats diagnostics without accepting request payload or dynamic route ids", () => {
+    const event = formatApiDiagnostic({
+      requestId: "request-123",
+      route: "household-items",
+      method: "POST",
+      status: 429,
+      code: "rate_limited",
+      durationMs: 12.7,
+    });
+
+    expect(event).toMatchObject({
+      evt: "noticed_api",
+      request_id: "request-123",
+      route: "household-items",
+      method: "POST",
+      status: 429,
+      code: "rate_limited",
+      duration_ms: 13,
+    });
+    expect(JSON.stringify(event)).not.toContain("household-secret");
+    expect(JSON.stringify(event)).not.toContain("item-secret");
   });
 });
