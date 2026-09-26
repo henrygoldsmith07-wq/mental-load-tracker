@@ -28,6 +28,15 @@ export type Membership = {
   updated_at: string;
 };
 
+export type HouseholdMember = {
+  user_id: string;
+  role: HouseholdRole;
+  display_name: string;
+  color: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type HouseholdInvitation = {
   invitation_id: string;
   created_at: string;
