@@ -31,6 +31,7 @@ export function apiRouteLabel(segments: string[], method: string): string {
     if (third === "transfer") return "household-transfer";
     if (third === "leave") return "household-leave";
     if (third === "audit") return "household-audit";
+    if (third === "history") return "household-history";
     if (third === "study") return "household-study";
     if (third === "items") return "household-items";
   }

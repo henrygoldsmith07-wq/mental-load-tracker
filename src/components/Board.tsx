@@ -152,12 +152,13 @@ export default function Board({
     setConsentStatus(decision);
   }, []);
 
+  // Hoisted into a binding (rather than an optional-chain path inside the
+  // deps) so the React Compiler can verify this memoisation.
+  const participantHouseholdStudyId = studyIdentity?.householdStudyId ?? null;
+
   const handleStudyWithdrawn = useCallback(() => {
     try {
-      forgetParticipantMembership(
-        window.localStorage,
-        studyIdentity?.householdStudyId ?? null,
-      );
+      forgetParticipantMembership(window.localStorage, participantHouseholdStudyId);
     } catch {
       // Storage unavailable — nothing durable to forget.
     }
@@ -165,7 +166,7 @@ export default function Board({
     setStudyIdentity(null);
     setConsentStatus("undecided");
     setReviewPulsePending(false);
-  }, [studyIdentity?.householdStudyId]);
+  }, [participantHouseholdStudyId]);
 
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">

@@ -413,8 +413,16 @@ export function leaveHousehold(db: Database, userId: string, householdId: string
     const count = db.prepare("SELECT COUNT(*) AS count FROM household_memberships WHERE household_id = ?")
       .get(householdId) as { count: number };
     assert(Number(count.count) === 1, 409, "transfer_required", "Transfer ownership or delete the household before leaving");
-    db.prepare("DELETE FROM households WHERE id = ?").run(householdId);
-    return true;
+    return transaction(db, () => {
+      recordDeletionEvent(db, {
+        householdId,
+        householdName: row.household_name,
+        actorUserId: userId,
+        reason: "owner_left",
+      });
+      db.prepare("DELETE FROM households WHERE id = ?").run(householdId);
+      return true;
+    });
   }
   recordEvent(db, householdId, "member_removed", userId, userId, { how: "left" });
   db.prepare("DELETE FROM household_memberships WHERE household_id = ? AND user_id = ?").run(householdId, userId);
@@ -422,9 +430,59 @@ export function leaveHousehold(db: Database, userId: string, householdId: string
 }
 
 export function deleteHousehold(db: Database, userId: string, householdId: string) {
-  requireOwner(db, householdId, userId);
-  db.prepare("DELETE FROM households WHERE id = ?").run(householdId);
-  return true;
+  const row = requireOwner(db, householdId, userId);
+  return transaction(db, () => {
+    recordDeletionEvent(db, {
+      householdId,
+      householdName: row.household_name,
+      actorUserId: userId,
+      reason: "deleted",
+    });
+    db.prepare("DELETE FROM households WHERE id = ?").run(householdId);
+    return true;
+  });
+}
+
+/** Deletion records survive the household they describe; see migration 002. */
+function recordDeletionEvent(
+  db: Database,
+  input: {
+    householdId: string;
+    householdName: string | null;
+    actorUserId: string | null;
+    reason: "deleted" | "owner_left";
+  },
+) {
+  const items = db.prepare("SELECT COUNT(*) AS count FROM items WHERE household_id = ?")
+    .get(input.householdId) as { count: number };
+  const members = db.prepare("SELECT COUNT(*) AS count FROM household_memberships WHERE household_id = ?")
+    .get(input.householdId) as { count: number };
+  db.prepare(`INSERT INTO household_deletion_events
+    (id, household_id, household_name, actor_user_id, reason, item_count, member_count, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(
+      randomUUID(),
+      input.householdId,
+      input.householdName,
+      input.actorUserId,
+      input.reason,
+      Number(items.count),
+      Number(members.count),
+      new Date().toISOString(),
+    );
+}
+
+export function listDeletionEventsForUser(db: Database, userId: string) {
+  return db.prepare(`SELECT * FROM household_deletion_events
+    WHERE actor_user_id = ? ORDER BY created_at DESC`)
+    .all(userId) as Array<{
+      household_id: string;
+      household_name: string | null;
+      reason: string;
+      item_count: number;
+      member_count: number;
+      created_at: string;
+    }>;
 }
 
 export function listAuditEvents(db: Database, userId: string, householdId: string) {
@@ -432,4 +490,20 @@ export function listAuditEvents(db: Database, userId: string, householdId: strin
   return (db.prepare("SELECT * FROM household_audit_events WHERE household_id = ? ORDER BY created_at DESC")
     .all(householdId) as Array<{ action: string; detail: string } & Record<string, unknown>>)
     .map((row) => ({ ...row, detail: JSON.parse(row.detail) as Record<string, string> }));
+}
+
+/**
+ * Household-scoped audit history for the owner, plus the deletion records that
+ * outlive a household the owner removed. Deleted-household entries carry no
+ * household id, so they are surfaced separately for display only.
+ */
+export function listHouseholdHistory(db: Database, userId: string, householdId: string) {
+  const events = listAuditEvents(db, userId, householdId);
+  const deletions = listDeletionEventsForUser(db, userId).filter(
+    (event) => event.household_id !== householdId,
+  );
+  return {
+    events,
+    deletions,
+  };
 }

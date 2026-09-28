@@ -70,12 +70,9 @@ export default function ReviewPulse({
       setRecords(readPulseRecords(storage, storageKey) as PulseRecords);
     } catch {
       // Storage unavailable — the optional pulse stays hidden.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDismissed(true);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRecords([]);
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true);
   }, [storageKey]);
 
