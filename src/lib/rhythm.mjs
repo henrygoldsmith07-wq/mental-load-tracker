@@ -219,8 +219,19 @@ export function weekKeyOf(value) {
   return dateKey(date);
 }
 
+/**
+ * A weekday name for a 0-6 day index.
+ *
+ * Anything that is not a real day index returns null rather than silently
+ * becoming Sunday. A rhythm with no weekday evidence should read as "unknown",
+ * not as a confident claim that something always happens on Sundays.
+ *
+ * @param {unknown} dayIndex
+ * @returns {string | null}
+ */
 export function weekdayName(dayIndex) {
-  return WEEKDAY_NAMES[((dayIndex % 7) + 7) % 7] ?? WEEKDAY_NAMES[0];
+  if (!Number.isInteger(dayIndex)) return null;
+  return WEEKDAY_NAMES[((dayIndex % 7) + 7) % 7] ?? null;
 }
 
 /**
@@ -298,9 +309,12 @@ function summariseRhythm(entries, now) {
   for (const date of dates) {
     weekdayCounts.set(date.getDay(), (weekdayCounts.get(date.getDay()) ?? 0) + 1);
   }
-  const [typicalWeekday, typicalWeekdayCount] = [...weekdayCounts.entries()].sort(
-    (a, b) => b[1] - a[1] || a[0] - b[0],
-  ) ?? [0, 0];
+  // NOTE the [0]: sort() returns a list of [day, count] tuples, so the tuple
+  // has to be unwrapped before it is destructured. Without it the first
+  // variable binds to the whole tuple and every ratio below becomes NaN —
+  // which is silently invisible because NaN.toFixed() is just "NaN".
+  const [typicalWeekday, typicalWeekdayCount] =
+    [...weekdayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0] ?? [null, 0];
 
   const byPerson = new Map();
   for (const item of items) {
@@ -343,13 +357,22 @@ function summariseRhythm(entries, now) {
 
   // Explainable and monotone: more captures, spread over more separate weeks,
   // landing on one weekday. Display-only; no product claim is gated on it.
+  // Every ratio is guarded by a non-zero denominator. A rhythm with no
+  // dates cannot exist, but a rhythm whose weekday counts were all zero could
+  // produce NaN, and NaN silently renders as the string "NaN" rather than
+  // failing — so the invariant is asserted here, not hoped for.
+  const share = (count, total) => (total > 0 ? count / total : 0);
+  const weekdayFocus = Number(share(typicalWeekdayCount, occurrences).toFixed(2));
   const confidence = Number(
     (
       0.35 * Math.min(1, weeks.size / 3) +
-      0.35 * (typicalWeekdayCount / occurrences) +
+      0.35 * share(typicalWeekdayCount, occurrences) +
       0.3 * Math.min(1, occurrences / 6)
     ).toFixed(2),
   );
+  if (!Number.isFinite(weekdayFocus) || !Number.isFinite(confidence)) {
+    throw new Error("rhythm engine produced a non-finite score");
+  }
 
   return {
     id: rhythmIdFor(label),
@@ -363,7 +386,7 @@ function summariseRhythm(entries, now) {
     weekKeys: [...weeks].sort(),
     typicalWeekday,
     typicalWeekdayName: weekdayName(typicalWeekday),
-    weekdayFocus: Number((typicalWeekdayCount / occurrences).toFixed(2)),
+    weekdayFocus,
     stillOpen: items.filter((item) => !item.resolved).length,
     markedResolved: markedResolved.length,
     reopenedAfterDone,
