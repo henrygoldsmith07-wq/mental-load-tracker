@@ -6,8 +6,10 @@ import { apiRouteLabel, formatApiDiagnostic } from "../src/lib/server/telemetry"
 import {
   acceptInvitation, authenticateSession, createHousehold, createInvitation,
   createItem, createSession, deleteHousehold, enrollStudy, leaveHousehold,
-  listAuditEvents, listHouseholdMembers, listItems, listMemberships,
-  registerUser, removeMember, setItemResolved, transferOwnership, verifyPassword,
+  listAuditEvents, listDeletionEventsForUser, listHouseholdHistory,
+  listHouseholdMembers, listItems,
+  listMemberships, registerUser, removeMember, setItemResolved, transferOwnership,
+  verifyPassword,
 } from "../src/lib/server/noticed";
 
 let db: Database;
@@ -73,6 +75,87 @@ describe("household isolation", () => {
     expect(createItem(db, owner.id, household.householdId, "Book the dentist", "nonce-1").id).toBe(item.id);
     expect(listItems(db, owner.id, household.householdId)).toHaveLength(1);
     expect(setItemResolved(db, member.id, item.id, true).resolved_by).toBe("Member");
+  });
+
+  it("records a surviving deletion trail when a household is deleted", async () => {
+    const owner = await user("owner@example.com");
+    const member = await user("member@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, member.id, invite.token, "Member", "#ec4899");
+    createItem(db, owner.id, household.householdId, "Renew the car insurance", "nonce-delete");
+
+    expect(deleteHousehold(db, owner.id, household.householdId)).toBe(true);
+
+    // Household-scoped rows are gone...
+    expect(listMemberships(db, owner.id)).toHaveLength(0);
+    expect(() => listAuditEvents(db, owner.id, household.householdId)).toThrowError(BackendError);
+
+    // ...but the deletion trail survives for the actor.
+    const deletions = listDeletionEventsForUser(db, owner.id);
+    expect(deletions).toHaveLength(1);
+    expect(deletions[0]).toMatchObject({
+      household_id: household.householdId,
+      household_name: "Our household",
+      reason: "deleted",
+      item_count: 1,
+      member_count: 2,
+    });
+  });
+
+  it("records an owner-left deletion trail only when the household empties", async () => {
+    const owner = await user("owner@example.com");
+    const member = await user("member@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, member.id, invite.token, "Member", "#ec4899");
+
+    expect(() => deleteHousehold(db, member.id, household.householdId))
+      .toThrowError(BackendError);
+    createItem(db, owner.id, household.householdId, "Pay the water bill", "nonce-leave");
+    createItem(db, owner.id, household.householdId, "Book the boiler service", "nonce-leave-2");
+
+    // The owner cannot abandon a household that still has a partner in it.
+    expect(() => leaveHousehold(db, owner.id, household.householdId))
+      .toThrowError(BackendError);
+    expect(listDeletionEventsForUser(db, owner.id)).toHaveLength(0);
+
+    // The non-owner leaves first; the household is not deleted.
+    expect(leaveHousehold(db, member.id, household.householdId)).toBe(true);
+    expect(listMemberships(db, owner.id)).toHaveLength(1);
+    expect(listDeletionEventsForUser(db, owner.id)).toHaveLength(0);
+
+    // Last member out is an owner, so the household is removed and traced.
+    expect(leaveHousehold(db, owner.id, household.householdId)).toBe(true);
+    const deletions = listDeletionEventsForUser(db, owner.id);
+    expect(deletions).toHaveLength(1);
+    expect(deletions[0]).toMatchObject({ reason: "owner_left", item_count: 2, member_count: 1 });
+  });
+
+  it("surfaces earlier deletions alongside the live household history", async () => {
+    const owner = await user("owner@example.com");
+    const first = createHousehold(db, owner.id, "Owner", "#6366f1");
+    createItem(db, owner.id, first.householdId, "Renew the passport", "nonce-history-1");
+    expect(deleteHousehold(db, owner.id, first.householdId)).toBe(true);
+
+    const second = createHousehold(db, owner.id, "Owner", "#6366f1");
+    createItem(db, owner.id, second.householdId, "Sort the bin day", "nonce-history-2");
+
+    const history = listHouseholdHistory(db, owner.id, second.householdId);
+    expect(history.events.length).toBeGreaterThan(0);
+    expect(history.deletions).toHaveLength(1);
+    expect(history.deletions.every((event) => event.household_id !== second.householdId)).toBe(true);
+    expect(history.deletions[0]).toMatchObject({
+      household_id: first.householdId,
+      reason: "deleted",
+    });
+
+    // A non-owner cannot read another household's history.
+    const partner = await user("partner@example.com");
+    const invite = createInvitation(db, owner.id, second.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#f59e0b");
+    expect(() => listHouseholdHistory(db, partner.id, second.householdId))
+      .toThrowError(BackendError);
   });
 
   it("keeps audit and study records household-authoritative", async () => {

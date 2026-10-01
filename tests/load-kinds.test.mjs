@@ -12,7 +12,11 @@ import {
   kindById,
 } from "../src/lib/loadKinds.mjs";
 
-const item = (text, noticedBy = "Ada") => ({ text, noticed_by: noticedBy });
+const item = (text, noticedBy = "Ada", createdBy = null) => ({
+  text,
+  noticed_by: noticedBy,
+  created_by: createdBy,
+});
 
 test("every kind has an id, a label and at least one cue", () => {
   assert.equal(KINDS.length, 4);
@@ -111,16 +115,41 @@ test("the breakdown counts unclassified captures separately from every kind", ()
 
 test("the breakdown splits each kind by who noticed it", () => {
   const items = [
-    item("chase the form", "Ada"),
-    item("check the bins", "Ada"),
-    item("decide which dentist", "Bo"),
+    item("chase the form", "Ada", "user-ada"),
+    item("check the bins", "Ada", "user-ada"),
+    item("decide which dentist", "Bo", "user-bo"),
   ];
   const breakdown = kindBreakdown(items, { minItems: 2 });
   const monitoring = breakdown.kinds.find((k) => k.id === "monitoring");
-  assert.deepEqual(monitoring.people, [{ name: "Ada", count: 2 }]);
-  assert.deepEqual(breakdown.kinds.find((k) => k.id === "decision").people, [{ name: "Bo", count: 1 }]);
+  assert.deepEqual(monitoring.people, [
+    { key: "user:user-ada", userId: "user-ada", name: "Ada", count: 2 },
+  ]);
+  assert.deepEqual(breakdown.kinds.find((k) => k.id === "decision").people, [
+    { key: "user:user-bo", userId: "user-bo", name: "Bo", count: 1 },
+  ]);
   assert.equal(breakdown.invisibleCount, 2);
   assert.ok(Math.abs(breakdown.invisibleShare - 2 / 3) < 1e-9);
+});
+
+test("stable user ids keep same-name people separate in a breakdown", () => {
+  const items = [
+    item("chase the form", "Ada", "user-ada-1"),
+    item("track the parcel", "Ada", "user-ada-2"),
+  ];
+  const breakdown = kindBreakdown(items, { minItems: 1 });
+  const people = breakdown.kinds.flatMap((kind) => kind.people);
+  assert.equal(people.length, 2);
+  assert.deepEqual(
+    people.map((person) => person.key).sort(),
+    ["user:user-ada-1", "user:user-ada-2"],
+  );
+});
+
+test("captures without a user id stay distinguishable as legacy identities", () => {
+  const breakdown = kindBreakdown([item("chase the form", "Ada")], { minItems: 1 });
+  const person = breakdown.kinds.flatMap((kind) => kind.people)[0];
+  assert.equal(person.userId, null);
+  assert.equal(person.key, "legacy:Ada");
 });
 
 test("a missing name does not merge two people into one bucket", () => {

@@ -16,6 +16,7 @@ import {
   enrollStudy,
   leaveHousehold,
   listAuditEvents,
+  listHouseholdHistory,
   listInvitations,
   listItems,
   listMemberships,
@@ -140,11 +141,18 @@ async function dispatch(request: NextRequest, context: Context) {
     return okay(acceptInvitation(db, user.id, input.token, input.displayName, input.color));
   }
   if (segments[0] === "households" && segments[1] === "claim-legacy" && method === "POST") {
-    if (process.env.NOTICED_ENABLE_LEGACY_CLAIM === "0") {
+    if (process.env.NOTICED_ENABLE_LEGACY_CLAIM !== "1") {
       throw new BackendError(404, "legacy_claim_disabled", "Legacy household migration is disabled");
     }
-    assertRateLimit(rateLimitKey("legacy-claim", user.id), 5, 60 * 60_000);
     const input = await body(request);
+    assertRateLimit(rateLimitKey("legacy-claim", user.id), 5, 60 * 60_000);
+    // Hash the candidate code too, so one account cannot enumerate codes and
+    // the limiter map never stores raw legacy codes.
+    assertRateLimit(
+      rateLimitKey("legacy-code", String(input.legacyCode ?? "").trim().toLowerCase()),
+      10,
+      60 * 60_000,
+    );
     return okay(claimLegacyHousehold(db, user.id, input.legacyCode, input.displayName, input.color));
   }
 
@@ -172,6 +180,7 @@ async function dispatch(request: NextRequest, context: Context) {
     }
     if (segments[2] === "leave" && method === "POST") return okay(leaveHousehold(db, user.id, householdId));
     if (segments[2] === "audit" && method === "GET") return okay(listAuditEvents(db, user.id, householdId));
+    if (segments[2] === "history" && method === "GET") return okay(listHouseholdHistory(db, user.id, householdId));
     if (segments[2] === "study" && method === "POST") return okay(enrollStudy(db, user.id, householdId));
     if (segments[2] === "items" && method === "GET") return okay(listItems(db, user.id, householdId));
     if (segments[2] === "items" && method === "POST") {

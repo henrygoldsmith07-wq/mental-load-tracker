@@ -1158,8 +1158,10 @@ test("study enrolment is household-authoritative with personal participant ids",
   assert.ok(!rawA.includes("insight"), "arm leaked into participant store");
 
   // Control arm never receives the insight layer (source-level guarantee).
+  // The review surfaces render only when the study is inactive or the
+  // household was assigned to the insight arm.
   const digestSource = await source("src/components/WeeklyDigest.tsx");
-  assert.match(digestSource, /studyArm !== "control"/);
+  assert.match(digestSource, /!studyActive \|\| studyArm === "insight"/);
 });
 ;
 
@@ -1178,7 +1180,7 @@ test("the invisible-work memory ritual detects rhythms and keeps the reveal gate
   assert.match(panel, /What do you think was handled this week\?/);
   assert.match(panel, /Reveal this week/);
   assert.match(panel, /That gap is not a\s+grade/);
-  assert.match(board, /hiddenItemIds\.length === 0 &&/);
+  assert.match(board, /memoryExperienceEnabled && !memoryRevealed/);
   assert.match(board, /hiddenCount/);
   assert.match(feed, /tucked behind this week/);
   assert.match(readme, /invisible-work memory panel/);

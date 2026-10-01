@@ -11,6 +11,7 @@ A shared board for the invisible labour of running a household. Noticed now incl
 - Idempotent offline capture retries using per-user client nonces
 - Item, invitation, authentication, and legacy-migration rate limits
 - Owner-only household audit records
+- Deletion trail that survives household removal (`GET /api/households/:id/history`)
 - Household-consistent research assignment
 - Automatic, transactional SQLite migrations
 - Same-origin mutation checks and secure production cookies
@@ -41,7 +42,9 @@ npm run build
 npm run test:e2e
 ```
 
-`test:security` uses a fresh in-memory SQLite database and verifies password/session hashing, invitation consumption, household isolation, idempotent writes, resolution provenance, audit visibility, and stable study assignment.
+`npm test` is a shortcut for the two fast suites (`test:app` + `test:security`). The browser journey (`test:e2e`) needs Playwright browsers and a dev server, so CI runs it separately.
+
+`test:security` uses a fresh in-memory SQLite database and verifies password/session hashing, invitation consumption, household isolation, idempotent writes, resolution provenance, audit visibility, deletion-trail survival, and stable study assignment.
 
 ## Self-host with Docker
 
@@ -52,6 +55,10 @@ docker compose up -d --build
 The `noticed_data` volume persists the database. Put HTTPS in front of the service in production; Caddy or another reverse proxy can handle certificates. Set `NOTICED_APP_ORIGIN` when the public origin differs from the origin Next.js sees behind the proxy.
 
 This SQLite deployment intentionally supports one application instance. Multiple replicas cannot safely share a local SQLite volume; move the same service layer to PostgreSQL before horizontally scaling. Serverless deployments with ephemeral filesystems (including a default Vercel Functions deployment) are not a supported persistence target for this backend; use the Docker/self-hosted path or move the service layer to durable PostgreSQL first.
+
+Sessions are deliberately long-lived (30 days, `httpOnly` cookie, secret stored only as a SHA-256 digest) so a shared household board does not log both partners out mid-week. Sign-out revokes the current session row immediately; changing the session lifetime means editing `SESSION_DAYS` in `src/app/api/[...path]/route.ts` and re-reading the "Authorization boundary" section above.
+
+Legacy household-code claiming (`POST /api/households/claim-legacy`) is disabled unless `NOTICED_ENABLE_LEGACY_CLAIM=1` is set, and is limited to five attempts per account per hour plus ten attempts per candidate code per hour. Remove the variable once a migration window closes.
 
 ## Backups
 

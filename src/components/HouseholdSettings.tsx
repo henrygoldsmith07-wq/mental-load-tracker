@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   deleteHousehold,
   leaveHousehold,
@@ -84,11 +84,14 @@ export default function HouseholdSettings({
     setLoading(false);
   }
 
-  useEffect(() => {
-    if (open) void refresh();
-    // Opening this disclosure intentionally refreshes server state.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, membership.household_id, membership.role]);
+  // Refresh happens when the disclosure is opened by the user rather than in
+  // an effect: server state is re-read on the interaction that needs it.
+  function toggleOpen() {
+    const next = !open;
+    setOpen(next);
+    setConfirmation(null);
+    if (next) void refresh();
+  }
 
   async function confirmAction() {
     if (!confirmation || busy) return;
@@ -170,10 +173,7 @@ export default function HouseholdSettings({
     <section className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950">
       <button
         type="button"
-        onClick={() => {
-          setOpen((value) => !value);
-          setConfirmation(null);
-        }}
+        onClick={toggleOpen}
         aria-expanded={open}
         aria-controls={panelId}
         className="flex w-full items-center justify-between text-left text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"

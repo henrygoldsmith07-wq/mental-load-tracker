@@ -99,6 +99,10 @@ export function getParticipantMembership(
 /**
  * Remove this device's participant identity when consent is withdrawn.
  * The household assignment remains immutable on the backend.
+ *
+ * @param {any} storage
+ * @param {string | null} [householdStudyId] omit or pass null to forget every
+ *   local participant identity
  */
 export function forgetParticipantMembership(storage, householdStudyId = null) {
   const all = readAll(storage);
