@@ -4,37 +4,44 @@ import { getDatabase } from "@/lib/server/db";
 import { BackendError } from "@/lib/server/errors";
 import { assertRateLimit, rateLimitKey, requestFingerprint } from "@/lib/server/rateLimit";
 import { apiRouteLabel, recordApiDiagnostic } from "@/lib/server/telemetry";
+import { listAuditEvents, listHouseholdHistory } from "@/lib/server/auditLog";
+import { SESSION_DAYS, authenticateSession, createSession, registerUser, revokeSession, verifyPassword } from "@/lib/server/auth";
 import {
   acceptInvitation,
-  authenticateSession,
+  createInvitation,
+  listInvitations,
+  revokeInvitation,
+} from "@/lib/server/invitations";
+import {
+  clearItemResolutionScope,
+  createItem,
+  listItems,
+  setItemResolutionScope,
+  setItemResolved,
+} from "@/lib/server/items";
+import {
+  accountDeletionRequirements,
+  changePassword,
   claimLegacyHousehold,
   createHousehold,
-  createInvitation,
-  createItem,
-  createSession,
+  deleteAccount,
   deleteHousehold,
   enrollStudy,
   leaveHousehold,
-  listAuditEvents,
-  listHouseholdHistory,
-  listInvitations,
-  listItems,
-  listMemberships,
   listHouseholdMembers,
-  registerUser,
+  listMemberships,
   removeMember,
-  revokeInvitation,
-  revokeSession,
-  setItemResolved,
   transferOwnership,
-  verifyPassword,
 } from "@/lib/server/noticed";
+import { requestPasswordRecovery, recoveryEnabled } from "@/lib/server/recovery";
+import { requirePassword } from "@/lib/server/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const SESSION_COOKIE = "noticed_session";
-const SESSION_DAYS = 30;
+/** Defence in depth: reject an oversized body before JSON parsing it. */
+const MAX_BODY_BYTES = 16 * 1024;
 
 type Context = { params: Promise<{ path: string[] }> };
 
@@ -61,11 +68,20 @@ function assertSameOrigin(request: NextRequest) {
 }
 
 async function body(request: NextRequest): Promise<Record<string, unknown>> {
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    throw new BackendError(413, "payload_too_large", "Request body is too large");
+  }
   try {
-    const parsed: unknown = await request.json();
+    const text = await request.text();
+    if (text.length > MAX_BODY_BYTES) {
+      throw new BackendError(413, "payload_too_large", "Request body is too large");
+    }
+    const parsed: unknown = JSON.parse(text);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
     return parsed as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    if (error instanceof BackendError) throw error;
     throw new BackendError(400, "invalid_json", "A JSON object body is required");
   }
 }
@@ -119,6 +135,24 @@ async function dispatch(request: NextRequest, context: Context) {
     const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
     return okay({ session: user ? { user } : null });
   }
+  if (segments[0] === "auth" && segments[1] === "recovery" && method === "POST") {
+    const input = await body(request);
+    const fingerprint = requestFingerprint(request);
+    // Respond identically whether or not the address exists: a different
+    // answer for a known account would turn this into an enumeration oracle.
+    assertRateLimit(`recovery:${fingerprint}`, 10, 60 * 60_000);
+    assertRateLimit(
+      rateLimitKey("recovery-email", String(input.email ?? "").trim().toLowerCase()),
+      5,
+      60 * 60_000,
+    );
+    return okay(await requestPasswordRecovery(db, input.email), 202);
+  }
+  if (segments[0] === "auth" && segments[1] === "recovery-status" && method === "GET") {
+    // Lets the UI hide a control that genuinely cannot work, instead of
+    // offering a recovery screen that silently does nothing.
+    return okay({ enabled: recoveryEnabled() });
+  }
   if (segments[0] === "auth" && segments[1] === "logout" && method === "POST") {
     const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
     revokeSession(db, user?.sessionId);
@@ -128,6 +162,50 @@ async function dispatch(request: NextRequest, context: Context) {
   }
 
   const user = authenticated(request);
+
+  if (segments[0] === "auth" && segments[1] === "password" && method === "POST") {
+    const input = await body(request);
+    const fingerprint = requestFingerprint(request);
+    assertRateLimit(`password:${fingerprint}`, 10, 60 * 60_000);
+    assertRateLimit(rateLimitKey("password-user", user.id), 5, 60 * 60_000);
+    // Requires the current password even though the caller is signed in, so an
+    // unattended or borrowed session cannot take the account over.
+    const nextPassword = requirePassword(input.newPassword);
+    const result = await changePassword(
+      db,
+      user.id,
+      user.sessionId,
+      input.currentPassword,
+      nextPassword,
+    );
+    const response = okay({
+      revokedSessions: result.revokedSessions,
+      session: { user },
+    });
+    // A credential change ends every session that predates it, including this
+    // one; the fresh token below is the replacement.
+    response.cookies.set(sessionCookie(result.session.token, result.session.expiresAt));
+    return response;
+  }
+
+  if (segments[0] === "auth" && segments[1] === "account" && method === "GET") {
+    return okay(accountDeletionRequirements(db, user.id));
+  }
+
+  if (segments[0] === "auth" && segments[1] === "account" && method === "DELETE") {
+    const input = await body(request);
+    const fingerprint = requestFingerprint(request);
+    assertRateLimit(`account-delete:${fingerprint}`, 5, 60 * 60_000);
+    assertRateLimit(rateLimitKey("account-delete-user", user.id), 3, 60 * 60_000);
+    // Ownership constraints are enforced server-side in deleteAccount; the
+    // flag only expresses which of the two documented choices was made.
+    const result = deleteAccount(db, user.id, { deleteHouseholds: input.deleteHouseholds === true });
+    revokeSession(db, user.sessionId);
+    const response = new NextResponse(null, { status: 204 });
+    response.cookies.set({ ...sessionCookie("", new Date(0)), maxAge: 0 });
+    void result;
+    return response;
+  }
 
   if (segments[0] === "memberships" && method === "GET") {
     return okay(listMemberships(db, user.id, request.nextUrl.searchParams.get("householdId")));
@@ -190,7 +268,21 @@ async function dispatch(request: NextRequest, context: Context) {
   }
   if (segments[0] === "items" && segments[1] && segments[2] === "resolved" && method === "PATCH") {
     const input = await body(request);
+    assertRateLimit(rateLimitKey("item-resolve", user.id), 120, 60_000);
     return okay(setItemResolved(db, user.id, segments[1], input.resolved));
+  }
+
+  // Optional, low-friction attribution: who actually did the work, in the
+  // household's own words. Separate from the done mark on purpose — asking
+  // every time would be exactly the friction that turns a shared memory into
+  // a chore rota — and it never assigns, schedules or notifies.
+  if (segments[0] === "items" && segments[1] && segments[2] === "attribution" && method === "PATCH") {
+    const input = await body(request);
+    assertRateLimit(rateLimitKey("item-attribution", user.id), 120, 60_000);
+    return okay(setItemResolutionScope(db, user.id, segments[1], input.scope));
+  }
+  if (segments[0] === "items" && segments[1] && segments[2] === "attribution" && method === "DELETE") {
+    return okay(clearItemResolutionScope(db, user.id, segments[1]));
   }
 
   throw new BackendError(404, "not_found", "Route not found");

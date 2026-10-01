@@ -1,0 +1,227 @@
+import { randomUUID } from "node:crypto";
+import type { Database } from "./db";
+import { transaction } from "./db";
+import { BackendError, assert } from "./errors";
+import { recordDeletionEvent, recordEvent } from "./audit";
+import {
+  countHouseholdMembers,
+  countMembershipsForUser,
+  membershipRow,
+  requireAvailableHouseholdSlot,
+  requireMember,
+  requireOwner,
+  type MembershipRow,
+} from "./membership";
+import { requireIdentity } from "./validation";
+
+/**
+ * Households: creation, membership, ownership, and removal.
+ *
+ * The single-partial-index constraint `household_one_owner_idx` means a
+ * household can never have zero owners, so every path that could take the last
+ * owner away has to either transfer first or refuse. That is the whole point of
+ * handling it here rather than in the route.
+ */
+
+export function listMemberships(
+  db: Database,
+  userId: string,
+  preferredHouseholdId?: string | null,
+) {
+  return db.prepare(`SELECT m.*, h.name AS household_name
+    FROM household_memberships m JOIN households h ON h.id = m.household_id
+    WHERE m.user_id = ? ${preferredHouseholdId ? "AND m.household_id = ?" : ""}
+    ORDER BY m.created_at LIMIT 1`)
+    .all(...(preferredHouseholdId ? [userId, preferredHouseholdId] : [userId])) as MembershipRow[];
+}
+
+export function listHouseholdMembers(db: Database, userId: string, householdId: string) {
+  requireMember(db, householdId, userId);
+  return db.prepare(`SELECT user_id, role, display_name, color, created_at, updated_at
+    FROM household_memberships
+    WHERE household_id = ?
+    ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, created_at, user_id`)
+    .all(householdId);
+}
+
+export function createHousehold(
+  db: Database,
+  userId: string,
+  displayName: unknown,
+  color: unknown,
+) {
+  const identity = requireIdentity(displayName, color);
+  const householdId = randomUUID();
+  const now = new Date().toISOString();
+  return transaction(db, () => {
+    requireAvailableHouseholdSlot(db, userId);
+    db.prepare("INSERT INTO households (id, name, created_at) VALUES (?, 'Our household', ?)")
+      .run(householdId, now);
+    db.prepare(`INSERT INTO household_memberships
+      (household_id, user_id, role, display_name, color, created_at, updated_at)
+      VALUES (?, ?, 'owner', ?, ?, ?, ?)`)
+      .run(householdId, userId, identity.displayName, identity.color, now, now);
+    recordEvent(db, householdId, "household_created", userId, userId);
+    return { householdId, householdName: "Our household", role: "owner" as const };
+  });
+}
+
+/**
+ * Claim a v1 household by its migration code.
+ *
+ * Only ever available when `NOTICED_ENABLE_LEGACY_CLAIM=1`: the endpoint is
+ * fail-closed so an operator cannot forget to switch it off once the migration
+ * window closes. A household can only be claimed once, and only while empty.
+ */
+export function claimLegacyHousehold(
+  db: Database,
+  userId: string,
+  legacyCode: unknown,
+  displayName: unknown,
+  color: unknown,
+) {
+  assert(typeof legacyCode === "string" && legacyCode.trim(), 400, "invalid_legacy_code", "Legacy code is required");
+  const identity = requireIdentity(displayName, color);
+  return transaction(db, () => {
+    requireAvailableHouseholdSlot(db, userId);
+    const household = db.prepare(`SELECT id, name FROM households WHERE legacy_code = ?
+      AND legacy_claimed_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM household_memberships m WHERE m.household_id = households.id
+      )`).get(legacyCode.trim()) as { id: string; name: string } | undefined;
+    assert(household, 400, "legacy_claim_failed", "That legacy household could not be migrated");
+    const now = new Date().toISOString();
+    db.prepare(`INSERT INTO household_memberships
+      (household_id, user_id, role, display_name, color, created_at, updated_at)
+      VALUES (?, ?, 'owner', ?, ?, ?, ?)`)
+      .run(household.id, userId, identity.displayName, identity.color, now, now);
+    db.prepare("UPDATE households SET legacy_claimed_at = ? WHERE id = ?").run(now, household.id);
+    return { householdId: household.id, householdName: household.name, role: "owner" as const };
+  });
+}
+
+export function removeMember(
+  db: Database,
+  ownerId: string,
+  householdId: string,
+  targetUserId: string,
+) {
+  requireOwner(db, householdId, ownerId);
+  const result = db.prepare(
+    "DELETE FROM household_memberships WHERE household_id = ? AND user_id = ? AND role = 'member'",
+  ).run(householdId, targetUserId);
+  if (result.changes) {
+    recordEvent(db, householdId, "member_removed", ownerId, targetUserId);
+    revokeSessionsFor(db, targetUserId);
+  }
+  return result.changes === 1;
+}
+
+export function transferOwnership(
+  db: Database,
+  ownerId: string,
+  householdId: string,
+  targetUserId: string,
+) {
+  requireOwner(db, householdId, ownerId);
+  const target = membershipRow(db, householdId, targetUserId);
+  assert(target?.role === "member", 400, "invalid_new_owner", "Ownership transfer requires an existing member");
+  return transaction(db, () => {
+    const now = new Date().toISOString();
+    // Demote first: the partial unique index permits only one owner at a time.
+    db.prepare(
+      "UPDATE household_memberships SET role = 'member', updated_at = ? WHERE household_id = ? AND user_id = ?",
+    ).run(now, householdId, ownerId);
+    db.prepare(
+      "UPDATE household_memberships SET role = 'owner', updated_at = ? WHERE household_id = ? AND user_id = ?",
+    ).run(now, householdId, targetUserId);
+    recordEvent(db, householdId, "ownership_transferred", ownerId, targetUserId);
+    return true;
+  });
+}
+
+export function leaveHousehold(db: Database, userId: string, householdId: string) {
+  const row = requireMember(db, householdId, userId);
+  if (row.role === "owner") {
+    assert(
+      countHouseholdMembers(db, householdId) === 1,
+      409,
+      "transfer_required",
+      "Transfer ownership to your partner, or delete the household, before leaving it",
+    );
+    return transaction(db, () => {
+      recordDeletionEvent(db, {
+        householdId,
+        householdName: row.household_name,
+        actorUserId: userId,
+        reason: "owner_left",
+      });
+      db.prepare("DELETE FROM households WHERE id = ?").run(householdId);
+      revokeSessionsFor(db, userId);
+      return true;
+    });
+  }
+  return transaction(db, () => {
+    recordEvent(db, householdId, "member_removed", userId, userId, { how: "left" });
+    db.prepare("DELETE FROM household_memberships WHERE household_id = ? AND user_id = ?")
+      .run(householdId, userId);
+    revokeSessionsFor(db, userId);
+    return true;
+  });
+}
+
+export function deleteHousehold(db: Database, userId: string, householdId: string) {
+  const row = requireOwner(db, householdId, userId);
+  return transaction(db, () => {
+    recordDeletionEvent(db, {
+      householdId,
+      householdName: row.household_name,
+      actorUserId: userId,
+      reason: "deleted",
+    });
+    db.prepare("DELETE FROM households WHERE id = ?").run(householdId);
+    return true;
+  });
+}
+
+/** What a signed-in account is allowed to choose when deleting itself. */
+export function accountDeletionRequirements(db: Database, userId: string) {
+  const rows = db.prepare(
+    "SELECT household_id, role, household_name FROM household_memberships WHERE user_id = ?",
+  ).all(userId) as Array<{ household_id: string; role: string; household_name: string }>;
+  const owned = rows.filter((row) => row.role === "owner");
+  const soleOwner = owned.filter(
+    (row) => countHouseholdMembers(db, row.household_id) === 1,
+  );
+  return {
+    ownedHouseholds: owned.map((row) => ({
+      householdId: row.household_id,
+      householdName: row.household_name,
+      isSoleMember: countHouseholdMembers(db, row.household_id) === 1,
+    })),
+    canDelete: owned.length === 0,
+    reason: owned.length === 0 ? null : soleOwner.length > 0
+      ? "sole_owner"
+      : "transfer_or_delete_household",
+  } as const;
+}
+
+/** Leaving or being removed must not leave a live session behind. */
+function revokeSessionsFor(db: Database, userId: string) {
+  db.prepare("UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?")
+    .run(new Date().toISOString(), userId);
+}
+
+export function findMembershipForUser(db: Database, userId: string) {
+  const row = db.prepare(
+    "SELECT household_id FROM household_memberships WHERE user_id = ? ORDER BY created_at LIMIT 1",
+  ).get(userId) as { household_id: string } | undefined;
+  return row?.household_id ?? null;
+}
+
+export function requireSingleHouseholdMembership(db: Database, userId: string) {
+  const householdId = findMembershipForUser(db, userId);
+  assert(householdId, 404, "household_not_found", "This account is not in a household");
+  return householdId;
+}
+
+export { countMembershipsForUser, BackendError };
