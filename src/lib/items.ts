@@ -255,6 +255,48 @@ export function useHouseholdItems(membership: Membership | null) {
     }
   }, [refresh]);
 
+  /**
+   * Record, change or clear who actually did the work. Separate from the done
+   * mark so the common one-tap path stays one tap, and safe to fail: a lost
+   * attribution is recoverable by tapping again, so the error is surfaced but
+   * never blocks the board.
+   */
+  const setResolutionScope = useCallback(
+    async (id: string, scope: string | null) => {
+      if (id.startsWith("pending:") || mutatingRef.current.has(id)) return;
+      mutatingRef.current.add(id);
+      setActionError(null);
+      setMutatingItemIds((previous) => new Set(previous).add(id));
+      try {
+        const updated =
+          scope === null
+            ? await api<Item>(`/api/items/${id}/attribution`, json("DELETE"))
+            : await api<Item>(`/api/items/${id}/attribution`, json("PATCH", { scope }));
+        setServerItems((previous) =>
+          previous.map((item) => (item.id === id ? updated : item)),
+        );
+      } catch (requestError) {
+        const typed = requestError as ApiError;
+        diagnostics.record({
+          class: "write-failure",
+          context: "items:attribute",
+          outcome: "error",
+          code: typed.code,
+        });
+        setActionError(typed.message);
+      } finally {
+        mutatingRef.current.delete(id);
+        setMutatingItemIds((previous) => {
+          const next = new Set(previous);
+          next.delete(id);
+          return next;
+        });
+        void refresh();
+      }
+    },
+    [refresh],
+  );
+
   return {
     items,
     loading,
@@ -268,5 +310,6 @@ export function useHouseholdItems(membership: Membership | null) {
     addItem,
     resolveItem: (id: string) => setResolved(id, true),
     reopenItem: (id: string) => setResolved(id, false),
+    setResolutionScope,
   };
 }

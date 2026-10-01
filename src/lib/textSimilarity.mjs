@@ -47,10 +47,26 @@ export function topicSimilarity(left, right) {
 }
 
 /**
+ * The single similarity threshold used to decide that two captures describe
+ * the same responsibility.
+ *
+ * It lives here, in the lowest-level matcher, so the rhythm engine imports it
+ * rather than restating it. The value is unchanged from the original matcher:
+ * raising it would split real recurrences, lowering it would merge unrelated
+ * chores, and either change would silently move every surface that reads
+ * rhythms.
+ */
+export const TOPIC_MATCH_THRESHOLD = 0.56;
+
+/**
  * Cluster values by a text accessor. The first item in a cluster remains its
  * explainable representative; callers keep ownership of dates and metadata.
  */
-export function clusterByTopic(values, getText = (value) => value?.text, threshold = 0.56) {
+export function clusterByTopic(
+  values,
+  getText = (value) => value?.text,
+  threshold = TOPIC_MATCH_THRESHOLD,
+) {
   const clusters = [];
 
   for (const value of Array.isArray(values) ? values : []) {

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Prospective validation layer for Noticed's weekly review.
  *
  * noticed-review-v4: the PRE-REVEAL AWARENESS PROBE is the primary outcome.
@@ -24,7 +24,21 @@
  *  v1/v2/v3-era records keep their own stamps, analysable as-is. */
 export const STUDY_VERSION = "noticed-review-v4";
 export const PATTERN_ENGINE_VERSION = "patterns-v3";
-export const AWARENESS_QUESTION_VERSION = "awareness-v2";
+/**
+ * awareness-v3: the household-level probe was re-worded, because its old
+ * wording ("which responsibility has needed the most reminders") asserted a
+ * causal claim the board cannot see. The board records that a responsibility
+ * was captured repeatedly; it does not record that anybody forgot it, and it
+ * does not record who did the work.
+ *
+ * v3 also adds the attributed-doer probe, the one probe whose ground truth is
+ * genuinely valid: it is drawn only from items the household itself
+ * attributed, because in that case somebody actually said who did it.
+ *
+ * Bumped rather than silently changed, so pre-v3 answers are never read as if
+ * they were answers to a different question.
+ */
+export const AWARENESS_QUESTION_VERSION = "awareness-v3";
 
 /** Primary gate: minimum ANSWERED probes, split across two windows. */
 export const PRIMARY_MIN_PROBES = 4;

@@ -24,7 +24,11 @@
  *   testable       no I/O, so a fixed clock exercises it directly
  */
 
-import { topicSimilarity, topicTokens } from "./textSimilarity.mjs";
+import {
+  TOPIC_MATCH_THRESHOLD,
+  topicSimilarity,
+  topicTokens,
+} from "./textSimilarity.mjs";
 
 /**
  * Bump when grouping, labelling or counting changes in a way that would make
@@ -38,8 +42,11 @@ export const RHYTHM_ENGINE_VERSION = "rhythm-v1";
  * responsibility when their shared topic words reach this. It is the
  * established conservative value the memory and forecast surfaces already
  * used, so unifying them changes no previously-correct grouping.
+ *
+ * Re-exported rather than restated: the matcher owns the number, so there is
+ * exactly one place in the repository where it is written down.
  */
-export const RHYTHM_MATCH_THRESHOLD = 0.56;
+export const RHYTHM_MATCH_THRESHOLD = TOPIC_MATCH_THRESHOLD;
 
 /** A rhythm needs this many captures before it is a rhythm at all. */
 export const RHYTHM_MIN_CAPTURES = 2;
@@ -84,22 +91,42 @@ export function isRecognisableText(value) {
 }
 
 /**
- * The wording a household is most likely to recognise as this rhythm: the exact
- * phrase captured most often, then the shortest of those, then alphabetical.
- * Deterministic, and it prefers real sentences over fragments.
+ * The wording a household is most likely to recognise as this rhythm.
  *
- * @param {Array<{text?: string}>} captures
+ * Preference order, all of it deterministic:
+ *   1. the exact phrase captured most often;
+ *   2. then the most RECENT of those, because that is the phrasing the
+ *      household is using right now and the one it will recognise;
+ *   3. then the shortest, which prefers full sentences over fragments;
+ *   4. then alphabetical, so the choice never depends on input order.
+ *
+ * Recency was added deliberately: with only frequency and length, a rhythm
+ * whose captures all appear once got labelled by whichever phrase happened to
+ * be shortest, which could surface a one-off ("... exam week") as the name of
+ * something that keeps recurring.
+ *
+ * @param {Array<{text?: string, created_at?: string}>} captures
  * @returns {string}
  */
 export function representativeLabel(captures) {
   const counts = new Map();
+  const latestAt = new Map();
   for (const capture of captures ?? []) {
     const text = String(capture?.text ?? "").trim().replace(/\s+/g, " ");
     if (!text) continue;
     counts.set(text, (counts.get(text) ?? 0) + 1);
+    const at = Date.parse(String(capture?.created_at ?? ""));
+    const previous = latestAt.get(text);
+    if (!Number.isNaN(at) && (previous === undefined || at > previous)) {
+      latestAt.set(text, at);
+    }
   }
   const best = [...counts.entries()].sort(
-    (a, b) => b[1] - a[1] || a[0].length - b[0].length || a[0].localeCompare(b[0]),
+    (a, b) =>
+      b[1] - a[1] ||
+      (latestAt.get(b[0]) ?? -Infinity) - (latestAt.get(a[0]) ?? -Infinity) ||
+      a[0].length - b[0].length ||
+      a[0].localeCompare(b[0]),
   )[0];
   return best?.[0] ?? String(captures?.[0]?.text ?? "").trim();
 }
@@ -172,11 +199,17 @@ function startOfDay(value) {
   return date;
 }
 
-function dateKey(value) {
+/** A local calendar date key. Never a UTC instant: week boundaries here are local. */
+export function dateKey(value) {
   const date = startOfDay(value);
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** @param {string|number|Date} value @returns {Date} */
+export function startOfDayLocal(value) {
+  return startOfDay(value);
 }
 
 /** Weeks start on Sunday, matching every other surface in the product. */

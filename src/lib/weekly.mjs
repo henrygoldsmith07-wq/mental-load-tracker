@@ -7,27 +7,16 @@
  */
 
 import { inferCategory } from "./categories.mjs";
-
-function startOfDay(date) {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-/** Mirrors src/lib/date.ts (weeks start Sunday) without importing TS. */
-function startOfWeekMs(date) {
-  const d = startOfDay(date);
-  d.setDate(d.getDate() - d.getDay());
-  return d.getTime();
-}
-
-function isSameWeek(a, b) {
-  return startOfWeekMs(a) === startOfWeekMs(b);
-}
+import { buildRhythms, weekKeyOf } from "./rhythm.mjs";
 
 /**
  * Collapse capture text to a comparable form so repeats count as recurring
  * regardless of casing, spacing, or trailing punctuation.
+ *
+ * Retained for display and for tests, but recurrence itself is decided by the
+ * rhythm engine now: this exact-match key is a strict subset of what
+ * sameResponsibility() accepts, so using it to answer "is this recurring?"
+ * would make this panel disagree with the forecast and the memory ritual.
  */
 export function normalizeNoticedText(text) {
   return String(text ?? "")
@@ -35,6 +24,12 @@ export function normalizeNoticedText(text) {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/[.!?,;:"']+$/g, "");
+}
+
+/** Which week a moment falls in, using the engine's own week boundary. */
+export function noticedWeekKey(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : weekKeyOf(date);
 }
 
 /**
@@ -54,35 +49,32 @@ export function normalizeNoticedText(text) {
  */
 export function summarizeWeek(items, now = new Date()) {
   const list = Array.isArray(items) ? items : [];
-  const weekStart = startOfWeekMs(now);
+  const weekKey = weekKeyOf(now);
 
-  const history = new Map();
-  for (const item of list) {
-    const key = normalizeNoticedText(item.text);
-    const createdAt = new Date(item.created_at ?? 0).getTime();
-    const entry = history.get(key);
-    if (entry) {
-      entry.count += 1;
-      entry.firstSeen = Math.min(entry.firstSeen, createdAt);
-    } else {
-      history.set(key, { count: 1, firstSeen: createdAt });
+  // Recurrence comes from the shared engine, so this panel cannot call two
+  // captures one responsibility while the forecast calls them two.
+  const rhythmByCapture = new Map();
+  for (const rhythm of buildRhythms(list, { now, minCaptures: 1 })) {
+    for (const item of rhythm.items) {
+      if (item?.id) rhythmByCapture.set(String(item.id), rhythm);
     }
   }
 
   let noticed = 0;
-  let resolved = 0;
+  let markedDone = 0;
   let recurring = 0;
   let stillOpen = 0;
   const themeCounts = new Map();
 
   for (const item of list) {
-    if (isSameWeek(new Date(item.created_at ?? 0), now)) {
+    if (weekKeyOf(item.created_at) === weekKey) {
       noticed += 1;
       if (!item.resolved) stillOpen += 1;
 
-      const key = normalizeNoticedText(item.text);
-      const entry = history.get(key);
-      if (entry && (entry.count > 1 || entry.firstSeen < weekStart)) {
+      // Recurring means "this responsibility already came back": it either has
+      // been captured more than once, or was captured before this week.
+      const rhythm = item?.id ? rhythmByCapture.get(String(item.id)) : null;
+      if (rhythm && (rhythm.occurrences > 1 || rhythm.weeksSeen > 1)) {
         recurring += 1;
       }
 
@@ -98,9 +90,11 @@ export function summarizeWeek(items, now = new Date()) {
     if (
       item.resolved &&
       item.resolved_at &&
-      isSameWeek(new Date(item.resolved_at), now)
+      weekKeyOf(item.resolved_at) === weekKey
     ) {
-      resolved += 1;
+      // "Marked done", never "resolved" or "handled": the record says who
+      // marked it, not who did it.
+      markedDone += 1;
     }
   }
 
@@ -108,5 +102,5 @@ export function summarizeWeek(items, now = new Date()) {
     (a, b) => b.count - a.count || a.label.localeCompare(b.label),
   );
 
-  return { noticed, resolved, recurring, stillOpen, themes };
+  return { noticed, resolved: markedDone, recurring, stillOpen, themes };
 }

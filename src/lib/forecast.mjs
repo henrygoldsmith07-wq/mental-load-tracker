@@ -1,13 +1,17 @@
-import { clusterByTopic, topicTokens } from "./textSimilarity.mjs";
+import { buildRhythms, dateKey, rhythmIdFor, weekdayName } from "./rhythm.mjs";
 
 /**
  * A small, conservative horizon for Noticed's anticipatory layer.
  *
- * The forecast is derived only from captures already on the board. It looks
- * for a topic that has appeared across at least three separate weeks, then
- * projects its most common weekday into the next seven days. This is a
- * "may surface" signal, never a deadline: no item is created, assigned, or
- * sent anywhere.
+ * The forecast reads only captures already on the board. It takes a rhythm
+ * that has recurred across at least three separate weeks and projects its most
+ * common weekday into the next seven days. This is a "may surface" signal,
+ * never a deadline: no item is created, assigned, or sent anywhere.
+ *
+ * Grouping comes from the shared rhythm engine, so a rhythm the monthly
+ * patterns call recurring is the same rhythm projected here. The floor (three
+ * appearances across three weeks) is this surface's own confidence threshold,
+ * not a different definition of "the same thing again".
  *
  * Kept free of I/O so the horizon can be tested with a fixed clock.
  */
@@ -16,45 +20,20 @@ const DAY_MS = 86_400_000;
 const FORECAST_WINDOW_DAYS = 7;
 const HISTORY_WINDOW_DAYS = 84;
 
+/** A forecast needs real repetition, not two similar weeks. */
+const FORECAST_MIN_APPEARANCES = 3;
+const FORECAST_MIN_WEEKS = 3;
+
 function startOfDay(value) {
   const date = new Date(value);
   date.setHours(0, 0, 0, 0);
   return date;
 }
 
-function dateKey(value) {
-  const date = startOfDay(value);
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-function weekKey(value) {
-  const date = startOfDay(value);
-  date.setDate(date.getDate() - date.getDay());
-  return dateKey(date);
-}
-
 function validDate(value) {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function dayName(day) {
-  return new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(
-    new Date(2024, 0, 7 + day),
-  );
-}
-
-function representativeLabel(items) {
-  const counts = new Map();
-  for (const item of items) {
-    counts.set(item.text, (counts.get(item.text) ?? 0) + 1);
-  }
-  return Array.from(counts.entries()).sort(
-    (a, b) => b[1] - a[1] || a[0].length - b[0].length,
-  )[0]?.[0] ?? "A recurring household detail";
 }
 
 function addDays(value, days) {
@@ -64,22 +43,15 @@ function addDays(value, days) {
 }
 
 /**
- * Return recurring topics that may surface in the next seven days.
+ * Return recurring rhythms that may surface in the next seven days.
  *
  * @param {Array<{text?: string, created_at?: string, pending?: boolean}>} items
  * @param {Date} [now]
  * @param {number} [horizonDays]
  * @returns {Array<{
- *   id: string,
- *   label: string,
- *   nextDate: string,
- *   daysUntil: number,
- *   typicalDay: string,
- *   appearances: number,
- *   weeksSeen: number,
- *   consistency: number,
- *   evidence: string,
- *   examples: string[]
+ *   id: string, label: string, nextDate: string, daysUntil: number,
+ *   typicalDay: string, appearances: number, weeksSeen: number,
+ *   consistency: number, evidence: string, examples: string[]
  * }>}
  */
 export function forecastUpcomingWork(
@@ -88,28 +60,24 @@ export function forecastUpcomingWork(
   horizonDays = FORECAST_WINDOW_DAYS,
 ) {
   const today = startOfDay(now);
-  const nowMs = now.getTime();
-  const oldestMs = today.getTime() - HISTORY_WINDOW_DAYS * DAY_MS;
-  const captures = (Array.isArray(items) ? items : [])
-    .filter((item) => !item?.pending)
-    .map((item) => ({ item, date: validDate(item?.created_at) }))
-    .filter((entry) => entry.date && entry.date.getTime() <= nowMs)
-    .filter((entry) => entry.date.getTime() >= oldestMs)
-    .map(({ item, date }) => ({
-      text: String(item.text ?? "").trim(),
-      date,
-    }))
-    .filter((capture) => capture.text.length > 0);
 
   const forecast = [];
-  for (const cluster of clusterByTopic(captures, (capture) => capture.text)) {
-    const weeks = new Set(cluster.items.map((item) => weekKey(item.date)));
-    // Two coincidentally similar weeks are not enough to forecast a household rhythm.
-    if (cluster.items.length < 3 || weeks.size < 3) continue;
+  for (const rhythm of buildRhythms(items, {
+    now,
+    windowDays: HISTORY_WINDOW_DAYS,
+    minCaptures: FORECAST_MIN_APPEARANCES,
+  })) {
+    // Two coincidentally similar weeks are not enough to forecast a rhythm.
+    if (rhythm.occurrences < FORECAST_MIN_APPEARANCES || rhythm.weeksSeen < FORECAST_MIN_WEEKS) {
+      continue;
+    }
 
+    const dated = rhythm.items
+      .map((item) => ({ item, date: validDate(item.created_at) }))
+      .filter((entry) => entry.date);
     const dayCounts = new Map();
-    for (const item of cluster.items) {
-      dayCounts.set(item.date.getDay(), (dayCounts.get(item.date.getDay()) ?? 0) + 1);
+    for (const { date } of dated) {
+      dayCounts.set(date.getDay(), (dayCounts.get(date.getDay()) ?? 0) + 1);
     }
     const [typicalDayIndex, typicalDayCount] = Array.from(dayCounts.entries()).sort(
       (a, b) => b[1] - a[1] || a[0] - b[0],
@@ -117,26 +85,24 @@ export function forecastUpcomingWork(
 
     let daysUntil = (typicalDayIndex - today.getDay() + 7) % 7;
     const todayKey = dateKey(today);
-    if (daysUntil === 0 && cluster.items.some((item) => dateKey(item.date) === todayKey)) {
+    // Already captured today: the next likely day is a week out, not now.
+    if (daysUntil === 0 && dated.some((entry) => dateKey(entry.date) === todayKey)) {
       daysUntil = 7;
     }
     if (daysUntil > horizonDays) continue;
 
     const nextDate = addDays(today, daysUntil);
-    const label = representativeLabel(cluster.items);
-    const consistency = Number((typicalDayCount / cluster.items.length).toFixed(2));
-    const examples = Array.from(new Set(cluster.items.map((item) => item.text))).slice(0, 3);
     forecast.push({
-      id: `${topicTokens(label).join("-") || "quiet-forecast"}-${dateKey(nextDate)}`,
-      label,
+      id: `${rhythmIdFor(rhythm.label)}-${dateKey(nextDate)}`,
+      label: rhythm.label,
       nextDate: dateKey(nextDate),
       daysUntil,
-      typicalDay: dayName(typicalDayIndex),
-      appearances: cluster.items.length,
-      weeksSeen: weeks.size,
-      consistency,
-      evidence: `Seen ${cluster.items.length} ${cluster.items.length === 1 ? "time" : "times"} across ${weeks.size} ${weeks.size === 1 ? "week" : "weeks"}`,
-      examples,
+      typicalDay: weekdayName(typicalDayIndex),
+      appearances: rhythm.occurrences,
+      weeksSeen: rhythm.weeksSeen,
+      consistency: Number((typicalDayCount / rhythm.occurrences).toFixed(2)),
+      evidence: `Seen ${rhythm.occurrences} ${rhythm.occurrences === 1 ? "time" : "times"} across ${rhythm.weeksSeen} ${rhythm.weeksSeen === 1 ? "week" : "weeks"}`,
+      examples: Array.from(new Set(rhythm.items.map((item) => item.text))).slice(0, 3),
     });
   }
 

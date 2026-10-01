@@ -10,6 +10,32 @@ async function source(relativePath) {
   return readFile(path.join(appRoot, relativePath), "utf8");
 }
 
+/**
+ * Concatenated contents of the server service layer.
+ *
+ * The service layer is split into focused domain modules (auth, households,
+ * invitations, items, audit, study, membership, validation, recovery) behind
+ * a barrel. These tests assert invariants that hold across the whole layer
+ * rather than in one file, so they read the layer as a unit. That keeps them
+ * honest through future refactors instead of pinning them to a filename.
+ */
+async function serverLayer() {
+  const files = [
+    "src/lib/server/auth.ts",
+    "src/lib/server/households.ts",
+    "src/lib/server/invitations.ts",
+    "src/lib/server/items.ts",
+    "src/lib/server/audit.ts",
+    "src/lib/server/auditLog.ts",
+    "src/lib/server/study.ts",
+    "src/lib/server/membership.ts",
+    "src/lib/server/validation.ts",
+    "src/lib/server/recovery.ts",
+  ];
+  const parts = await Promise.all(files.map((file) => source(file)));
+  return parts.join("\n");
+}
+
 test("the browser does not carry the old household-code authorization model", async () => {
   const [page, board, household, identity] = await Promise.all([
     source("src/app/page.tsx"),
@@ -27,11 +53,12 @@ test("the browser does not carry the old household-code authorization model", as
 test("item writes use the membership-aware local backend", async () => {
   const [items, backend, route] = await Promise.all([
     source("src/lib/items.ts"),
-    source("src/lib/server/noticed.ts"),
+    serverLayer(),
     source("src/app/api/[...path]/route.ts"),
   ]);
   assert.match(items, /\/api\/households\/\$\{householdId\}\/items/);
   assert.match(items, /\/api\/items\/\$\{id\}\/resolved/);
+  assert.match(items, /\/api\/items\/\$\{id\}\/attribution/);
   assert.match(backend, /requireMember\(db, householdId, userId\)/);
   assert.match(route, /createItem\(db, user\.id/);
   assert.match(route, /setItemResolved\(db, user\.id/);
@@ -42,7 +69,7 @@ test("the client only receives a raw invitation token at creation time", async (
   const household = await source("src/lib/household.ts");
   const invitePanel = await source("src/components/InvitePanel.tsx");
   const [backend, schema] = await Promise.all([
-    source("src/lib/server/noticed.ts"),
+    serverLayer(),
     source("backend/migrations/001_initial.sql"),
   ]);
 
@@ -67,17 +94,17 @@ test("SQLite migrations are tracked and idempotent", async () => {
 
 test("the audit trail is write-protected and owner-readable only", async () => {
   const [backend, route] = await Promise.all([
-    source("src/lib/server/noticed.ts"),
+    serverLayer(),
     source("src/app/api/[...path]/route.ts"),
   ]);
   assert.match(backend, /function recordEvent\(/);
-  assert.match(backend, /Buffer\.byteLength\(encoded\) <= 512/);
+  assert.match(backend, /Buffer\.byteLength\(encoded\) <= AUDIT_DETAIL_MAX/);
   assert.match(backend, /listAuditEvents[\s\S]*requireOwner/);
   assert.doesNotMatch(route, /recordEvent/);
 });
 
 test("membership lifecycle operations enforce ownership inside the backend", async () => {
-  const backend = await source("src/lib/server/noticed.ts");
+  const backend = await serverLayer();
   for (const fn of ["removeMember", "transferOwnership", "leaveHousehold", "deleteHousehold"]) {
     assert.match(backend, new RegExp(`export function ${fn}`));
   }
@@ -87,7 +114,7 @@ test("membership lifecycle operations enforce ownership inside the backend", asy
 
 test("abuse limits and idempotent writes are enforced server-side", async () => {
   const [backend, schema] = await Promise.all([
-    source("src/lib/server/noticed.ts"),
+    serverLayer(),
     source("backend/migrations/001_initial.sql"),
   ]);
   assert.match(backend, /Rate limit exceeded: too many items created/);
@@ -403,19 +430,36 @@ test("the monthly patterns name who carries what, trends, and loose ends", async
   // The two "chase the school trip form" notices are school too: 5 + 2 = 7,
   // of which Alex noticed 5 (~71%, past the concentration gate).
   assert.match(concentration.sentence, /School & kids was noticed 7 times this month — mostly by Alex\./);
+  // A capture count is a fact about writes, not about who did the work.
+  assert.doesNotMatch(`${concentration.sentence} ${concentration.starter}`, /responsible|does most|carried/iu);
 
   const trend = review.insights.find((i) => i.kind === "trend");
-  assert.match(trend.sentence, /^Meals & cooking looks more evenly shared than last month\.$/);
+  assert.match(
+    trend.sentence,
+    /^Meals & cooking has been noticed more evenly between you than last month\.$/,
+  );
   const meals = review.themes.find((theme) => theme.id === "meals");
   assert.equal(meals.previousCount, 3);
   assert.equal(meals.balance, 1);
   assert.equal(meals.previousBalance, 0);
 
   const openLooseEnds = review.insights.find((i) => i.kind === "recurring-open");
-  assert.match(openLooseEnds.sentence, /2 recurring responsibilities keep coming back without sticking\./);
+  assert.match(
+    openLooseEnds.sentence,
+    /^3 recurring responsibilities keep coming back without sticking/,
+  );
 
-  assert.equal(review.recurringOpen.length, 2);
-  const [binsRota, formChase] = review.recurringOpen;
+  // Three, not two: the shared engine groups by topic similarity, so the
+  // meal-planning rhythm is recognised here too. Previously this panel used a
+  // stricter exact-wording matcher and silently disagreed with the forecast,
+  // which already saw that rhythm. One engine means one answer.
+  assert.equal(review.recurringOpen.length, 3);
+
+  // Labelled by the most recent wording the household used, not the shortest:
+  // "Meal planning for the week" is what they would recognise now.
+  assert.equal(review.recurringOpen[0].text, "Meal planning for the week");
+
+  const [, binsRota, formChase] = review.recurringOpen;
   assert.equal(binsRota.text, "Bins rota needs sorting");
   assert.equal(binsRota.bounced, false);
   assert.deepEqual(
@@ -490,18 +534,39 @@ test("solo-carry outranks concentration and recurrences show their age", async (
   // The whole-loop observation replaces plain concentration.
   assert.equal(review.insights[0].kind, "solo-carry");
   assert.ok(!review.insights.some((i) => i.kind === "concentration"));
+  // Every clause names a stored fact: who captured, and who marked it done.
+  // "starts and ends" and "closed" both claimed more than the record holds.
   assert.match(
     review.insights[0].sentence,
-    /^School & kids starts and ends with Alex right now: Alex noticed most of the 5, and closed 3 of the 3\.$/,
+    /^School & kids runs end to end through Alex right now: Alex noticed most of the 5, and marked 3 of the 3 done\.$/,
+  );
+  assert.doesNotMatch(
+    `${review.insights[0].sentence} ${review.insights[0].starter}`,
+    /\bhandl(ed|es|ing)\b|\bcarried\b|\bclosed\b|\bfinish(ed|es)\b/i,
+    "no insight may imply who did the work",
   );
 
   // Trend slot still filled independently.
   const trend = review.insights.find((i) => i.kind === "trend");
-  assert.match(trend.sentence, /Meals & cooking looks more evenly shared than last month\./);
+  assert.match(
+    trend.sentence,
+    /Meals & cooking has been noticed more evenly between you than last month\./,
+  );
 
   // Aging: a month-old bouncing responsibility reports its weeks back.
+  //
+  // The shared rhythm engine groups by topic similarity rather than exact
+  // wording, so meal planning is correctly seen as recurring too. That is the
+  // whole point of having one engine: the forecast and the memory ritual now
+  // agree about which responsibilities come back, instead of the monthly
+  // panel using a stricter matcher and contradicting them.
   const looseEnds = review.insights.find((i) => i.kind === "recurring-open");
-  assert.match(looseEnds.sentence, /back for 4 weeks/);
+  assert.match(
+    looseEnds.sentence,
+    /2 recurring responsibilities keep coming back without sticking — the oldest, “Plan meals for the week”, has been back for 5 weeks\./,
+  );
+  // Ordered most-recently-seen first, so [0] is the pharmacy pair (first
+  // seen 4 weeks back); the meal rhythm behind it goes back 5.
   assert.equal(review.recurringOpen[0].weeksBack, 4);
 
   // A one-person household never gets the solo-carry claim either: there is
@@ -556,7 +621,9 @@ test("quiet hand-offs are recognised and upcoming load is parsed conservatively"
     now,
   );
   const handoff = handoffReview.insights.find((i) => i.kind === "handoff");
-  assert.match(handoff.sentence, /^2 things were noticed by one of you and finished by the other\.$/);
+  // "Finished" claimed who did the work; the record only says who closed it.
+  assert.match(handoff.sentence, /^2 things were noticed by one of you and marked done by the other\.$/);
+  assert.doesNotMatch(`${handoff.sentence} ${handoff.starter}`, /finished/i);
 
   // Day parsing is explicit-only: weekdays, today, tomorrow — nothing vague.
   assert.deepEqual(parseUpcomingDay("Sign the form by Friday", now), {
@@ -1024,15 +1091,27 @@ test("the board is an inbox and the weekly review is the product", async () => {
   void board;
 });
 
-test("capturing means 'this exists', resolving means 'I did this'", async () => {
+test("capturing and marking done stay two distinct marks, and neither claims who did it", async () => {
   const itemsFeed = await source("src/components/ItemsFeed.tsx");
 
-  assert.match(itemsFeed, /Mark as I did this/);
-  assert.match(itemsFeed, /Marked as I did this/);
+  assert.match(itemsFeed, /Mark as done/);
+  assert.match(itemsFeed, /Marked done/);
   assert.match(itemsFeed, /this exists/);
-  assert.match(itemsFeed, /did this/);
-  assert.doesNotMatch(itemsFeed, /Mark as done/);
+
+  // "Mark as I did this" was a verdict: clicking it asserted that the clicker
+  // did the work, which is frequently false and was the root of the board's
+  // overclaiming. The mark now says only that the item is dealt with, and who
+  // actually did it is a separate, optional answer.
+  assert.doesNotMatch(itemsFeed, /Mark as I did this/);
+  assert.doesNotMatch(itemsFeed, /Marked as I did this/);
+  assert.match(itemsFeed, /marked it done/);
   assert.doesNotMatch(itemsFeed, /resolved it/);
+
+  // The optional attribution is present, and is not an assignment surface.
+  assert.match(itemsFeed, /Who did it\?/);
+  for (const control of ["Assign", "Owner", "Due", "Schedule", "Priority"]) {
+    assert.doesNotMatch(itemsFeed, new RegExp(control, "i"));
+  }
 });
 
 test("the invitation email explains one link, one household, and expiry", async () => {
@@ -1175,9 +1254,12 @@ test("the invisible-work memory ritual detects rhythms and keeps the reveal gate
   ]);
 
   assert.match(memory, /detectRecurringWork/);
-  assert.match(memory, /handledByOtherThisWeek/);
+  // Named for the stored fact: the partner MARKED these done. "Handled"
+  // implied who did the work, which the board does not record.
+  assert.match(memory, /markedDoneByOtherThisWeek/);
+  assert.doesNotMatch(memory, /handledByOtherThisWeek/);
   assert.match(memory, /scoreRecallGuess/);
-  assert.match(panel, /What do you think was handled this week\?/);
+  assert.match(panel, /What do you think your partner got done this week\?/);
   assert.match(panel, /Reveal this week/);
   assert.match(panel, /That gap is not a\s+grade/);
   assert.match(board, /memoryExperienceEnabled && !memoryRevealed/);
@@ -1207,7 +1289,10 @@ test("the quiet forecast projects recent rhythms without inventing deadlines", a
   ], now);
 
   assert.equal(forecast.length, 1);
-  assert.equal(forecast[0].label, "School requirements");
+  // Labelled by the most recent wording, which is the one the household is
+  // using now — previously it was the shortest tied phrase, which could name
+  // a rhythm after a one-off.
+  assert.equal(forecast[0].label, "Check school requirements");
   assert.equal(forecast[0].typicalDay, "Sunday");
   assert.equal(forecast[0].daysUntil, 4);
   assert.equal(forecast[0].weeksSeen, 3);

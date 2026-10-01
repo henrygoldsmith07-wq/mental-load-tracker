@@ -40,15 +40,42 @@ test("shared clustering keeps the established conservative threshold", () => {
   assert.equal(clusters[1].items.length, 1);
 });
 
-test("memory and forecast both depend on the shared matcher", async () => {
-  const [memory, forecast] = await Promise.all([
-    source("src/lib/memory.ts"),
-    source("src/lib/forecast.mjs"),
+test("every recurrence surface derives identity from the one shared engine", async () => {
+  const surfaces = {
+    memory: await source("src/lib/memory.ts"),
+    forecast: await source("src/lib/forecast.mjs"),
+    patterns: await source("src/lib/patterns.mjs"),
+    weekly: await source("src/lib/weekly.mjs"),
+  };
+
+  // Each surface must ask the engine, never re-derive a rhythm itself. This is
+  // the invariant that stops two panels contradicting each other: if any of
+  // these called clusterByTopic directly with its own threshold, the forecast
+  // could call something a rhythm that the monthly review did not.
+  for (const [name, src] of Object.entries(surfaces)) {
+    assert.match(src, /buildRhythms/, `${name} must use the shared engine`);
+    assert.doesNotMatch(
+      src,
+      /clusterByTopic\s*\(/,
+      `${name} must not cluster independently of the engine`,
+    );
+  }
+
+  // No surface may carry its own stop-word list or synonym table: two lists
+  // are two answers.
+  for (const [name, src] of Object.entries(surfaces)) {
+    assert.doesNotMatch(
+      src,
+      /const STOP_WORDS|const SYNONYMS/,
+      `${name} must not define its own vocabulary`,
+    );
+  }
+
+  // The vocabulary and the threshold now live in exactly one place.
+  const [similarity, rhythm] = await Promise.all([
+    source("src/lib/textSimilarity.mjs"),
+    source("src/lib/rhythm.mjs"),
   ]);
-  assert.match(memory, /topicSimilarity/);
-  assert.match(memory, /topicTokens/);
-  assert.match(memory, /clusterByTopic/);
-  assert.match(forecast, /topicTokens/);
-  assert.match(forecast, /clusterByTopic/);
-  assert.doesNotMatch(forecast, /const STOP_WORDS/);
+  assert.match(rhythm, /RHYTHM_MATCH_THRESHOLD/);
+  assert.match(similarity, /RHYTHM_MATCH_THRESHOLD|0\.56/);
 });

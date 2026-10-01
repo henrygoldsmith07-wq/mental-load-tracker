@@ -267,8 +267,13 @@ export function buildKindObservation(items, options = {}) {
     return {
       id: "invisible-concentration",
       kind: "invisible",
-      observation: `${Math.round(carrier.invisibleShare * 100)}% of what ${carrier.name} noticed was anticipating or keeping track — the parts that leave nothing to point at. For ${lowest.name} it was ${Math.round(lowest.invisibleShare * 100)}%.`,
-      starter: `${carrier.name} seems to be doing most of the remembering and checking, rather than the doing. Had you both noticed that?`,
+      // Every number here counts one person's CAPTURES and describes how they
+      // read. It does not say who is doing the remembering: the board records
+      // who wrote a thing down, never who then did it, and this copy keeps
+      // that line. The previous wording — "seems to be doing most of the
+      // remembering" — turned a count of writes into a verdict about labour.
+      observation: `${Math.round(carrier.invisibleShare * 100)}% of the things ${carrier.name} captured read as anticipating or keeping track — the parts that leave nothing to point at. For ${lowest.name} it was ${Math.round(lowest.invisibleShare * 100)}%.`,
+      starter: `${Math.round(carrier.invisibleShare * 100)}% of what ${carrier.name} has written down reads as remembering and checking. Had you both noticed that?`,
     };
   }
 
@@ -276,8 +281,8 @@ export function buildKindObservation(items, options = {}) {
     return {
       id: "invisible-majority",
       kind: "invisible",
-      observation: `${Math.round(breakdown.invisibleShare * 100)}% of this household's captures were anticipating or keeping track, rather than deciding or working something out.`,
-      starter: "Most of what gets noticed here is remembering and checking. Is that what the week actually feels like?",
+      observation: `${Math.round(breakdown.invisibleShare * 100)}% of this household's captures read as anticipating or keeping track, rather than deciding or working something out.`,
+      starter: "Most of what gets written down here reads as remembering and checking. Is that what the week actually feels like?",
     };
   }
 
@@ -287,6 +292,8 @@ export function buildKindObservation(items, options = {}) {
     id: "kind-concentration",
     kind: busiest.id,
     observation: `Most captures were ${busiest.label.toLowerCase()} — ${busiest.blurb.toLowerCase()}.`,
-    starter: `A lot of what lands on the board is ${busiest.label.toLowerCase()}. Is that where the effort actually goes?`,
+    // "the effort" is the other person in this sentence, and the board cannot
+    // see where effort goes; ask what it felt like instead.
+    starter: `A lot of what lands on the board reads as ${busiest.label.toLowerCase()}. Is that how the month actually felt?`,
   };
 }

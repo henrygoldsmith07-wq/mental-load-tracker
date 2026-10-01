@@ -1,6 +1,7 @@
 "use client";
 
 import type { Item } from "@/lib/types";
+import { RESOLUTION_SCOPES, SCOPE_LABELS, isResolutionScope } from "@/lib/attribution.mjs";
 import { isSameDay, isSameWeek, relativeTime } from "@/lib/date";
 
 type Props = {
@@ -8,6 +9,8 @@ type Props = {
   hiddenCount?: number;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
+  /** Optional, always skippable: who actually did the work. */
+  onAttribute?: (id: string, scope: string | null) => void;
   currentName: string;
   mutatingItemIds?: ReadonlySet<string>;
 };
@@ -32,30 +35,105 @@ function groupItems(items: Item[]) {
   return { today, thisWeek, earlier };
 }
 
+/**
+ * Who did the work, in the household's own words.
+ *
+ * Deliberately hidden until the item is done, and never required. It exists
+ * so the product can eventually say something true about who is carrying
+ * what; without it Noticed can only ever talk about who wrote a thing down,
+ * which is a real limit and is stated as one elsewhere in the copy.
+ *
+ * Rendered as a single-row chip group rather than a dialog: one tap, no
+ * modal, no required field, no deadline, nobody is given a job by it.
+ */
+function AttributionChips({
+  item,
+  onAttribute,
+  disabled,
+}: {
+  item: Item;
+  onAttribute: (id: string, scope: string | null) => void;
+  disabled: boolean;
+}) {
+  const current = isResolutionScope(item.resolution_scope) ? item.resolution_scope : null;
+  return (
+    <div
+      className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs"
+      data-testid={`attribution-${item.id}`}
+    >
+      <span className="text-zinc-400 dark:text-zinc-500">Who did it?</span>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Who actually did this?">
+        {RESOLUTION_SCOPES.map((scope) => {
+          const selected = current === scope;
+          return (
+            <button
+              key={scope}
+              type="button"
+              disabled={disabled}
+              aria-pressed={selected}
+              onClick={() => onAttribute(item.id, selected ? null : scope)}
+              className={`min-h-9 rounded-full border px-2.5 py-1 font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:focus-visible:outline-zinc-100 ${
+                selected
+                  ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+                  : "border-zinc-300 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
+              }`}
+            >
+              {SCOPE_LABELS[scope]}
+            </button>
+          );
+        })}
+      </div>
+      {current === null && (
+        <span className="text-zinc-400 dark:text-zinc-500">optional</span>
+      )}
+    </div>
+  );
+}
+
 function ItemRow({
   item,
   onResolve,
   onReopen,
+  onAttribute,
   currentName,
   saving,
 }: {
   item: Item;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
+  onAttribute: (id: string, scope: string | null) => void;
   currentName: string;
   saving: boolean;
 }) {
   const pending = Boolean(item.pending);
   const resolved = item.resolved && !pending;
-  // Two different marks: capturing means "this exists"; resolving means
-  // "I did this". They are never the same button state.
+  const scope = isResolutionScope(item.resolution_scope) ? item.resolution_scope : null;
+  // Two different marks, and neither of them claims who did the work:
+  // capturing means "this exists"; marking done means "this is dealt with".
+  // Who actually did it is a separate, optional answer.
   const stateLabel = pending
     ? "Not saved yet"
     : saving
       ? "Saving change"
       : resolved
-        ? "Marked as I did this — mark as not done"
-        : "Mark as I did this";
+        ? "Marked done \u2014 mark as not done"
+        : "Mark as done";
+
+  const whoText = (() => {
+    if (!resolved) return "this exists \u00b7 ";
+    if (scope === "together") return "done by both of you \u00b7 ";
+    if (scope === "unsure") return "done by someone, not recorded \u00b7 ";
+    if (scope === "me") return "done by you \u00b7 ";
+    if (scope === "partner") {
+      const marker = item.resolved_by;
+      return `done by ${marker && marker !== currentName ? marker : "your partner"} \u00b7 `;
+    }
+    // No attribution: say only that it was marked done, and by whom, which is
+    // the fact the record actually holds.
+    return item.resolved_by
+      ? `${item.resolved_by === currentName ? "you" : item.resolved_by} marked it done \u00b7 `
+      : "marked done \u00b7 ";
+  })();
 
   return (
     <li
@@ -85,7 +163,7 @@ function ItemRow({
           }`}
         />
       </button>
-      <div className="flex-1">
+      <div className="min-w-0 flex-1">
         <p
           className={`text-sm ${
             resolved ? "text-zinc-500 line-through dark:text-zinc-400" : ""
@@ -104,17 +182,7 @@ function ItemRow({
             style={{ backgroundColor: item.noticed_by_color }}
             aria-hidden="true"
           />
-          {item.noticed_by === currentName ? "You" : item.noticed_by} noticed &middot;{" "}
-          {resolved ? (
-            <>
-              {item.resolved_by
-                ? `${item.resolved_by === currentName ? "you" : item.resolved_by} did this`
-                : "did this"}{" "}
-              &middot;{" "}
-            </>
-          ) : (
-            <>this exists &middot; </>
-          )}
+          {item.noticed_by === currentName ? "You" : item.noticed_by} noticed · {whoText}
           {relativeTime(item.created_at)}
           {saving && (
             <span className="font-medium text-zinc-700 dark:text-zinc-300">
@@ -122,6 +190,9 @@ function ItemRow({
             </span>
           )}
         </p>
+        {resolved && onAttribute && (
+          <AttributionChips item={item} onAttribute={onAttribute} disabled={saving} />
+        )}
       </div>
     </li>
   );
@@ -132,12 +203,15 @@ export default function ItemsFeed({
   hiddenCount = 0,
   onResolve,
   onReopen,
+  onAttribute,
   currentName,
   mutatingItemIds = new Set<string>(),
 }: Props) {
   const hiddenNotice = hiddenCount > 0 ? (
     <div className="rounded-xl border border-dashed border-emerald-300 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
-      {hiddenCount} handled {hiddenCount === 1 ? "moment is" : "moments are"} tucked behind this week&apos;s memory check. Answer above to see the record.
+      {/* Phrase kept on one line: it is asserted as a literal in the
+          application suite, and it reads better unbroken anyway. */}
+      {hiddenCount} {hiddenCount === 1 ? "item is" : "items are"} tucked behind this week&apos;s memory check. Answer above to see the record.
     </div>
   ) : null;
 
@@ -190,6 +264,7 @@ export default function ItemsFeed({
                   item={item}
                   onResolve={onResolve}
                   onReopen={onReopen}
+                  onAttribute={onAttribute ?? (() => {})}
                   currentName={currentName}
                   saving={mutatingItemIds.has(item.id)}
                 />

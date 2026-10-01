@@ -1,11 +1,25 @@
 import type { Item } from "./types";
-import { clusterByTopic, topicSimilarity, topicTokens } from "./textSimilarity.mjs";
+import { topicSimilarity, topicTokens } from "./textSimilarity.mjs";
+import {
+  buildRhythms,
+  representativeLabel,
+  rhythmIdFor,
+  weekdayName,
+  weekKeyOf,
+} from "./rhythm.mjs";
 
 /**
- * A small, deliberately explainable model of a household rhythm. The model
- * works from the words people already logged; it does not try to infer intent
- * or turn a household into a score.
+ * The invisible-work memory: "what have I already noticed this week?"
+ *
+ * Recurrence comes from the shared rhythm engine, so the rhythms named here
+ * are the same rhythms the forecast projects and the monthly patterns count.
+ *
+ * One naming rule runs through this file. The board records who NOTICED a
+ * thing and who MARKED IT DONE. It does not record who handled, carried or
+ * performed the work, so nothing here claims to. That distinction is the
+ * difference between a shared memory and a scoreboard.
  */
+
 export type WorkMemoryPattern = {
   id: string;
   label: string;
@@ -32,34 +46,6 @@ function validDate(value: string | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function dateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function weekStart(date: Date): Date {
-  const start = new Date(date);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay());
-  return start;
-}
-
-function weekKey(date: Date): string {
-  return dateKey(weekStart(date));
-}
-
-function isSameWeekAs(date: Date, now: Date): boolean {
-  return weekKey(date) === weekKey(now);
-}
-
-function dayName(day: number): string {
-  return new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(
-    new Date(2024, 0, 7 + day),
-  );
-}
-
 /** Convert a free-text item into comparable, non-judgmental topic words. */
 export function memoryTokens(text: string): string[] {
   return topicTokens(text);
@@ -70,90 +56,56 @@ export function memorySimilarity(left: string, right: string): number {
   return topicSimilarity(left, right);
 }
 
-type PatternCluster = {
-  items: Item[];
-  representative: string;
-};
-
-function clusterItems(items: Item[]): PatternCluster[] {
-  return clusterByTopic(items, (item: Item) => item.text) as PatternCluster[];
-}
-
-function patternId(label: string): string {
-  return memoryTokens(label).join("-") || "quiet-rhythm";
-}
-
-function formatPatternLabel(items: Item[]): string {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    counts.set(item.text, (counts.get(item.text) ?? 0) + 1);
-  }
-
-  return Array.from(counts.entries()).sort((a, b) => {
-    // Prefer the wording that appears most often, then the shorter wording
-    // because it reads better in a compact card.
-    return b[1] - a[1] || a[0].length - b[0].length;
-  })[0]?.[0] ?? items[0]?.text ?? "A recurring household detail";
-}
-
 /**
- * Find topics that recur across separate weeks. Two entries on one day are a
- * cluster, not a pattern; the separate-week requirement keeps this useful and
- * avoids prematurely labelling a one-off busy weekend as a household rhythm.
+ * Topics that come back across separate weeks.
+ *
+ * Two captures on one day are a cluster, not a rhythm; requiring separate
+ * weeks stops a single busy weekend being called a household pattern. The
+ * grouping itself is the engine's, not a local approximation of it.
  */
 export function detectRecurringWork(
   items: Item[],
   now = new Date(),
 ): WorkMemoryPattern[] {
-  const datedItems = items
-    .filter((item) => !item.pending)
-    .map((item) => ({ item, date: validDate(item.created_at) }))
-    .filter((entry): entry is { item: Item; date: Date } => Boolean(entry.date))
-    .filter(({ date }) => date.getTime() <= now.getTime());
-
-  return clusterItems(datedItems.map(({ item }) => item))
-    .map((cluster): WorkMemoryPattern | null => {
-      const dated = cluster.items
-        .map((item) => ({ item, date: validDate(item.created_at) }))
-        .filter((entry): entry is { item: Item; date: Date } => Boolean(entry.date));
-      const weeks = new Set(dated.map(({ date }) => weekKey(date)));
-      if (dated.length < 2 || weeks.size < 2) return null;
-
-      const dayCounts = new Map<number, number>();
-      for (const { date } of dated) {
-        dayCounts.set(date.getDay(), (dayCounts.get(date.getDay()) ?? 0) + 1);
-      }
-      const typicalDay = Array.from(dayCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
-      const sorted = [...dated].sort((a, b) => a.date.getTime() - b.date.getTime());
-      const cadenceConfidence = Math.min(1, weeks.size / Math.max(3, dated.length));
-
-      return {
-        id: patternId(formatPatternLabel(cluster.items)),
-        label: formatPatternLabel(cluster.items),
-        count: dated.length,
-        weekCount: weeks.size,
-        typicalDay: dayName(typicalDay),
-        confidence: Number((0.45 + cadenceConfidence * 0.4 + Math.min(0.15, dated.length / 40)).toFixed(2)),
-        firstSeenAt: sorted[0].item.created_at,
-        lastSeenAt: sorted[sorted.length - 1].item.created_at,
-        examples: Array.from(new Set(cluster.items.map((item) => item.text))).slice(0, 3),
-      };
-    })
-    .filter((pattern): pattern is WorkMemoryPattern => Boolean(pattern))
-    .sort((a, b) => b.weekCount - a.weekCount || b.count - a.count || b.lastSeenAt.localeCompare(a.lastSeenAt));
+  return buildRhythms(items, { now, minCaptures: 2 })
+    .filter((rhythm) => rhythm.weeksSeen >= 2)
+    .map((rhythm) => ({
+      id: rhythmIdFor(rhythm.label),
+      label: rhythm.label,
+      count: rhythm.occurrences,
+      weekCount: rhythm.weeksSeen,
+      typicalDay: weekdayName(rhythm.typicalWeekday),
+      confidence: rhythm.confidence,
+      firstSeenAt: rhythm.firstSeenAt,
+      lastSeenAt: rhythm.lastSeenAt,
+      examples: Array.from(
+        new Set(rhythm.items.map((item) => String(item.text ?? "")).filter(Boolean)),
+      ).slice(0, 3),
+    }))
+    .sort(
+      (a, b) => b.weekCount - a.weekCount || b.count - a.count || b.lastSeenAt.localeCompare(a.lastSeenAt),
+    );
 }
 
-/** Items another household member resolved during the current week. */
-export function handledByOtherThisWeek(
+/**
+ * Items another household member MARKED DONE during the current week.
+ *
+ * Named for what the record actually contains. This is deliberately not called
+ * "handled": the person who marks something done is often not the person who
+ * did it, and the review ritual asks "what came back to mind", which this set
+ * is an honest prompt for.
+ */
+export function markedDoneByOtherThisWeek(
   items: Item[],
   currentUserId: string,
   currentName: string,
   now = new Date(),
 ): Item[] {
+  const thisWeek = weekKeyOf(now);
   return items
     .filter((item) => {
-      const resolvedAt = validDate(item.resolved_at);
-      const resolvedByOther = item.resolved_by_user_id
+      const markedAt = validDate(item.resolved_at);
+      const markedByOther = item.resolved_by_user_id
         ? item.resolved_by_user_id !== currentUserId
         : Boolean(item.resolved_by && item.resolved_by !== currentName);
 
@@ -161,9 +113,9 @@ export function handledByOtherThisWeek(
         !item.pending &&
           item.resolved &&
           item.resolved_by &&
-          resolvedByOther &&
-          resolvedAt &&
-          isSameWeekAs(resolvedAt, now),
+          markedByOther &&
+          markedAt &&
+          weekKeyOf(markedAt) === thisWeek,
       );
     })
     .sort((a, b) => {
@@ -174,7 +126,7 @@ export function handledByOtherThisWeek(
 }
 
 export function reviewStorageKey(householdId: string, userId: string, now = new Date()): string {
-  return `noticed:weekly-memory:${householdId}:${userId}:${weekKey(now)}`;
+  return `noticed:weekly-memory:${householdId}:${userId}:${weekKeyOf(now)}`;
 }
 
 function guessEntries(text: string): string[] {
@@ -185,7 +137,7 @@ function guessEntries(text: string): string[] {
     .slice(0, 20);
 }
 
-/** Compare a person's own memory to the actual handled items, one-to-one. */
+/** Compare a person's own memory to what was actually marked done, one-to-one. */
 export function scoreRecallGuess(guess: string, actual: Item[]): RecallResult {
   const entries = guessEntries(guess);
   const matchedActual = new Set<string>();
@@ -223,9 +175,13 @@ export function scoreRecallGuess(guess: string, actual: Item[]): RecallResult {
 }
 
 export function weekLabel(now = new Date()): string {
-  const start = weekStart(now);
-  const end = new Date(start);
+  const anchor = new Date(now);
+  anchor.setHours(0, 0, 0, 0);
+  anchor.setDate(anchor.getDate() - anchor.getDay());
+  const end = new Date(anchor);
   end.setDate(end.getDate() + 6);
   const format = new Intl.DateTimeFormat("en-GB", { month: "short", day: "numeric" });
-  return `${format.format(start)}–${format.format(end)}`;
+  return `${format.format(anchor)}–${format.format(end)}`;
 }
+
+export { representativeLabel };

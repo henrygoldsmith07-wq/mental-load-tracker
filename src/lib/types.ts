@@ -7,9 +7,16 @@ export type Item = {
   created_by: string | null;
   created_at: string;
   resolved: boolean;
+  /** Who MARKED it done. Not the same thing as who did the work. */
   resolved_by: string | null;
   resolved_by_user_id: string | null;
   resolved_at: string | null;
+  /**
+   * Who actually did the work, in the household's own words, relative to
+   * whoever marked it done. null means "not said" — the default, and a state
+   * the product is entirely usable in.
+   */
+  resolution_scope: "me" | "partner" | "together" | "unsure" | null;
   client_nonce?: string | null;
   /** Set for optimistic local rows that have not been confirmed yet. */
   pending?: boolean;

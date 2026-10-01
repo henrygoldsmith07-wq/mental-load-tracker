@@ -197,11 +197,20 @@ test("an observation names the concentration without assigning anything", () => 
   ];
   const observation = buildKindObservation(items);
   assert.equal(observation.id, "invisible-concentration");
-  assert.match(observation.observation, /100% of what Ada noticed/);
+  // Describes what Ada CAPTURED, not what Ada did. The previous wording
+  // ("100% of what Ada noticed was..." paired with "seems to be doing most of
+  // the remembering") turned a count of writes into a verdict about labour.
+  assert.match(observation.observation, /100% of the things Ada captured/);
   assert.match(observation.observation, /For Bo it was 0%/);
   assert.match(observation.starter, /Had you both noticed/);
+
   // Never tells anyone to do anything.
   assert.doesNotMatch(observation.starter, /should do|must|take over/iu);
+  // And never claims the remembering itself belongs to anyone.
+  assert.doesNotMatch(
+    `${observation.observation} ${observation.starter}`,
+    /doing most of|is doing|responsible for|carries/iu,
+  );
 });
 
 test("a household-wide observation stands in when nobody is the outlier", () => {

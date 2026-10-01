@@ -10,7 +10,7 @@ import LoadKinds from "@/components/LoadKinds";
 import QuietForecast from "@/components/QuietForecast";
 import StudyPanel from "@/components/StudyPanel";
 import WeeklyDigest from "@/components/WeeklyDigest";
-import { handledByOtherThisWeek } from "@/lib/memory";
+import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
@@ -53,6 +53,7 @@ export default function Board({
     addItem,
     resolveItem,
     reopenItem,
+    setResolutionScope,
   } = useHouseholdItems(membership);
 
   // Opt-in study mode: assignment is fetched from the household-
@@ -71,9 +72,12 @@ export default function Board({
     () => items.filter((item) => !item.pending),
     [items],
   );
-  const handledByPartner = useMemo(
+  // Items the partner MARKED DONE this week. The pre-reveal memory ritual
+  // hides these so the recall test is not given away by the board itself.
+  // Named for the stored fact: who marked it, not who did the work.
+  const markedDoneByPartner = useMemo(
     () =>
-      handledByOtherThisWeek(
+      markedDoneByOtherThisWeek(
         confirmedItems,
         membership.user_id,
         membership.display_name,
@@ -89,9 +93,9 @@ export default function Board({
   const hiddenItemIds = useMemo(
     () =>
       memoryExperienceEnabled && !memoryRevealed
-        ? handledByPartner.map((item) => item.id)
+        ? markedDoneByPartner.map((item) => item.id)
         : [],
-    [handledByPartner, memoryExperienceEnabled, memoryRevealed],
+    [markedDoneByPartner, memoryExperienceEnabled, memoryRevealed],
   );
   const visibleItems = useMemo(
     () =>
@@ -288,6 +292,7 @@ export default function Board({
           hiddenCount={hiddenItemIds.length}
           onResolve={resolveItem}
           onReopen={reopenItem}
+          onAttribute={setResolutionScope}
           currentName={membership.display_name}
           mutatingItemIds={mutatingItemIds}
         />

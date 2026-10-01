@@ -48,17 +48,28 @@ test("two partners coordinate one household while another stays blind to it", as
   await expect(pageA.getByText(captureText, { exact: true })).toBeVisible();
   await expect(pageB.getByText(captureText, { exact: true })).toBeVisible({ timeout: 25_000 });
 
-  // Two different marks: capturing means "this exists", resolving means
-  // "I did this".
-  await pageB.getByRole("button", { name: "Mark as I did this" }).first().click();
-  await expect(pageB.getByRole("button", { name: /Marked as I did this/ }).first()).toBeVisible();
+  // Two different marks, and neither claims who did the work: capturing means
+  // "this exists", marking done means "this is dealt with". Who actually did
+  // it is a separate, optional answer offered afterwards.
+  await pageB.getByRole("button", { name: "Mark as done" }).first().click();
+  await expect(pageB.getByRole("button", { name: /Marked done/ }).first()).toBeVisible();
+
+  // The attribution chips appear only once the item is done, one tap each,
+  // and the row stays fully usable without touching them.
+  await expect(pageB.getByRole("group", { name: "Who actually did this?" })).toBeVisible();
+  await pageB.getByRole("button", { name: "Partner", exact: true }).click();
+  await expect(pageB.getByRole("button", { name: "Partner", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
   await pageA.reload();
   await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible({ timeout: 25_000 });
-  await expect(pageA.getByText(/What do you think was handled this week\? A few words/)).toBeVisible();
+  await expect(pageA.getByText(/What do you think .* got done this week\? A few words/)).toBeVisible();
   await pageA.getByTestId("memory-guess").fill(captureText);
   await pageA.getByTestId("reveal-memory").click();
-  await expect(pageA.getByText("You remembered 1 of 1 handled moments.")).toBeVisible();
-  await expect(pageA.getByRole("button", { name: /Marked as I did this/ }).first()).toBeVisible();
+  await expect(pageA.getByText("You remembered 1 of 1 of the things they marked done.")).toBeVisible();
+  await expect(pageA.getByRole("button", { name: /Marked done/ }).first()).toBeVisible();
 
   const contextC = await browser.newContext();
   const pageC = await contextC.newPage();
@@ -95,12 +106,12 @@ test("same-name partners still count as different people", async ({ browser }) =
   await pageA.getByRole("button", { name: "Log it" }).click();
   await expect(pageB.getByText(captureText, { exact: true })).toBeVisible({ timeout: 25_000 });
 
-  await pageB.getByRole("button", { name: "Mark as I did this" }).first().click();
-  await expect(pageB.getByRole("button", { name: /Marked as I did this/ }).first()).toBeVisible();
+  await pageB.getByRole("button", { name: "Mark as done" }).first().click();
+  await expect(pageB.getByRole("button", { name: /Marked done/ }).first()).toBeVisible();
 
   await pageA.reload();
   await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible({ timeout: 25_000 });
-  await expect(pageA.getByText(/Before we show what Alex handled/)).toBeVisible();
+  await expect(pageA.getByText(/Before we show what Alex marked done/)).toBeVisible();
 
   await contextA.close();
   await contextB.close();

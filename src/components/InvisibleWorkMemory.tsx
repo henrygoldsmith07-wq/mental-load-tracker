@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   detectRecurringWork,
-  handledByOtherThisWeek,
+  markedDoneByOtherThisWeek,
   reviewStorageKey,
   scoreRecallGuess,
   weekLabel,
@@ -73,7 +73,15 @@ function ItemBullet({ item }: { item: Item }) {
   );
 }
 
-function RevealedReview({ actual, result }: { actual: Item[]; result: RecallResult }) {
+function RevealedReview({
+  actual,
+  result,
+  partnerLabel,
+}: {
+  actual: Item[];
+  result: RecallResult;
+  partnerLabel: string;
+}) {
   const rememberedCount = result.remembered.length;
   const missedCount = result.missed.length;
   const heading =
@@ -88,8 +96,8 @@ function RevealedReview({ actual, result }: { actual: Item[]; result: RecallResu
       <div className="rounded-lg bg-zinc-50 px-4 py-3 dark:bg-zinc-900">
         <p className="text-base font-semibold">{heading}</p>
         <p className="mt-1 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-          You remembered {rememberedCount} of {actual.length} handled moments. That gap is not a
-          grade — it is the part Noticed is here to remember.
+          You remembered {rememberedCount} of {actual.length} of the things {partnerLabel} marked done.
+          That gap is not a grade — it is the part Noticed is here to remember.
         </p>
       </div>
 
@@ -123,8 +131,8 @@ function RevealedReview({ actual, result }: { actual: Item[]; result: RecallResu
 
       {result.extras.length > 0 && (
         <p className="text-xs text-zinc-400 dark:text-zinc-500">
-          You also remembered {result.extras.length} {result.extras.length === 1 ? "thing" : "things"} that were not in
-          this week&apos;s handled record. That is useful context too.
+          You also remembered {result.extras.length} {result.extras.length === 1 ? "thing" : "things"} that are not in
+          this week&apos;s record. That is useful context too.
         </p>
       )}
     </div>
@@ -140,7 +148,7 @@ export default function InvisibleWorkMemory({
 }: Props) {
   const patterns = useMemo(() => detectRecurringWork(items), [items]);
   const actual = useMemo(
-    () => handledByOtherThisWeek(items, userId, currentName),
+    () => markedDoneByOtherThisWeek(items, userId, currentName),
     [currentName, items, userId],
   );
   const [guess, setGuess] = useState("");
@@ -224,14 +232,14 @@ export default function InvisibleWorkMemory({
           {!result ? (
             <form onSubmit={revealReview} className="flex flex-col gap-4">
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-4 py-3 dark:border-emerald-900 dark:bg-emerald-950/30">
-                <p className="text-base font-medium">Before we show what {partnerLabel} handled…</p>
+                <p className="text-base font-medium">Before we show what {partnerLabel} marked done…</p>
                 <p className="mt-1 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-                  What do you think was handled this week? A few words per line is enough. This is a
+                  What do you think {partnerLabel} got done this week? A few words per line is enough. This is a
                   memory prompt, not a test.
                 </p>
               </div>
               <label className="flex flex-col gap-1.5 text-sm">
-                <span className="sr-only">What do you think was handled this week?</span>
+                <span className="sr-only">What do you think your partner got done this week?</span>
                 <textarea
                   value={guess}
                   onChange={(event) => setGuess(event.target.value)}
@@ -253,7 +261,7 @@ export default function InvisibleWorkMemory({
               </div>
             </form>
           ) : (
-            <RevealedReview actual={actual} result={result} />
+            <RevealedReview actual={actual} result={result} partnerLabel={partnerLabel} />
           )}
         </>
       ) : (

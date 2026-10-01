@@ -19,6 +19,12 @@
 import { inferCategory } from "./categories.mjs";
 import { normalizeNoticedText } from "./weekly.mjs";
 import { AWARENESS_QUESTION_VERSION } from "./study.mjs";
+import {
+  attributionEvidence,
+  createDoerResolver,
+  describeAttribution,
+} from "./attribution.mjs";
+import { buildRhythms } from "./rhythm.mjs";
 
 /** Below this many notices a concentration claim is noise, not a pattern. */
 export const CONCENTRATION_MIN_NOTICES = 3;
@@ -218,20 +224,13 @@ function aggregateThemes(items, startMs, endMs) {
  * shared expectation yet.
  */
 export function findRecurringOpen(items, endMs, now = new Date()) {
-  const groups = new Map();
-  for (const item of items) {
-    if (item.pending) continue;
-    const key = normalizeNoticedText(item.text);
-    if (!key) continue;
-    const group = groups.get(key) ?? [];
-    group.push(item);
-    groups.set(key, group);
-  }
-
+  // Grouping comes from the shared rhythm engine, so a responsibility this
+  // panel calls recurring is the same one the forecast projects. An exact
+  // normalized-wording match would disagree with the engine on near-identical
+  // phrasings, which is exactly the contradiction the engine exists to remove.
   const recurring = [];
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const ordered = [...group].sort(
+  for (const rhythm of buildRhythms(items, { now, minCaptures: 2 })) {
+    const ordered = [...rhythm.items].sort(
       (a, b) =>
         new Date(a.created_at ?? 0).getTime() -
         new Date(b.created_at ?? 0).getTime(),
@@ -239,54 +238,25 @@ export function findRecurringOpen(items, endMs, now = new Date()) {
     const latest = ordered[ordered.length - 1];
     if (new Date(latest.created_at ?? 0).getTime() >= endMs) continue;
 
-    let bounced = false;
-    for (let i = 1; i < ordered.length && !bounced; i += 1) {
-      const previous = ordered[i - 1];
-      if (
-        previous.resolved &&
-        previous.resolved_at &&
-        new Date(previous.resolved_at).getTime() <=
-          new Date(ordered[i].created_at ?? 0).getTime()
-      ) {
-        bounced = true;
-      }
-    }
+    // The engine already decided what "bounced" means, with the same
+    // resolved-then-re-noticed rule, so this panel cannot use a different one.
+    const bounced = rhythm.reopenedAfterDone > 0;
     const stillOpen = !latest.resolved;
     if (!(stillOpen || bounced)) continue;
 
-    const byPerson = new Map();
-    for (const item of ordered) {
-      const person = itemIdentity(item);
-      const existing = byPerson.get(person.key) ?? { ...person, count: 0 };
-      existing.count += 1;
-      existing.name = person.name;
-      byPerson.set(person.key, existing);
-    }
-
-    const firstSeenMs = Math.min(
-      ...ordered.map((item) => new Date(item.created_at ?? 0).getTime()),
-    );
-
     recurring.push({
-      text: latest.text,
-      occurrences: ordered.length,
+      text: rhythm.label,
+      occurrences: rhythm.occurrences,
       bounced,
       lastSeen: latest.created_at,
-      firstSeen: new Date(firstSeenMs).toISOString(),
-      weeksBack: Math.max(1, Math.round((now.getTime() - firstSeenMs) / WEEK_MS)),
-      noticedBy: Array.from(byPerson.values())
-        .sort(
-          (a, b) =>
-            b.count - a.count ||
-            a.name.localeCompare(b.name) ||
-            a.key.localeCompare(b.key),
-        )
-        .map((person) => [
-          person.name,
-          person.count,
-          person.userId,
-          person.key,
-        ]),
+      firstSeen: rhythm.firstSeenAt,
+      weeksBack: rhythm.weeksBack,
+      noticedBy: rhythm.noticedBy.map((person) => [
+        person.name,
+        person.count,
+        person.userId,
+        person.key,
+      ]),
     });
   }
 
@@ -356,7 +326,7 @@ export function findUpcoming(items, now = new Date(), limit = 3) {
  *   3. recurring responsibilities that never stick
  *   4. quiet hand-offs — finished by someone other than the noticer
  */
-export function buildInsights(themes, recurringOpen) {
+export function buildInsights(themes, recurringOpen, attribution = null) {
   const insights = [];
 
   let themeObservation = null;
@@ -370,15 +340,17 @@ export function buildInsights(themes, recurringOpen) {
       theme.resolveTopShare >= CONCENTRATION_MIN_SHARE;
 
     if (soloCarry) {
-      const closedCount = Math.round(
-        theme.resolveTopShare * theme.resolutions,
-      );
+      const closedCount = Math.round(theme.resolveTopShare * theme.resolutions);
       const allOrMost = theme.topShare === 1 ? "all" : "most";
+      // Every clause here names a stored fact and nothing else: who captured,
+      // and who marked it done. "Handled", "carried" and "finished" are
+      // deliberately absent — the board holds no evidence about who did the
+      // work, and the starter asks rather than asserts.
       themeObservation = {
         id: `solo-carry:${theme.id}`,
         kind: "solo-carry",
-        sentence: `${theme.label} starts and ends with ${theme.topName} right now: ${theme.topName} noticed ${allOrMost} of the ${theme.count}, and closed ${closedCount} of the ${theme.resolutions}.`,
-        starter: `Most ${theme.label.toLowerCase()} things seem to begin and finish with you, ${theme.topName}. Is that the split you want?`,
+        sentence: `${theme.label} runs end to end through ${theme.topName} right now: ${theme.topName} noticed ${allOrMost} of the ${theme.count}, and marked ${closedCount} of the ${theme.resolutions} done.`,
+        starter: `Most ${theme.label.toLowerCase()} things seem to start and finish with you, ${theme.topName}. Does that match how it actually felt?`,
       };
       break; // solo-carry is the strongest claim available; stop looking
     }
@@ -392,8 +364,11 @@ export function buildInsights(themes, recurringOpen) {
       themeObservation = {
         id: `concentration:${theme.id}`,
         kind: "concentration",
+        // Accurate as written: this is a count of captures, which is a fact.
+        // The starter asks rather than concludes — noticing is not the same
+        // thing as doing, and the copy never pretends otherwise.
         sentence: `${theme.label} was noticed ${theme.count} times this month — mostly by ${theme.topName}.`,
-        starter: `${theme.topName} has been noticing most of the ${theme.label.toLowerCase()} things lately. Is that the split you both want?`,
+        starter: `${theme.topName} has been noticing most of the ${theme.label.toLowerCase()} things lately. Does that match how it actually felt?`,
       };
       // keep scanning: a later theme may still qualify for solo-carry
     }
@@ -410,12 +385,15 @@ export function buildInsights(themes, recurringOpen) {
       insights.push({
         id: `trend:${theme.id}`,
         kind: "trend",
+        // "Shared" here describes how the NOTICING was split, not who did the
+        // work, so the sentence says so explicitly rather than leaving the
+        // reader to assume the stronger claim.
         sentence: moreShared
-          ? `${theme.label} looks more evenly shared than last month.`
-          : `${theme.label} has drifted toward one person compared with last month.`,
+          ? `${theme.label} has been noticed more evenly between you than last month.`
+          : `${theme.label} has been noticed more by one of you than last month.`,
         starter: moreShared
-          ? `${theme.label} seems to be landing more evenly between you at the moment. Worth naming what changed?`
-          : `${theme.label} seems to be falling to one of you again lately. Is that deliberate?`,
+          ? `${theme.label} is landing more evenly between you at the moment. Worth naming what changed?`
+          : `${theme.label} keeps being noticed by one of you lately. Does that match what is actually happening?`,
       });
       break; // one trend observation is enough per review
     }
@@ -423,36 +401,67 @@ export function buildInsights(themes, recurringOpen) {
 
   if (recurringOpen.length > 0) {
     const n = recurringOpen.length;
-    const first = recurringOpen[0];
-    const age =
-      first.weeksBack === 1
+    // List is ordered most-recent-first; the age claim needs the OLDEST one,
+    // which is a different entry whenever there is more than one.
+    const latest = recurringOpen[0];
+    const oldest = [...recurringOpen].sort(
+      (a, b) => new Date(a.firstSeen ?? 0) - new Date(b.firstSeen ?? 0),
+    )[0];
+    const ageOf = (entry) =>
+      entry.weeksBack === 1
         ? "for over a week"
-        : `for ${first.weeksBack} weeks`;
+        : `for ${entry.weeksBack} weeks`;
     insights.push({
       id: "recurring-open",
       kind: "recurring-open",
+      // Both forms name an age: previously the plural form carried no detail
+      // at all, so a long-standing loose end looked identical to a new one.
       sentence:
         n === 1
-          ? `One recurring responsibility is still unresolved — “${first.text}”, back ${age}.`
-          : `${n} recurring responsibilities keep coming back without sticking.`,
+          ? `One recurring responsibility is still unresolved — “${latest.text}”, back ${ageOf(latest)}.`
+          : `${n} recurring responsibilities keep coming back without sticking — the oldest, “${oldest.text}”, has been back ${ageOf(oldest)}.`,
       starter:
         n === 1
-          ? `“${first.text}” has come back more than once now. What would make it stick for good?`
-          : `A few things keep coming back — “${first.text}” among them. What would make them stick?`,
+          ? `“${latest.text}” has come back more than once now. What would make it stick for good?`
+          : `A few things keep coming back — “${latest.text}” among them. What would make them stick?`,
     });
   }
 
-  // Quiet hand-offs: completed by someone other than the person who first
+  // Quiet hand-offs: closed by someone other than the person who first
   // noticed. Framed as coordination working — recognition, not accusation.
   const handoffCount = themes.reduce((sum, theme) => sum + theme.handoffs, 0);
   if (handoffCount >= 2) {
     insights.push({
       id: "quiet-handoffs",
       kind: "handoff",
-      sentence: `${handoffCount} things were noticed by one of you and finished by the other.`,
+      // "Marked done by the other", not "finished by the other": the record
+      // says who closed the item, which is not who did the work.
+      sentence: `${handoffCount} things were noticed by one of you and marked done by the other.`,
       starter:
-        "A few things changed hands between noticing and finishing this month. Did those hand-offs feel smooth to both of you?",
+        "A few things moved from one of you noticing to the other closing them this month. Did that feel smooth to both of you?",
     });
+  }
+
+  // The one person-level claim about who is DOING work. It is emitted only
+  // when the household has actually attributed enough items to two different
+  // people, and every word in it comes from what they said. Without that
+  // evidence this branch produces nothing at all — the product would rather stay
+  // quiet than infer carrying from noticing.
+  if (attribution?.canComparePeople) {
+    const [first, second] = attribution.byPerson.filter((person) => person.enough);
+    if (first) {
+      const noun = first.count === 1 ? "thing" : "things";
+      const even = Boolean(second && first.count === second.count);
+      insights.push({
+        id: "attributed-doing",
+        kind: "attributed-doing",
+        sentence: even
+          ? `You marked ${first.count} ${noun} done and said who did ${first.count === 1 ? "it" : "them"}: ${first.name} ${first.count}, ${second.name} ${second.count}.`
+          : `Where you have said who did the work, ${first.name} is named on ${first.count} ${noun} you marked done.`,
+        starter:
+          "This only counts the items you marked and said who did. Does that match how the month actually felt?",
+      });
+    }
   }
 
   return insights.slice(0, 4);
@@ -568,7 +577,7 @@ export function findQuietForecast(items, now = new Date()) {
  *   insights: Array,
  * }}
  */
-export function buildMonthlyReview(items, now = new Date()) {
+export function buildMonthlyReview(items, now = new Date(), members = null) {
   const list = Array.isArray(items) ? items : [];
   const thisStart = monthStart(now);
   const nextStart = monthStart(now, -1);
@@ -589,12 +598,23 @@ export function buildMonthlyReview(items, now = new Date()) {
 
   const recurringOpen = findRecurringOpen(list, nextStart.getTime(), now);
 
+  // Who actually did the work is only knowable where the household said so.
+  // Everything above counts captures and done-marks, which are facts; nothing
+  // above may be read as "who carried it" without this evidence.
+  const resolveDoer = createDoerResolver(members);
+  const attribution = attributionEvidence(list, resolveDoer);
+
   return {
     themes,
     recurringOpen,
     upcoming: findUpcoming(list, now),
     forecast: findQuietForecast(list, now),
-    insights: buildInsights(themes, recurringOpen),
+    insights: buildInsights(themes, recurringOpen, attribution),
+    // Null unless the household has actually told us. The UI shows nothing at
+    // all rather than falling back to a capture-derived guess.
+    attributionSummary: describeAttribution(attribution),
+    attribution,
+    rhythms: buildRhythms(list, { now, minCaptures: 2 }),
   };
 }
 
@@ -677,8 +697,12 @@ export function makeAwarenessQuestion(
         type: "recurring-household",
         questionVersion: AWARENESS_QUESTION_VERSION,
         id: `recurring:${ranked[0].text.length}:${ranked[0].occurrences}`,
+        // The record shows how often a responsibility was CAPTURED, not that
+        // it "needed reminders": nobody can see from the board whether a thing
+        // was forgotten, only that it was written down again. Asking the
+        // weaker, true question is what keeps the ground truth valid.
         prompt:
-          "Which responsibility has needed the most reminders this month?",
+          "Which responsibility came up most often in your captures this month?",
         options: ranked.slice(0, 3).map((entry) => ({
           id: entry.text,
           label: entry.text,
@@ -687,6 +711,29 @@ export function makeAwarenessQuestion(
       };
     }
     return null;
+  }
+
+  // The only probe whose ground truth about WHO DID THE WORK is genuinely
+  // known rather than inferred: the household stated it. Offered only when
+  // both people have attributed enough items, and phrased as "you said" so
+  // the participant is answering from their own statements rather than being
+  // asked to guess who was carrying. Every other probe type answers from
+  // captures, which is a fact about writes, not about labour.
+  if (review?.attribution?.canComparePeople && reviewer) {
+    const ranked = [...review.attribution.byPerson].filter((person) => person.enough);
+    if (ranked.length >= 2 && ranked[0].count > ranked[1].count) {
+      return {
+        type: "attributed-doer",
+        questionVersion: AWARENESS_QUESTION_VERSION,
+        id: `attributed:${ranked[0].name.length}:${ranked[0].count}`,
+        prompt: "On the items where you said who actually did it, who did more?",
+        options: ranked.slice(0, 2).map((person) => ({
+          id: person.name,
+          label: person.name,
+        })),
+        correctId: ranked[0].name,
+      };
+    }
   }
 
   const themes = Array.isArray(review?.themes) ? review.themes : [];
