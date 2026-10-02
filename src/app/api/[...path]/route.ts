@@ -58,13 +58,56 @@ function sessionCookie(token: string, expires: Date) {
   };
 }
 
+/**
+ * Reject cross-origin writes without rejecting legitimate ones.
+ *
+ * The subtle part is what "this origin" means. request.nextUrl.origin is NOT
+ * a reliable answer: Next builds it from its own notion of the host, which in
+ * practice comes back as "localhost" (or the bound port) rather than the
+ * host:port the browser actually addressed. Comparing Origin against it made
+ * every sign-up fail with "Request origin is not allowed" on anything that was
+ * not served from exactly that spelling of the host.
+ *
+ * So when no origin is configured, compare the authority the request arrived
+ * on, which is the Host header. That is also precisely the comparison the
+ * browser itself makes when deciding whether a request is same-origin, and it
+ * stays safe: an attacker who could set Host on a forged request would also
+ * have to set Origin, and a browser will not let a cross-origin page choose
+ * its own Origin value.
+ *
+ * Behind a TLS-terminating proxy, set NOTICED_APP_ORIGIN to the public origin
+ * and that takes precedence.
+ */
 function assertSameOrigin(request: NextRequest) {
   const site = request.headers.get("sec-fetch-site");
   if (site === "cross-site") throw new BackendError(403, "cross_site_request", "Cross-site request blocked");
+
   const origin = request.headers.get("origin");
   if (!origin) return;
-  const expected = process.env.NOTICED_APP_ORIGIN || request.nextUrl.origin;
-  if (origin !== expected) throw new BackendError(403, "invalid_origin", "Request origin is not allowed");
+
+  const configured = process.env.NOTICED_APP_ORIGIN;
+  if (configured) {
+    if (origin !== configured) {
+      throw new BackendError(403, "invalid_origin", "Request origin is not allowed");
+    }
+    return;
+  }
+
+  const host = request.headers.get("host");
+  if (!host) {
+    throw new BackendError(403, "invalid_origin", "Request origin is not allowed");
+  }
+
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    throw new BackendError(403, "invalid_origin", "Request origin is not allowed");
+  }
+
+  if (originHost.toLowerCase() !== host.toLowerCase()) {
+    throw new BackendError(403, "invalid_origin", "Request origin is not allowed");
+  }
 }
 
 async function body(request: NextRequest): Promise<Record<string, unknown>> {

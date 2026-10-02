@@ -17,6 +17,10 @@ export default defineConfig({
         command: "npm run dev -- --port 3100",
         url: baseURL,
         reuseExistingServer: !process.env.CI,
-        timeout: 120_000,
+        // Generous on purpose. Next's dev server has to compile the whole app
+        // before it will answer, and on a slow or network-backed filesystem
+        // that routinely takes several minutes. A tight timeout here produces
+        // a failure that looks like a broken app but is really a cold start.
+        timeout: 420_000,
       },
 });
