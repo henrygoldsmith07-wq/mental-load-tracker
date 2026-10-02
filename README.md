@@ -78,6 +78,16 @@ The command uses SQLite `VACUUM INTO`, verifies the result with `PRAGMA quick_ch
 
 Copy verified backups off the application host as part of your deployment routine, and periodically prove that a backup can be restored. Do not copy only the live `noticed.db` file while WAL writes may be in progress.
 
+Prove it with:
+
+```bash
+npm run backup:verify -- data/backups/noticed-<stamp>.db
+```
+
+That re-opens the file, runs `integrity_check`, and asserts that the tables **and columns** the running code expects are present — which catches the case where a backup taken before a migration opens cleanly and then fails at the first request after a restore.
+
+See [docs/operations.md](./docs/operations.md) for the full picture: durability of the volume, single-instance constraints, restore rehearsal, migration and rollback rules, health checks, and the security headers set in production.
+
 ## Operations and diagnostics
 
 API failures and requests taking at least one second emit one structured JSON line. Diagnostics contain only a bounded route label, HTTP method/status, error code, duration, error class for unexpected failures, and a generated request ID. They do not include household/item identifiers, emails, invite tokens, request bodies, or capture text. Every API response also includes an `X-Request-ID` header for correlation.
@@ -89,6 +99,26 @@ See [MIGRATING_FROM_SUPABASE.md](./MIGRATING_FROM_SUPABASE.md). Do not cancel th
 ## Product scope
 
 Noticed stays deliberately small: no scores, leaderboard, assignments, due dates, or push notifications. New accounts are intentionally limited to one two-person household so the product stays a shared-memory tool rather than a group task manager. Categories and longer-term patterns are inferred on-device from household data. The weekly review, invisible-work memory panel, quiet forecast, and kind-of-work breakdown remain local product features; the backend only synchronizes the household record and enforces access.
+
+### What the board knows, and what it does not
+
+The database records exactly two facts about finishing something:
+
+| Column | Means |
+| --- | --- |
+| `noticed_by` / `created_by` | who **wrote it down** |
+| `resolved_by` | who **marked it done** |
+| `resolution_scope` | who **actually did it** — only if the household said so |
+
+"Marked done" is **not** "handled". One person very often marks a thing done that the other actually did, so the two marks are separate: capturing says *"this exists"*, marking done says *"this is dealt with"*, and who did it is a third, entirely optional answer.
+
+That optional answer is the **Me / Partner / Together / Not sure** control that appears once an item is done. It is one tap, never required, and creates no task, deadline or assignment. Its only purpose is to let Noticed eventually say something *true* about who is carrying what; without it, the product can only talk about who wrote a thing down, and says so.
+
+Any person-level claim about who is **doing** work is gated on `attributionEvidence(...).canComparePeople` — at least three attributed items for each of two people. Households that never use the field simply never get those claims, and nothing else about the product changes.
+
+### One rhythm engine
+
+The weekly digest, invisible-work memory, quiet forecast and monthly patterns all derive recurrence from a single deterministic engine (`src/lib/rhythm.mjs`). No surface clusters on its own; a test enforces this, because two surfaces with separate matchers are two surfaces that will contradict each other about which responsibilities recur. The engine is pure text matching — no network, no model, no storage — and is stamped with `rhythm-v1` so a research record remembers which engine produced it.
 
 
 ### Kind of work
