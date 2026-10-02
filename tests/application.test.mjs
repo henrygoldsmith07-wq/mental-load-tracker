@@ -1319,3 +1319,55 @@ test("the quiet forecast projects recent rhythms without inventing deadlines", a
   assert.match(board, /<QuietForecast items=\{forecastItems\} \/>/);
   assert.match(readme, /quiet forecast/);
 });
+
+test("the board is ordered capture, noticed, reflection, then secondary panels", async () => {
+  const [board, disclosure] = await Promise.all([
+    source("src/components/Board.tsx"),
+    source("src/components/Disclosure.tsx"),
+  ]);
+
+  // Order matters as much as presence: the primary action has to come first,
+  // and the shared record before the review layer. This used to be wrong for
+  // the first item, with two admin panels sitting above the capture box.
+  const levels = [
+    ["capture", "CaptureBar onCapture"],
+    ["noticed", 'aria-labelledby="board-noticed"'],
+    ["reflection", 'aria-labelledby="board-reflection"'],
+    ["secondary", "<Disclosure"],
+  ].map(([name, needle]) => [name, board.indexOf(needle)]);
+
+  for (const [name, index] of levels) {
+    assert.ok(index >= 0, `the ${name} level must be present`);
+  }
+  for (let i = 1; i < levels.length; i += 1) {
+    assert.ok(
+      levels[i][1] > levels[i - 1][1],
+      `"${levels[i][0]}" must come after "${levels[i - 1][0]}"`,
+    );
+  }
+
+  // Administration, invitations and research consent all live inside the
+  // disclosure rather than competing with the board for attention.
+  // Matched as JSX tags, not bare names: the import statements at the top of
+  // the file would otherwise satisfy the check without proving anything.
+  const disclosureAt = board.indexOf("<Disclosure");
+  for (const admin of ["<InvitePanel", "<HouseholdSettings", "<StudyPanel"]) {
+    assert.ok(
+      board.indexOf(admin) > disclosureAt,
+      `${admin} must live inside the disclosure`,
+    );
+  }
+
+  // Each level is a labelled landmark region, so the page can be navigated by
+  // heading rather than walked element by element.
+  assert.match(board, /<section aria-labelledby="board-capture"/);
+
+  // The disclosure must be a real accessible control, not a styled div.
+  assert.match(disclosure, /aria-expanded=\{open\}/);
+  assert.match(disclosure, /aria-controls=\{panelId\}/);
+  assert.match(disclosure, /useId/);
+  assert.match(disclosure, /hidden=\{!open\}/);
+  assert.match(disclosure, /type="button"/);
+  // Touch target: the whole row is the control, not just the arrow.
+  assert.match(disclosure, /min-h-11/);
+});

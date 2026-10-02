@@ -1,6 +1,7 @@
 "use client";
 
 import CaptureBar from "@/components/CaptureBar";
+import Disclosure from "@/components/Disclosure";
 import HouseholdBar from "@/components/HouseholdBar";
 import HouseholdSettings from "@/components/HouseholdSettings";
 import InvitePanel from "@/components/InvitePanel";
@@ -172,46 +173,17 @@ export default function Board({
     setReviewPulsePending(false);
   }, [participantHouseholdStudyId]);
 
-  return (
-    <div className="flex w-full max-w-2xl flex-col gap-6">
-      <HouseholdBar
-        membership={membership}
-        onSignOut={onSignOut}
-        signingOut={signingOut}
-      />
-      {signOutError && (
-        <p
-          role="alert"
-          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
-        >
-          {signOutError}
-        </p>
-      )}
-      {membership.role === "owner" && (
-        <InvitePanel
-          householdId={membership.household_id}
-          householdName={membership.household_name}
-        />
-      )}
-      <HouseholdSettings
-        membership={membership}
-        onHouseholdExit={onHouseholdExit}
-        onMembershipChanged={onMembershipChanged}
-      />
-      <CaptureBar onCapture={addItem} />
-      <StudyPanel
-        status={consentStatus}
-        enrolled={studyIdentity != null}
-        onDecided={handleStudyDecision}
-        onWithdrawn={handleStudyWithdrawn}
-      />
+  // Sync state is announced once, above everything, because it changes what
+  // the whole board means: the items on screen may not be the whole story.
+  const syncNotices = (
+    <>
       {offline && (
         <p
           role="status"
           className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"
         >
-          Noticed cannot sync right now. Captures stay on this device and retry
-          automatically when syncing is available again.
+          Noticed cannot sync right now. Captures stay on this device and
+          retry automatically when syncing is available again.
         </p>
       )}
       {unsavedCount > 0 && (
@@ -246,8 +218,8 @@ export default function Board({
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          That change was not confirmed. We are refreshing the household so the
-          item stays accurate; you can try again.
+          That change was not confirmed. We are refreshing the household so
+          the item stays accurate; you can try again.
         </p>
       )}
       {error && (
@@ -259,44 +231,124 @@ export default function Board({
           sign in again if your household access changed.
         </p>
       )}
-      <WeeklyDigest
-        items={confirmedItems}
-        currentName={membership.display_name}
-        currentUserId={membership.user_id}
-        householdId={membership.household_id}
-        userId={membership.user_id}
-        studyArm={studyArmState}
-        studyActive={studyActive}
-        onPulsePendingChange={setReviewPulsePending}
+    </>
+  );
+
+  return (
+    <div className="flex w-full max-w-2xl flex-col gap-6">
+      <HouseholdBar
+        membership={membership}
+        onSignOut={onSignOut}
+        signingOut={signingOut}
       />
-      {showInsightSurfaces && (
-        <>
-          <InvisibleWorkMemory
-            householdId={membership.household_id}
-            userId={membership.user_id}
-            currentName={membership.display_name}
-            items={confirmedItems}
-            onReviewChange={handleMemoryChange}
-          />
-          <QuietForecast items={forecastItems} />
-          <LoadKinds items={confirmedItems} />
-        </>
-      )}
-      {loading ? (
-        <p className="text-sm text-zinc-500" role="status">
-          Loading board…
+      {signOutError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          {signOutError}
         </p>
-      ) : (
-        <ItemsFeed
-          items={visibleItems}
-          hiddenCount={hiddenItemIds.length}
-          onResolve={resolveItem}
-          onReopen={reopenItem}
-          onAttribute={setResolutionScope}
-          currentName={membership.display_name}
-          mutatingItemIds={mutatingItemIds}
-        />
       )}
+      <div className="flex flex-col gap-3">{syncNotices}</div>
+
+      {/*
+        Three levels, in the order the product actually works:
+
+          1. Capture           the only thing you do to start
+          2. What was noticed   the shared record
+          3. Reflection         the weekly review and the patterns
+
+        Administration, invitations and research consent used to sit between
+        the capture box and the board, at the same visual weight as everything
+        else, so the primary action was four panels down the page. They are
+        folded into one disclosure at the bottom instead: nothing is removed,
+        and the order now matches what the product is for.
+      */}
+      <section aria-labelledby="board-capture" className="flex flex-col gap-3">
+        <h2
+          id="board-capture"
+          className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400"
+        >
+          Capture
+        </h2>
+        <CaptureBar onCapture={addItem} />
+      </section>
+
+      <section aria-labelledby="board-noticed" className="flex flex-col gap-4">
+        <h2 id="board-noticed" className="sr-only">
+          What the household has noticed
+        </h2>
+        {loading ? (
+          <p className="text-sm text-zinc-500" role="status">
+            Loading board…
+          </p>
+        ) : (
+          <ItemsFeed
+            items={visibleItems}
+            hiddenCount={hiddenItemIds.length}
+            onResolve={resolveItem}
+            onReopen={reopenItem}
+            onAttribute={setResolutionScope}
+            currentName={membership.display_name}
+            mutatingItemIds={mutatingItemIds}
+          />
+        )}
+      </section>
+
+      <section aria-labelledby="board-reflection" className="flex flex-col gap-4">
+        <h2
+          id="board-reflection"
+          className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400"
+        >
+          Reflection and patterns
+        </h2>
+        <WeeklyDigest
+          items={confirmedItems}
+          currentName={membership.display_name}
+          currentUserId={membership.user_id}
+          householdId={membership.household_id}
+          userId={membership.user_id}
+          studyArm={studyArmState}
+          studyActive={studyActive}
+          onPulsePendingChange={setReviewPulsePending}
+        />
+        {showInsightSurfaces && (
+          <>
+            <InvisibleWorkMemory
+              householdId={membership.household_id}
+              userId={membership.user_id}
+              currentName={membership.display_name}
+              items={confirmedItems}
+              onReviewChange={handleMemoryChange}
+            />
+            <QuietForecast items={forecastItems} />
+            <LoadKinds items={confirmedItems} />
+          </>
+        )}
+      </section>
+
+      <Disclosure
+        title="Household and settings"
+        hint="Invite your partner, change your name, or leave this household"
+      >
+        {membership.role === "owner" && (
+          <InvitePanel
+            householdId={membership.household_id}
+            householdName={membership.household_name}
+          />
+        )}
+        <HouseholdSettings
+          membership={membership}
+          onHouseholdExit={onHouseholdExit}
+          onMembershipChanged={onMembershipChanged}
+        />
+        <StudyPanel
+          status={consentStatus}
+          enrolled={studyIdentity != null}
+          onDecided={handleStudyDecision}
+          onWithdrawn={handleStudyWithdrawn}
+        />
+      </Disclosure>
     </div>
   );
 }
