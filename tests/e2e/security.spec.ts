@@ -1,18 +1,14 @@
-import { test, expect, type Page } from "@playwright/test";
-
-async function createOwner(page: Page) {
-  const email = `owner-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
-  await page.goto("/");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill("correct-horse-battery-staple");
-  await page.locator('button[type="submit"]').click();
-  await expect(page.getByRole("button", { name: "Create household" })).toBeVisible();
-  await page.getByLabel("Your name").fill("Test owner");
-  await page.getByRole("button", { name: "Create household" }).click();
-  await expect(page).toHaveURL(/\/board/);
-  return email;
-}
+import {
+  capture,
+  createAccount,
+  createInviteLink,
+  createOwner,
+  expect,
+  isolatedContext,
+  openHouseholdSettings,
+  test,
+  testSuffix,
+} from "./helpers";
 
 test("unauthenticated users reach the authentication gate", async ({ page }) => {
   await page.goto("/");
@@ -21,8 +17,14 @@ test("unauthenticated users reach the authentication gate", async ({ page }) => 
   await expect(page.getByLabel("Password")).toBeVisible();
 });
 
-test("an authenticated owner can use invitation controls", async ({ page }) => {
-  await createOwner(page);
+test("invitation controls stay secondary, inside the household disclosure", async ({ page }) => {
+  await createOwner(page, "Test owner");
+
+  // Secondary by design: nothing about invitations is visible until the
+  // household disclosure is opened, so it cannot compete with capture.
+  await expect(page.getByTestId("invite-toggle")).toBeHidden();
+  await openHouseholdSettings(page);
+
   await expect(page.getByText("Invite someone to this household")).toBeVisible();
   await page.getByTestId("invite-toggle").click();
   await page.getByTestId("create-invite").click();
@@ -41,43 +43,125 @@ test("the sign-in form is keyboard operable with labelled controls", async ({ pa
 });
 
 test("the board exposes accessible capture and resolution controls", async ({ page }) => {
-  await createOwner(page);
+  await createOwner(page, "A11y owner");
+
   const captureInput = page.getByLabel("Add what you noticed this week");
   await captureInput.fill("Accessibility probe item");
   await page.getByRole("button", { name: "Log it" }).click();
   await expect(page.getByText("Accessibility probe item")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Mark as I did this" }).first()).toBeVisible();
+
+  // "Mark as done" is a mark of the item's state, not a claim about who did
+  // the work — the old "Mark as I did this" label asserted something the
+  // record cannot know.
+  const resolveButton = page.getByRole("button", { name: "Mark as done" }).first();
+  await expect(resolveButton).toBeVisible();
+  await expect(resolveButton).toHaveAttribute("aria-pressed", "false");
+  await resolveButton.click();
+  await expect(page.getByRole("button", { name: /Marked done/ }).first()).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  // The optional attribution group appears only after the mark, and is fully
+  // labelled.
+  await expect(page.getByRole("group", { name: "Who actually did this?" })).toBeVisible();
 });
 
-
 test("a failed logout keeps the user on the board with a retryable error", async ({ page }) => {
-  await createOwner(page);
+  await createOwner(page, "Logout owner");
   await page.route("**/api/auth/logout", async (route) => {
     await route.abort();
   });
 
   await page.getByRole("button", { name: "Sign out" }).click();
 
-  await expect(page).toHaveURL(/\/board/);
+  await expect(page.getByLabel("Add what you noticed this week")).toBeVisible();
   await expect(
     page.getByRole("alert").filter({ hasText: "Could not sign out" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeEnabled();
 });
 
-
-test("a returning owner signs back into the existing household without onboarding", async ({ page }) => {
-  const address = await createOwner(page);
+test("a returning owner signs back into the existing household without onboarding", async ({
+  page,
+}) => {
+  const address = await createOwner(page, "Returning owner");
 
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "Sign in to Noticed" })).toBeVisible();
 
   await page.getByLabel("Email").fill(address);
   await page.getByLabel("Password").fill("correct-horse-battery-staple");
-  await page.locator('button[type="submit"]').click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
 
-  await expect(page).toHaveURL(/\/board\?household=/, { timeout: 15_000 });
-  await expect(page.getByText("Invite someone to this household")).toBeVisible();
+  await expect(page.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("button", { name: "Create household" })).not.toBeVisible();
+});
+
+test("offline captures stay visible, queued, and clearly unsynced", async ({ page }) => {
+  await createOwner(page, "Offline owner");
+
+  // Kill every API write before capturing: the row must appear instantly as
+  // pending rather than waiting on the network.
+  await page.route("**/api/households/*/items", async (route) => {
+    if (route.request().method() === "POST") await route.abort();
+    else await route.continue();
+  });
+
+  await page.getByLabel("Add what you noticed this week").fill("Offline capture probe");
+  await page.getByRole("button", { name: "Log it" }).click();
+
+  // Substring match on purpose: a queued row carries an inline "saving…"
+  // badge inside the same text node, so an exact match finds nothing.
+  await expect(page.getByText("Offline capture probe")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Not saved yet" }).first()).toBeVisible();
+  // The board announces both sync notices as status; either one proving the
+  // write is unsynced is enough, so take the first match.
+  await expect(
+    page.getByRole("status").filter({ hasText: /waiting to sync|cannot sync/ }).first(),
+  ).toBeVisible();
+});
+
+test("a full two-person session keeps attribution optional and non-interrupting", async ({
+  browser,
+}) => {
+  // Resolved items stay readable and the attribution answer can be given,
+  // changed, or left alone without blocking anything.
+  const suffix = testSuffix();
+  const contextA = await isolatedContext(browser);
+  const pageA = await contextA.newPage();
+  await createOwner(pageA, "Owner C");
+  const inviteLink = await createInviteLink(pageA);
+
+  const contextB = await isolatedContext(browser);
+  const pageB = await contextB.newPage();
+  await pageB.goto(inviteLink);
+  await createAccount(pageB, `partner-c-${suffix}@example.com`);
+  await pageB.getByLabel("Your name").fill("Partner C");
+  await pageB.getByRole("button", { name: "Join household" }).click();
+  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+
+  await capture(pageA, `Shared errand ${suffix}`);
+  await expect(pageB.getByText(`Shared errand ${suffix}`, { exact: true })).toBeVisible({
+    timeout: 25_000,
+  });
+
+  await pageB.getByRole("button", { name: "Mark as done" }).first().click();
+  const attribution = pageB.getByRole("group", { name: "Who actually did this?" });
+  await expect(attribution).toBeVisible();
+
+  // Choosing and un-choosing is one tap each and never blocks the row.
+  await attribution.getByRole("button", { name: "Me", exact: true }).click();
+  await expect(attribution.getByRole("button", { name: "Me", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await attribution.getByRole("button", { name: "Me", exact: true }).click();
+  await expect(attribution.getByRole("button", { name: "Me", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+
+  await contextA.close();
+  await contextB.close();
 });

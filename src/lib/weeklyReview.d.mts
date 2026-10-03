@@ -1,0 +1,95 @@
+/**
+ * Types for the one weekly review.
+ *
+ * The module itself is plain .mjs so it is importable unchanged by the
+ * node --test suites and by the client bundles. This file states the
+ * contract and duplicates no logic.
+ */
+
+export const COMING_BACK_LIMIT: number;
+export const COMING_BACK_MIN_WEEKS: number;
+export const NEXT_UP_MIN_WEEKS: number;
+export const NEXT_UP_MIN_CONSISTENCY: number;
+
+export type WhatHappened = {
+  noticed: number;
+  markedDone: number;
+  stillOpen: number;
+  recurring: number;
+  headline: string | null;
+  themes: Array<{ id: string; label: string; count: number }>;
+  hasData: boolean;
+};
+
+export type InvisibleObservation = {
+  id: string;
+  sentence: string;
+  starter: string;
+};
+
+export type WhatWasInvisible = {
+  observations: InvisibleObservation[];
+  attributionSummary: string | null;
+  canComparePeople: boolean;
+  hasAnything: boolean;
+};
+
+export type ComingBackEntry = {
+  id: string;
+  label: string;
+  times: number;
+  weeks: number;
+  sentence: string;
+  stillOpen: number;
+  bounced: boolean;
+  typicalDay: string | null;
+};
+
+export type NextUpEntry = {
+  id: string;
+  label: string;
+  when: string;
+  daysUntil: number;
+  sentence: string;
+};
+
+export type ConversationPrompt = {
+  id: string;
+  sentence: string;
+};
+
+export type WeeklyReview = {
+  weekKey: string;
+  happened: WhatHappened;
+  invisible: WhatWasInvisible;
+  comingBack: ComingBackEntry[];
+  nextUp: NextUpEntry[];
+  conversation: ConversationPrompt;
+  hasReflection: boolean;
+};
+
+export function buildWhatHappened(
+  items: Array<Record<string, unknown>>,
+  now?: Date,
+): WhatHappened;
+export function buildWhatWasInvisible(
+  items: Array<Record<string, unknown>>,
+  members?: Array<{ user_id: string; display_name: string }> | null,
+): WhatWasInvisible;
+export function buildWhatComesBack(
+  items: Array<Record<string, unknown>>,
+  now?: Date,
+): ComingBackEntry[];
+export function buildWhatMaySurfaceNext(
+  items: Array<Record<string, unknown>>,
+  now?: Date,
+): NextUpEntry[];
+export function buildConversationPrompt(
+  items: Array<Record<string, unknown>>,
+  now?: Date,
+): ConversationPrompt;
+export function buildWeeklyReview(
+  items: Array<Record<string, unknown>>,
+  now?: Date,
+  members?: Array<{ user_id: string; display_name: string }> | null,
+): WeeklyReview;

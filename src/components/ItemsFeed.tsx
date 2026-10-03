@@ -225,6 +225,12 @@ export default function ItemsFeed({
           Empty board — add what you noticed this week.
         </p>
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          Anything you noticed that would otherwise rattle around in one
+          person&apos;s head belongs here — “School form needs signing”,
+          “We&apos;re nearly out of washing tablets”. Not jobs for anyone,
+          just things both of you can see.
+        </p>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
           The board is just the inbox — the weekly review is the product.
         </p>
       </section>

@@ -92,6 +92,10 @@ See [docs/operations.md](./docs/operations.md) for the full picture: durability 
 
 API failures and requests taking at least one second emit one structured JSON line. Diagnostics contain only a bounded route label, HTTP method/status, error code, duration, error class for unexpected failures, and a generated request ID. They do not include household/item identifiers, emails, invite tokens, request bodies, or capture text. Every API response also includes an `X-Request-ID` header for correlation.
 
+## Product signals
+
+To answer whether Noticed works as a product — do households come back, do both partners contribute, is the weekly review used, is attribution used at all — the server records a fixed set of product moments per household (`product_signals`, migration 005): a name from a closed list and a timestamp. There is no user id, no capture text, and no free-text column of any kind, so a signal row cannot become a side channel for household content. The check-in answers themselves stay on the device that entered them; only the fact that a review opened or completed is counted.
+
 ## Migrating existing Supabase data
 
 See [MIGRATING_FROM_SUPABASE.md](./MIGRATING_FROM_SUPABASE.md). Do not cancel the old project until users, memberships, households, items, and a restored backup have been verified.

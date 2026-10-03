@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Board from "@/components/Board";
 import { useAuth } from "@/lib/auth";
@@ -19,6 +19,7 @@ export default function BoardPage() {
   const [urlLoaded, setUrlLoaded] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const revalidated401Ref = useRef<number | null>(null);
   const {
     membership,
     loading: membershipLoading,
@@ -43,19 +44,29 @@ export default function BoardPage() {
 
   useEffect(() => {
     if (
-      urlLoaded &&
       !authLoading &&
       session &&
       !membershipLoading &&
       !membership
     ) {
       if (membershipErrorStatus === 401 && !authError) {
-        void refreshAuth();
+        // Exactly one revalidation per 401 episode. Without the guard, each
+        // revalidated session re-runs this effect and re-triggers auth
+        // verification forever — the loop that kept the board on its splash
+        // screen while every request answered 200.
+        if (revalidated401Ref.current !== membershipErrorStatus) {
+          revalidated401Ref.current = membershipErrorStatus;
+          void refreshAuth();
+        }
         return;
       }
       if (!membershipError || membershipErrorStatus === 403 || membershipErrorStatus === 404) {
         router.replace("/");
       }
+    }
+    if (membership) {
+      // A resolved membership ends the episode; a later 401 gets one new try.
+      revalidated401Ref.current = null;
     }
   }, [
     authError,

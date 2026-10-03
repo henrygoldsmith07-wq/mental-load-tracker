@@ -13,6 +13,7 @@ import {
   summarizePulse,
 } from "@/lib/reviewPulse.mjs";
 import { scoreAwarenessAnswer } from "@/lib/patterns.mjs";
+import { recordReviewSignal } from "@/lib/signals";
 
 type PulseRecords = {
   week: string;
@@ -73,8 +74,10 @@ export default function ReviewPulse({
       setDismissed(true);
       setRecords([]);
     }
+    // A count of reviews opened — never what the household answered.
+    recordReviewSignal(householdId, "weekly_review_opened");
     setReady(true);
-  }, [storageKey]);
+  }, [householdId, storageKey]);
 
   const ask = useMemo(
     () => ready && !dismissed && needsPulse(records),
@@ -219,6 +222,8 @@ export default function ReviewPulse({
                     storageKey,
                   );
                   setRecords(next as PulseRecords);
+                  // A count of completed reviews — never the answers given.
+                  recordReviewSignal(householdId, "weekly_review_completed");
                 } catch {
                   // Unreachable while the button is gated on bothAnswered.
                 }
@@ -233,7 +238,9 @@ export default function ReviewPulse({
               </p>
             )}
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Stays on this device and is kept separate for this household account. No analytics.
+              Stays on this device and is kept separate for this household
+              account. Noticed records only that a check-in happened — never
+              your answers, and never anything about the captures themselves.
             </p>
           </>
         )}

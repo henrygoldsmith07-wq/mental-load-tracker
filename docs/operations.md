@@ -113,12 +113,16 @@ So: the rule for this codebase is that migrations stay additive, which keeps
 
 ## Health checks
 
-There is no dedicated health endpoint. The honest check is:
+`GET /api/health` runs `SELECT 1` against the database and returns
+`{ "status": "ok", ... }`. Use it for readiness: it fails when the database
+file is unreadable, the disk is full, or the process cannot open the store —
+all of which otherwise present as a running-but-broken app.
 
 - **Liveness:** the process is up and the port accepts connections.
-- **Readiness:** `GET /` returns 200. That path exercises the app and the
-  database connection, so it fails when the disk is full or the file is
-  unreadable — both of which otherwise present as a running-but-broken app.
+- **Readiness:** `GET /api/health` returns 200.
+
+`compose.yml` wires the readiness check into Docker's `healthcheck` against
+that endpoint.
 
 Watch disk space on the volume. WAL grows under sustained writes, and a full
 disk fails writes with a confusing error rather than a clear one.

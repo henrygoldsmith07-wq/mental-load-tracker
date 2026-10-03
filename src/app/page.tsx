@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import AuthForm from "@/components/AuthForm";
@@ -25,6 +25,7 @@ export default function Home() {
   } = useCurrentMembership(null, Boolean(session));
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [urlLoaded, setUrlLoaded] = useState(false);
+  const revalidated401Ref = useRef<number | null>(null);
 
   useEffect(() => {
     const hash = window.location.hash.replace(/^#/, "");
@@ -52,7 +53,16 @@ export default function Home() {
       membershipErrorStatus === 401 &&
       !authError
     ) {
-      void refreshAuth();
+      // Exactly one revalidation per 401 episode: without the guard, every
+      // revalidated session re-triggers this effect and auth verification
+      // loops forever.
+      if (revalidated401Ref.current !== membershipErrorStatus) {
+        revalidated401Ref.current = membershipErrorStatus;
+        void refreshAuth();
+      }
+    }
+    if (membership) {
+      revalidated401Ref.current = null;
     }
   }, [
     authError,
@@ -125,9 +135,11 @@ function Brand() {
       <Image src="/logo.svg" alt="" width={48} height={48} className="rounded-xl" aria-hidden="true" />
       <h1 className="text-3xl font-semibold tracking-tight">Noticed</h1>
       <p className="max-w-sm text-zinc-600 dark:text-zinc-400">
-        A shared board for the invisible labor of running a household — log
-        what you noticed needs doing, see it side by side with what your
-        partner noticed, and get a quiet heads-up about what may surface next.
+        A shared board for two people running a household. Notice what needs
+        doing — “School form needs signing”, “We&apos;re nearly out of
+        washing tablets” — and both of you see the same record. Not a chore
+        rota and not a to-do list: the weekly review turns what you noticed
+        into a conversation about what you&apos;re both carrying.
       </p>
     </div>
   );

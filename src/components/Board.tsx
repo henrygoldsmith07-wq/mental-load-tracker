@@ -5,12 +5,9 @@ import Disclosure from "@/components/Disclosure";
 import HouseholdBar from "@/components/HouseholdBar";
 import HouseholdSettings from "@/components/HouseholdSettings";
 import InvitePanel from "@/components/InvitePanel";
-import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import ItemsFeed from "@/components/ItemsFeed";
-import LoadKinds from "@/components/LoadKinds";
-import QuietForecast from "@/components/QuietForecast";
 import StudyPanel from "@/components/StudyPanel";
-import WeeklyDigest from "@/components/WeeklyDigest";
+import WeeklyReview from "@/components/WeeklyReview";
 import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
@@ -105,11 +102,12 @@ export default function Board({
         : items.filter((item) => !hiddenItemIds.includes(item.id)),
     [hiddenItemIds, items],
   );
-  const forecastItems = useMemo(
+  // Everything the weekly review may reason about: confirmed rows only, minus
+  // anything still behind the memory check, so nothing is inferred from a
+  // capture the household has not seen yet.
+  const reviewItems = useMemo(
     () =>
-      hiddenItemIds.length === 0
-        ? confirmedItems
-        : confirmedItems.filter((item) => !hiddenItemIds.includes(item.id)),
+      confirmedItems.filter((item) => !hiddenItemIds.includes(item.id)),
     [confirmedItems, hiddenItemIds],
   );
   const handleMemoryChange = useCallback((revealed: boolean) => {
@@ -296,35 +294,25 @@ export default function Board({
       </section>
 
       <section aria-labelledby="board-reflection" className="flex flex-col gap-4">
-        <h2
-          id="board-reflection"
-          className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400"
-        >
-          Reflection and patterns
+        {/* The review card carries the visible "Weekly review" heading; this
+            label exists for structure and screen-reader navigation only, so
+            the same title is not printed twice. */}
+        <h2 id="board-reflection" className="sr-only">
+          Reflection
         </h2>
-        <WeeklyDigest
+        <WeeklyReview
           items={confirmedItems}
+          visibleItems={reviewItems}
           currentName={membership.display_name}
           currentUserId={membership.user_id}
           householdId={membership.household_id}
           userId={membership.user_id}
           studyArm={studyArmState}
           studyActive={studyActive}
+          insightsAllowed={showInsightSurfaces}
           onPulsePendingChange={setReviewPulsePending}
+          onReviewChange={handleMemoryChange}
         />
-        {showInsightSurfaces && (
-          <>
-            <InvisibleWorkMemory
-              householdId={membership.household_id}
-              userId={membership.user_id}
-              currentName={membership.display_name}
-              items={confirmedItems}
-              onReviewChange={handleMemoryChange}
-            />
-            <QuietForecast items={forecastItems} />
-            <LoadKinds items={confirmedItems} />
-          </>
-        )}
       </section>
 
       <Disclosure

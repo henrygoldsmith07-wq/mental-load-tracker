@@ -34,20 +34,19 @@ test("research assignment requires explicit device consent", () => {
 });
 
 test("the pre-reveal gate covers all study insight surfaces", async () => {
-  const [board, digest] = await Promise.all([
+  const [board, review] = await Promise.all([
     source("src/components/Board.tsx"),
-    source("src/components/WeeklyDigest.tsx"),
+    source("src/components/WeeklyReview.tsx"),
   ]);
 
   assert.match(board, /<StudyPanel/);
   assert.match(board, /studyArmState === "insight" && !reviewPulsePending/);
   assert.match(board, /studyActive=\{studyActive\}/);
   assert.doesNotMatch(board, /studyArmState === "insight" \|\| studyArmState === null/);
-  assert.match(board, /showInsightSurfaces &&/);
-  assert.match(board, /<InvisibleWorkMemory/);
-  assert.match(board, /<QuietForecast/);
-  assert.match(digest, /!pulsePending && \(!studyActive \|\| studyArm === "insight"\)/);
-  assert.doesNotMatch(digest, /answer the check-in first to try it from memory/);
+  assert.match(board, /insightsAllowed=\{showInsightSurfaces\}/);
+  assert.match(review, /<InvisibleWorkMemory/);
+  assert.match(review, /!studyActive \|\| studyArm === "insight"/);
+  assert.doesNotMatch(review, /answer the check-in first to try it from memory/);
 });
 
 test("quiet forecast needs three separate weeks before predicting", () => {
@@ -64,10 +63,10 @@ test("quiet forecast needs three separate weeks before predicting", () => {
 
 
 test("pending state is closed until the pulse has hydrated", async () => {
-  const [digest, pulse] = await Promise.all([
-    source("src/components/WeeklyDigest.tsx"),
+  const [review, pulse] = await Promise.all([
+    source("src/components/WeeklyReview.tsx"),
     source("src/components/ReviewPulse.tsx"),
   ]);
-  assert.match(digest, /useState\(true\)/);
+  assert.match(review, /useState\(true\)/);
   assert.match(pulse, /if \(ready\) onPendingChange\?\.\(ask\)/);
 });

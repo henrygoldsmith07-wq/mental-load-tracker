@@ -735,11 +735,10 @@ test("the product stays a scoreboard-free zone", async () => {
     "src/components/Board.tsx",
     "src/components/CaptureBar.tsx",
     "src/components/ItemsFeed.tsx",
-    "src/components/WeeklyDigest.tsx",
+    "src/components/WeeklyReview.tsx",
     "src/components/MonthlyPatterns.tsx",
     "src/components/ReviewPulse.tsx",
     "src/components/InvisibleWorkMemory.tsx",
-    "src/components/QuietForecast.tsx",
     "src/lib/patterns.mjs",
     "src/lib/weekly.mjs",
     "src/lib/categories.mjs",
@@ -757,8 +756,8 @@ test("the product stays a scoreboard-free zone", async () => {
     );
   }
   // The disclaimer itself may name the word once.
-  const digest = await source("src/components/WeeklyDigest.tsx");
-  assert.match(digest, /No score, no leaderboard/);
+  const review = await source("src/components/WeeklyReview.tsx");
+  assert.match(review, /No score, no leaderboard/);
 });
 
 test("category inference stays precise on a realistic labelled corpus", async () => {
@@ -1069,16 +1068,16 @@ test("the board is an inbox and the weekly review is the product", async () => {
   assert.match(patterns, /inferCategory/);
 
   // The product line is kept, extended with the assignment boundary.
-  const digest = await source("src/components/WeeklyDigest.tsx");
-  assert.match(digest, /No score, no leaderboard/);
-  assert.match(digest, /No\s+assignments, no due dates, no badges/);
+  const review = await source("src/components/WeeklyReview.tsx");
+  assert.match(review, /No score, no leaderboard/);
+  assert.match(review, /No\s+assignments, no due dates, no badges/);
 
   // No assignment / due-date / badge controls anywhere in the capture,
   // feed, review, or invite surfaces.
   for (const [name, text] of [
     ["CaptureBar", captureBar],
     ["ItemsFeed", itemsFeed],
-    ["WeeklyDigest", digest],
+    ["WeeklyReview", review],
     ["MonthlyPatterns", await source("src/components/MonthlyPatterns.tsx")],
     ["InvitePanel", await source("src/components/InvitePanel.tsx")],
   ]) {
@@ -1239,8 +1238,8 @@ test("study enrolment is household-authoritative with personal participant ids",
   // Control arm never receives the insight layer (source-level guarantee).
   // The review surfaces render only when the study is inactive or the
   // household was assigned to the insight arm.
-  const digestSource = await source("src/components/WeeklyDigest.tsx");
-  assert.match(digestSource, /!studyActive \|\| studyArm === "insight"/);
+  const reviewSource = await source("src/components/WeeklyReview.tsx");
+  assert.match(reviewSource, /!studyActive \|\| studyArm === "insight"/);
 });
 ;
 
@@ -1308,15 +1307,14 @@ test("the quiet forecast projects recent rhythms without inventing deadlines", a
   ], now);
   assert.deepEqual(silent, []);
 
-  const [panel, board, readme] = await Promise.all([
-    source("src/components/QuietForecast.tsx"),
+  const [review, board, readme] = await Promise.all([
+    source("src/components/WeeklyReview.tsx"),
     source("src/components/Board.tsx"),
     source("README.md"),
   ]);
-  assert.match(panel, /Quiet forecast/);
-  assert.match(panel, /What may quietly land next/);
-  assert.match(panel, /Nothing is assigned, added, or sent/);
-  assert.match(board, /<QuietForecast items=\{forecastItems\} \/>/);
+  assert.match(review, /Nothing is assigned, added, or sent/);
+  assert.match(review, /What may surface next/);
+  assert.match(board, /<WeeklyReview/);
   assert.match(readme, /quiet forecast/);
 });
 

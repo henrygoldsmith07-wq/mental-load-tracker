@@ -3,6 +3,7 @@ import type { Database } from "./db";
 import { assert } from "./errors";
 import { recordEvent } from "./audit";
 import { requireMember } from "./membership";
+import { recordProductSignal } from "./signals";
 import { isResolutionScope } from "../attribution.mjs";
 
 /**
@@ -109,6 +110,12 @@ export function createItem(
       nonceInput ?? null,
       now,
     );
+  // Signal only that a capture happened — never what it said. The first
+  // capture of a household is what onboarding is judged on.
+  const prior = db
+    .prepare("SELECT COUNT(*) AS count FROM items WHERE household_id = ? AND id <> ?")
+    .get(householdId, id) as { count: number };
+  recordProductSignal(db, householdId, prior.count === 0 ? "first_capture" : "capture_created");
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(id) as ItemRow);
 }
 
@@ -138,6 +145,7 @@ export function setItemResolved(
       resolvedInput ? new Date().toISOString() : null,
       itemId,
     );
+  if (resolvedInput) recordProductSignal(db, item.household_id, "capture_resolved");
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 
@@ -169,6 +177,9 @@ export function setItemResolutionScope(
     scopeInput as string,
     itemId,
   );
+  // The single product question "is attribution used at all?" — recorded as a
+  // count, never as which answer was chosen.
+  recordProductSignal(db, item.household_id, "attribution_used");
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 

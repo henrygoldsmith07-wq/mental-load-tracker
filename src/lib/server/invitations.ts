@@ -3,6 +3,7 @@ import type { Database } from "./db";
 import { transaction } from "./db";
 import { assert } from "./errors";
 import { recordEvent } from "./audit";
+import { recordProductSignal } from "./signals";
 import {
   HOUSEHOLD_MAX_MEMBERS,
   countHouseholdMembers,
@@ -60,6 +61,7 @@ export function createInvitation(db: Database, userId: string, householdId: stri
       VALUES (?, ?, ?, ?, ?, ?)`)
       .run(id, householdId, userId, sha256(token), expiresAt, now.toISOString());
     recordEvent(db, householdId, "invite_created", userId, null, { invitation_id: id });
+    recordProductSignal(db, householdId, "partner_invited");
   });
   return { invitationId: id, token, expiresAt };
 }
@@ -126,6 +128,7 @@ export function acceptInvitation(
       recordEvent(db, invitation.household_id, "member_joined", userId, userId, {
         invitation_id: invitation.id,
       });
+      recordProductSignal(db, invitation.household_id, "partner_joined");
     }
     const consumed = db.prepare(`UPDATE household_invitations SET accepted_at = ?, accepted_by = ?
       WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL`)

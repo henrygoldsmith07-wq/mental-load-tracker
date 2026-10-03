@@ -1,0 +1,114 @@
+import { test as base, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+
+/**
+ * Shared helpers for the end-to-end suite.
+ *
+ * Two rules shape everything here:
+ *
+ *  - Wait on product state, never on time. Every helper ends by asserting
+ *    something the user can see, so a slow machine extends the wait instead of
+ *    turning into a flake.
+ *  - Each browser context gets its own `x-forwarded-for`. The backend limits
+ *    registration per client address; the whole suite runs from one machine,
+ *    so without this the seventh sign-up in a run looks like abuse and every
+ *    later test dies on "Too many attempts". Real users each have their own
+ *    address, so this is the honest simulation, not a bypass.
+ */
+
+let ipCounter = 0;
+
+function uniqueIp() {
+  ipCounter = (ipCounter % 200) + 2;
+  return `203.0.113.${ipCounter}`;
+}
+
+export const test = base.extend({
+  extraHTTPHeaders: async ({}, passHeaders) => {
+    await passHeaders({ "x-forwarded-for": uniqueIp() });
+  },
+});
+
+export { expect };
+
+export function randomEmail(label: string) {
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return `${slug}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
+}
+
+export async function isolatedContext(browser: Browser): Promise<BrowserContext> {
+  return browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": uniqueIp() } });
+}
+
+/** Fill and submit the auth form for a brand-new account. */
+export async function signUp(page: Page, address: string) {
+  await page
+    .getByRole("group", { name: "Choose sign in or create account" })
+    .getByRole("button", { name: "Create account" })
+    .click();
+  await page.getByLabel("Email").fill(address);
+  await page.getByLabel("Password").fill("correct-horse-battery-staple");
+  await page.getByRole("button", { name: "Create account", exact: true }).last().click();
+  await expect(page.getByLabel("Your name")).toBeVisible();
+}
+
+/**
+ * Create a fresh account from a page already holding the right URL.
+ *
+ * Never re-navigates: an invitation arrives as a `#invite=` fragment, and a
+ * bare `goto("/")` would discard it, silently turning "Join household" back
+ * into "Start".
+ */
+export async function createAccount(page: Page, address: string) {
+  await signUp(page, address);
+}
+
+/**
+ * Sign up and create a household, waiting on the board itself rather than the
+ * URL: the URL changes before the board has anything on it.
+ */
+export async function createOwner(page: Page, label: string) {
+  const address = randomEmail(label);
+  await page.goto("/");
+  await signUp(page, address);
+  await page.getByLabel("Your name").fill(label);
+  await page.getByRole("button", { name: "Create household" }).click();
+  await expect(page.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+  return address;
+}
+
+export async function signIn(page: Page, address: string) {
+  await page.goto("/");
+  await page.getByLabel("Email").fill(address);
+  await page.getByLabel("Password").fill("correct-horse-battery-staple");
+  await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
+  await expect(page.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+}
+
+/** Invitations live inside the household disclosure, deliberately secondary. */
+export async function openHouseholdSettings(page: Page) {
+  const disclosure = page.getByRole("button", { name: "Household and settings" });
+  if ((await disclosure.getAttribute("aria-expanded")) !== "true") {
+    await disclosure.click();
+  }
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+}
+
+export async function createInviteLink(page: Page) {
+  await openHouseholdSettings(page);
+  await page.getByTestId("invite-toggle").click();
+  await page.getByTestId("create-invite").click();
+  const link = await page.getByTestId("invite-link").inputValue();
+  expect(link).toMatch(/#invite=[a-f0-9]{64}/);
+  return link;
+}
+
+/** Capture one item and wait for it to appear in the shared record. */
+export async function capture(page: Page, text: string) {
+  await page.getByLabel("Add what you noticed this week").fill(text);
+  await page.getByRole("button", { name: "Log it" }).click();
+  await expect(page.getByText(text, { exact: true })).toBeVisible({ timeout: 20_000 });
+}
+
+export function testSuffix() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}

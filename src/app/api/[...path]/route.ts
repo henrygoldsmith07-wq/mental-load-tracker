@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDatabase } from "@/lib/server/db";
 import { BackendError } from "@/lib/server/errors";
 import { assertRateLimit, rateLimitKey, requestFingerprint } from "@/lib/server/rateLimit";
+import { recordProductSignal } from "@/lib/server/signals";
 import { apiRouteLabel, recordApiDiagnostic } from "@/lib/server/telemetry";
 import { listAuditEvents, listHouseholdHistory } from "@/lib/server/auditLog";
 import { SESSION_DAYS, authenticateSession, createSession, registerUser, revokeSession, verifyPassword } from "@/lib/server/auth";
@@ -303,6 +304,16 @@ async function dispatch(request: NextRequest, context: Context) {
     if (segments[2] === "audit" && method === "GET") return okay(listAuditEvents(db, user.id, householdId));
     if (segments[2] === "history" && method === "GET") return okay(listHouseholdHistory(db, user.id, householdId));
     if (segments[2] === "study" && method === "POST") return okay(enrollStudy(db, user.id, householdId));
+    // Privacy-safe product signals: the review layer says which product
+    // moment happened (weekly_review_opened, weekly_review_completed,
+    // forecast_viewed) and the server stores the name alone — no text, no
+    // counts, nothing the household wrote.
+    if (segments[2] === "signals" && method === "POST") {
+      const input = await body(request);
+      assertRateLimit(rateLimitKey("signal", user.id), 60, 60_000);
+      recordProductSignal(db, householdId, String(input.name ?? ""));
+      return okay(true);
+    }
     if (segments[2] === "items" && method === "GET") return okay(listItems(db, user.id, householdId));
     if (segments[2] === "items" && method === "POST") {
       const input = await body(request);

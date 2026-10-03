@@ -10,8 +10,10 @@
  *   1. "I have a clear picture of what my partner is carrying." (clarity)
  *   2. "Things we noticed actually got done."                   (follow-through)
  *
- * Everything stays on the device it was entered on — no sync, no analytics,
- * no accounts. Answers are exportable as text so a household can compare
+ * Everything stays on the device it was entered on — no sync of answers, no
+ * accounts. The product records only that a check-in opened or completed (see
+ * `src/lib/server/signals.ts`); the answers themselves never leave this
+ * device. Answers are exportable as text so a household can compare
  * across months themselves. Nothing here claims benefit; it only enables the
  * pre/post comparison.
  *

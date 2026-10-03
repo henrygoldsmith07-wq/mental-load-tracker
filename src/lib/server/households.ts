@@ -3,6 +3,7 @@ import type { Database } from "./db";
 import { transaction } from "./db";
 import { BackendError, assert } from "./errors";
 import { recordDeletionEvent, recordEvent } from "./audit";
+import { recordProductSignal } from "./signals";
 import {
   countHouseholdMembers,
   countMembershipsForUser,
@@ -62,6 +63,7 @@ export function createHousehold(
       VALUES (?, ?, 'owner', ?, ?, ?, ?)`)
       .run(householdId, userId, identity.displayName, identity.color, now, now);
     recordEvent(db, householdId, "household_created", userId, userId);
+    recordProductSignal(db, householdId, "household_created");
     return { householdId, householdName: "Our household", role: "owner" as const };
   });
 }
