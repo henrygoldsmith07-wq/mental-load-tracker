@@ -55,8 +55,10 @@ test("two partners coordinate one household while another stays blind to it", as
   ).toHaveAttribute("aria-pressed", "true");
 
   // Partner A sees the record and the memory check for what the partner
-  // marked done this week.
+  // marked done this week — inside the review, which is deliberately
+  // entered rather than open on the board.
   await pageA.reload();
+  await pageA.getByRole("button", { name: "Review this week" }).click();
   await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible({ timeout: 25_000 });
   await expect(
     pageA.getByText(/What do you think .* got done this week\? A few words/),
@@ -106,8 +108,10 @@ test("same-name partners still count as different people", async ({ browser }) =
   });
 
   // Even with one display name shared by both, the memory prompt names the
-  // person who marked it done and the two accounts stay distinct.
+  // person who marked it done and the two accounts stay distinct. The memory
+  // check lives inside the review, which is deliberately entered.
   await pageA.reload();
+  await pageA.getByRole("button", { name: "Review this week" }).click();
   await expect(pageA.getByTestId("invisible-work-memory")).toBeVisible({ timeout: 25_000 });
   await expect(pageA.getByText(/Before we show what Alex marked done/)).toBeVisible();
 

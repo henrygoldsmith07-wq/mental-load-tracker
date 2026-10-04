@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDatabase } from "@/lib/server/db";
 import { BackendError } from "@/lib/server/errors";
 import { assertRateLimit, rateLimitKey, requestFingerprint } from "@/lib/server/rateLimit";
-import { recordProductSignal } from "@/lib/server/signals";
+import { CLIENT_SIGNAL_NAMES, recordProductSignal } from "@/lib/server/signals";
+import { requireMember } from "@/lib/server/membership";
 import { apiRouteLabel, recordApiDiagnostic } from "@/lib/server/telemetry";
 import { listAuditEvents, listHouseholdHistory } from "@/lib/server/auditLog";
 import { SESSION_DAYS, authenticateSession, createSession, registerUser, revokeSession, verifyPassword } from "@/lib/server/auth";
@@ -304,14 +305,23 @@ async function dispatch(request: NextRequest, context: Context) {
     if (segments[2] === "audit" && method === "GET") return okay(listAuditEvents(db, user.id, householdId));
     if (segments[2] === "history" && method === "GET") return okay(listHouseholdHistory(db, user.id, householdId));
     if (segments[2] === "study" && method === "POST") return okay(enrollStudy(db, user.id, householdId));
-    // Privacy-safe product signals: the review layer says which product
-    // moment happened (weekly_review_opened, weekly_review_completed,
-    // forecast_viewed) and the server stores the name alone — no text, no
-    // counts, nothing the household wrote.
+    // Product signals from the review layer. Three properties here matter:
+    // membership is proven (not just the household id in the URL), the name
+    // is from the closed client-side subset (capture and membership events
+    // are written server-side and cannot be claimed over HTTP), and a write
+    // is idempotent per week for weekly events — retrying a lost request
+    // cannot inflate engagement. The name is content-free; a client cannot
+    // submit arbitrary text.
     if (segments[2] === "signals" && method === "POST") {
       const input = await body(request);
-      assertRateLimit(rateLimitKey("signal", user.id), 60, 60_000);
-      recordProductSignal(db, householdId, String(input.name ?? ""));
+      requireMember(db, householdId, user.id);
+      assertRateLimit(rateLimitKey("signal", user.id), 30, 60_000);
+      const name = String(input.name ?? "");
+      if (CLIENT_SIGNAL_NAMES.has(name)) {
+        recordProductSignal(db, { householdId, name, userId: user.id });
+      }
+      // Deliberately the same answer for accepted and ignored names: the
+      // endpoint is instrumentation, not an oracle for which names exist.
       return okay(true);
     }
     if (segments[2] === "items" && method === "GET") return okay(listItems(db, user.id, householdId));

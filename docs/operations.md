@@ -127,6 +127,32 @@ that endpoint.
 Watch disk space on the volume. WAL grows under sustained writes, and a full
 disk fails writes with a confusing error rather than a clear one.
 
+## Telemetry retention
+
+Product signals (`product_signals`) are pseudonymous and content-minimised —
+a fixed event name, a member seat (0 or 1 within one household), a week key
+and a timestamp, keyed to `household_id`. See `README.md` and
+`src/lib/server/signals.ts` for what they do and do not measure.
+
+They are retained on a simple schedule, and one call does the work:
+
+- **Raw rows: 90 days.** Long enough for D28 retention and a run of weeks.
+- **Then folded and pruned.** `foldAndPruneSignals()` copies the counts into
+  `product_signal_monthlies` — month, name, seat, and a count, with no
+  household identifier at all — and deletes the raw rows.
+- **Aggregates survive deletion on purpose.** Because monthlies cannot be
+  joined to a household, a household that deletes its data removes its raw
+  rows (the foreign key cascades) while its contribution to long-run trends
+  remains, unattributable. If that is not acceptable to an operator, the
+  `product_signal_monthlies` table is empty at a `DELETE FROM`.
+- **Study data stays separate.** Research export covers version and week
+  state (see `docs/eval-protocol.md`) and is not derived from these rows.
+
+Run the fold as an operator cron (e.g. `node -e "...foldAndPruneSignals..."`)
+or on a schedule of your choosing; it is idempotent, order-independent, and
+safe to run far more often than the retention window. An empty database is
+not an error.
+
 ## Security posture in production
 
 Set in `next.config.ts`, and applied to every route:
@@ -138,12 +164,22 @@ Set in `next.config.ts`, and applied to every route:
 - `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options: DENY`,
   `Permissions-Policy`, and cross-origin isolation headers.
 
-Known residual risk, not hidden: `script-src` still carries
-'unsafe-inline' because Next's App Router inlines hydration. It cannot be
-removed without per-request nonces and a different rendering path. What the
-policy still prevents is the ordinary case — an injected `<script>` tag with
-no nonce is blocked, and `script-src-attr 'none'` blocks inline event
-handlers outright. Do not weaken this policy without re-reading this section.
+Known residual risk, stated exactly: `script-src` carries `'unsafe-inline'`
+because Next's App Router inlines hydration data, and **that means an injected
+inline `<script>` element is permitted by this policy**. An earlier version of
+this document claimed such an element was blocked; that was wrong. The header
+is not the XSS defence — React's output encoding of household text is. What
+the policy does enforce is that external scripts are same-origin only
+(`'self'`), `connect-src 'self'` stops payloads exfiltrating to a third party,
+and `script-src-attr 'none'` blocks inline event handlers outright.
+
+A per-request nonce would close the inline-script gap, but it requires dynamic
+rendering (`node_modules/next/dist/docs/01-app/02-guides/content-security-policy.md`),
+and both `/` and `/board` are statically prerendered. Going dynamic to buy a
+nonce is not worth losing the static shell on the two most-loaded routes. If
+those routes ever become dynamic for other reasons, adopt a nonce via
+`proxy.ts` at the same time. Do not weaken this policy without re-reading this
+section.
 
 ## What is deliberately not implemented
 

@@ -21,10 +21,10 @@
 
 # production
 /build
-/data/*.db
-/data/*.db-shm
-/data/*.db-wal
-/data/backups/
+# Every runtime database artefact: the live store, WAL/shm sidecars, backup
+# directories (npm run backup), and the throwaway databases the E2E server and
+# gate scripts create under data/. Nothing here is ever committed.
+/data/
 
 # misc
 .DS_Store

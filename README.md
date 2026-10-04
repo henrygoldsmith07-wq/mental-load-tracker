@@ -56,6 +56,8 @@ The `noticed_data` volume persists the database. Put HTTPS in front of the servi
 
 This SQLite deployment intentionally supports one application instance. Multiple replicas cannot safely share a local SQLite volume; move the same service layer to PostgreSQL before horizontally scaling. Serverless deployments with ephemeral filesystems (including a default Vercel Functions deployment) are not a supported persistence target for this backend; use the Docker/self-hosted path or move the service layer to durable PostgreSQL first.
 
+**About the failing "Vercel" commit status:** this repository is connected to an account-level Vercel GitHub integration (`henry-4da4`) that posts a status on every commit. It reports "Deployment was blocked" because this project is deliberately not deployed to Vercel — the single-instance SQLite model above cannot work there. The red status is that integration declining an unsupported target, not a build failure; the authoritative gate is the GitHub Actions workflow in `.github/workflows/`. Disconnecting the Vercel integration for this repository (Vercel dashboard → Settings → Git) removes the status entirely and is the recommended cleanup — it lives in the Vercel account, so it cannot be fixed from this repository.
+
 Sessions are deliberately long-lived (30 days, `httpOnly` cookie, secret stored only as a SHA-256 digest) so a shared household board does not log both partners out mid-week. Sign-out revokes the current session row immediately; changing the session lifetime means editing `SESSION_DAYS` in `src/app/api/[...path]/route.ts` and re-reading the "Authorization boundary" section above.
 
 Legacy household-code claiming (`POST /api/households/claim-legacy`) is disabled unless `NOTICED_ENABLE_LEGACY_CLAIM=1` is set, and is limited to five attempts per account per hour plus ten attempts per candidate code per hour. Remove the variable once a migration window closes.
@@ -94,7 +96,15 @@ API failures and requests taking at least one second emit one structured JSON li
 
 ## Product signals
 
-To answer whether Noticed works as a product — do households come back, do both partners contribute, is the weekly review used, is attribution used at all — the server records a fixed set of product moments per household (`product_signals`, migration 005): a name from a closed list and a timestamp. There is no user id, no capture text, and no free-text column of any kind, so a signal row cannot become a side channel for household content. The check-in answers themselves stay on the device that entered them; only the fact that a review opened or completed is counted.
+To answer whether Noticed works as a product — do households come back, do both partners contribute, is the weekly review used, is attribution used at all — the server keeps `product_signals` (migrations 005–006): an event name from a closed set, a timestamp, and a member seat (0 or 1) derived server-side from the household's membership order.
+
+These rows are **pseudonymous and content-minimised**, not anonymous: each row keys on `household_id`, which joins to the households table, so the rows are traceable back to a household by someone with database access. What they never contain is capture text, names, emails, or any free-text column — the schema has no column that could hold content. The member seat carries no account detail and is meaningless outside its household; its one purpose is letting "did both people use it?" be answered from evidence rather than inferred from timing.
+
+Weekly review events are idempotent per household, seat and week, so retries and re-renders cannot inflate engagement. Signal rows older than 90 days are folded into `product_signal_monthlies` — month-scoped counts with no household identifier — and pruned, so long-run trends survive household deletion precisely because aggregates can no longer be joined to one. The optional check-in answers never leave the device that entered them; only the fact that a check-in was submitted is counted.
+
+What the signal table deliberately cannot answer — who the partner is, what anything said, whether a partner merely read the board, whether two seats are two people — is listed in `src/lib/server/productMetrics.ts` alongside every metric definition. Those questions are not approximated.
+
+Every metric has a stated denominator in that same file: onboarding completion, partner-join conversion, household activation, first capture, first partner capture, both-member activation, D7/D14/D28 retention, weekly review engagement and completion, attribution adoption, and repeat capture usage.
 
 ## Migrating existing Supabase data
 

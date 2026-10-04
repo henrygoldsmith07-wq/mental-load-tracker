@@ -10,18 +10,34 @@ import type { NextConfig } from "next";
  * fonts from a CDN and no images from a remote origin. Everything it loads
  * comes from its own origin.
  *
- * Two known gaps, stated plainly rather than hidden:
+ * THE RESIDUAL RISK, STATED EXACTLY. `script-src` carries 'unsafe-inline'
+ * because Next's App Router inlines hydration and route data. This is a real
+ * gap and an earlier version of this file claimed otherwise. With
+ * 'unsafe-inline' present, an injected inline `<script>` element IS permitted
+ * by this policy — the header is not the defence against that, and nothing
+ * here should be read as if it were. What the policy does still hold:
  *
- *   1. script-src carries 'unsafe-inline' because Next's App Router inlines
- *      hydration and route data. It cannot be removed without per-request
- *      nonces, which changes the rendering pipeline. It does not by itself
- *      permit injected script: without a nonce or 'unsafe-hashes', an
- *      injected <script> tag is still blocked, and script-src-attr 'none'
- *      blocks inline event handlers outright.
+ *   - external scripts are same-origin only (`'self'`), so a compromised page
+ *     cannot load code from a third-party origin, and `connect-src 'self'`
+ *     stops a payload exfiltrating captures to anywhere else;
+ *   - `script-src-attr 'none'` blocks inline event handlers outright, so the
+ *     `<img onerror=...>` form of injection is closed;
+ *   - `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`.
  *
- *   2. style-src needs 'unsafe-inline' because React sets inline style
- *      attributes (the member colour dots). That is styling only and permits
- *      no script execution.
+ * The XSS defence that actually matters is therefore the output encoding React
+ * does on household text, not this header. The header raises the cost of a
+ * successful injection and bounds its blast radius.
+ *
+ * Why not fix it with nonces: a per-request nonce requires dynamic rendering
+ * (next/dist/docs/01-app/02-guides/content-security-policy.md), and both `/`
+ * and `/board` are statically prerendered — see the build's route table. Going
+ * dynamic to buy a nonce would trade a static, cacheable shell for a
+ * per-request render on the product's two most-loaded routes. That trade is
+ * not made here. If a future change forces these routes dynamic anyway,
+ * adopting a nonce through `proxy.ts` becomes the obvious next step.
+ *
+ * `style-src 'unsafe-inline'` covers React's inline `style` attributes (the
+ * member colour dots). Styling only; no script execution.
  */
 const isProduction = process.env.NODE_ENV === "production";
 

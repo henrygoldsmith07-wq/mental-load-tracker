@@ -24,15 +24,22 @@ function fail(message) {
 /**
  * Tables the running product reads on every request. A backup missing any of
  * these is not a backup of Noticed, even if the file opens cleanly.
+ *
+ * Names match the CURRENT schema (migration 001 onward). An earlier version of
+ * this list asked for `invitations` and `audit_events` — names from a
+ * pre-Supabase schema — so the verifier failed on every healthy backup while
+ * the operations docs claimed backups were verified. That is exactly the kind
+ * of claim this script exists to keep honest.
  */
 const REQUIRED_TABLES = [
   "users",
   "households",
   "household_memberships",
+  "household_invitations",
   "items",
   "sessions",
-  "invitations",
-  "audit_events",
+  "household_audit_events",
+  "product_signals",
 ];
 
 const path = process.argv[2] ?? process.env.NOTICED_BACKUP_PATH;

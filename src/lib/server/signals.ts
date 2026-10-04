@@ -2,17 +2,44 @@ import { randomUUID } from "node:crypto";
 import type { Database } from "./db";
 
 /**
- * Product signals, deliberately anonymous.
+ * Product signals: content-minimised, household-scoped, pseudonymous.
  *
- * These exist to answer whether Noticed works: do households come back, do
- * both partners contribute, is the weekly review used, is the attribution
- * field ignored. Those are COUNTS questions. Nothing here records capture
- * text, names, emails or any content — a signal row is three fields (which
- * household, which moment, when) and the database schema has no column that
- * could hold anything else.
+ * Precise about what these rows are, because the earlier description was not:
+ * every row keys on `household_id`, which joins to the households table, so
+ * these rows are NOT anonymous. They are pseudonymous (an id, not a person)
+ * and content-minimised (a fixed event name and a timestamp — never capture
+ * text, names, emails or free-form metadata).
  *
- * The name set is fixed (see migration 005's CHECK): a code path cannot write
- * a free-form string even by accident.
+ * EVENT SEMANTICS. Every name below means one human action, not a render:
+ *
+ *   household_created        a person completed creating a household
+ *   partner_invited          the owner generated a fresh invitation link
+ *   partner_joined           a second person accepted an invitation and became
+ *                            a member (one per membership)
+ *   first_capture            the first capture a household ever created
+ *   capture_created          a capture was saved server-side (the first one is
+ *                            recorded as first_capture only)
+ *   capture_resolved         a capture was marked done
+ *   attribution_used         the optional "who actually did it" was answered
+ *   weekly_review_opened     a person deliberately started the weekly review
+ *                            from its entry point — NOT the review card
+ *                            rendering because someone opened the board.
+ *                            Idempotent per household, seat and week
+ *   weekly_review_completed  a person reached the end of that review and
+ *                            closed it deliberately — NOT a check-in answer.
+ *                            Idempotent per household, seat and week
+ *   weekly_check_in_answered the separate optional check-in was submitted.
+ *                            Its own event: the review flow does not depend on
+ *                            it and it must not stand in for "completed".
+ *
+ * WHAT THESE ROWS DELIBERATELY CANNOT ANSWER is documented in
+ * `src/lib/server/productMetrics.ts` alongside every metric definition.
+ *
+ * The name set is closed at three levels: this module's set, the database
+ * CHECK constraint (migration 006), and the client endpoint's allowlist. The
+ * client may record ONLY events it can honestly observe (the weekly ones);
+ * capture and membership events are written server-side inside the actions
+ * themselves and are never accepted over HTTP.
  */
 
 export type ProductSignalName =
@@ -25,7 +52,17 @@ export type ProductSignalName =
   | "attribution_used"
   | "weekly_review_opened"
   | "weekly_review_completed"
-  | "forecast_viewed";
+  | "weekly_check_in_answered";
+
+/**
+ * The subset the client endpoint accepts. Everything else is server-side only:
+ * a client cannot claim it captured something or that a partner joined.
+ */
+export const CLIENT_SIGNAL_NAMES: ReadonlySet<string> = new Set([
+  "weekly_review_opened",
+  "weekly_review_completed",
+  "weekly_check_in_answered",
+]);
 
 const SIGNAL_NAMES = new Set<string>([
   "household_created",
@@ -37,92 +74,171 @@ const SIGNAL_NAMES = new Set<string>([
   "attribution_used",
   "weekly_review_opened",
   "weekly_review_completed",
-  "forecast_viewed",
+  "weekly_check_in_answered",
 ]);
 
+/** Raw signal rows older than this are folded into monthlies and pruned. */
+export const SIGNAL_RETENTION_DAYS = 90;
+
 /**
- * Record one product moment for a household.
- *
- * Never throws: a signal is never worth failing a user's write over. An
- * unknown name is dropped rather than stored, so the CHECK constraint cannot
- * reject a write and take the user's action down with it.
+ * The Sunday-starting week key for a moment. Stored only on weekly events so
+ * the uniqueness index can enforce one row per week.
  */
-export function recordProductSignal(
+export function weekKeyOf(now: Date): string {
+  const date = new Date(now);
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - date.getDay());
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * Which of the household's two seats a user occupies: the creator is seat 0,
+ * the partner is seat 1. Derived from membership order on the server and
+ * never accepted from the client.
+ *
+ * This is a pseudonymous member dimension scoped entirely to one household:
+ * no name, no email, no account id is stored, and a seat number is
+ * meaningless outside its household. Its one purpose is letting "did both
+ * people use it?" be answered from evidence. A user who is not a member has
+ * no seat and no signal is recorded.
+ */
+export function memberSeatFor(
   db: Database,
-  householdId: string | null | undefined,
-  name: ProductSignalName | string,
-  now = new Date(),
-) {
-  if (!householdId || !SIGNAL_NAMES.has(name)) return;
+  householdId: string,
+  userId: string | null | undefined,
+): number | null {
+  if (!userId) return null;
   try {
-    db.prepare(
-      "INSERT INTO product_signals (id, household_id, name, created_at) VALUES (?, ?, ?, ?)",
-    ).run(randomUUID(), householdId, name, now.toISOString());
+    const rows = db
+      .prepare(
+        "SELECT user_id FROM household_memberships WHERE household_id = ? ORDER BY created_at, user_id",
+      )
+      .all(householdId) as Array<{ user_id: string }>;
+    const index = rows.findIndex((row) => row.user_id === userId);
+    return index === 0 || index === 1 ? index : null;
   } catch {
-    // Instrumentation must never break the product. A missing table (an
-    // operator who skipped the migration) or a foreign-key miss on a deleted
-    // household is not a reason to fail the write that triggered this.
+    return null;
   }
 }
 
 /**
- * Retention windows, answering "did households survive onboarding?".
+ * Record one product moment.
  *
- * A household is "retained" at N weeks when it produced at least one signal
- * in the window [N weeks, N+1 weeks) after it was created. Both members need
- * not be active for retention — that is what `partnersContributing` measures
- * separately — so the two questions stay distinct.
+ * Never throws: instrumentation must never fail a user's action. An unknown
+ * name is dropped rather than stored. For weekly events the unique index
+ * (household, seat, name, week) makes repeat firing a no-op, so a remount, a
+ * hydration pass or a retried request cannot inflate engagement — the row
+ * either already exists for that week or it is written exactly once.
  */
-export function householdRetention(db: Database, weeks: 1 | 2 | 4) {
-  const row = db
-    .prepare(
-      `WITH created AS (
-         SELECT household_id, MIN(created_at) AS born
-         FROM product_signals WHERE name = 'household_created'
-         GROUP BY household_id
-       )
-       SELECT COUNT(DISTINCT s.household_id) AS retained
-       FROM product_signals s JOIN created c ON c.household_id = s.household_id
-       WHERE s.created_at >= datetime(c.born, ?)
-         AND s.created_at < datetime(c.born, ?)`,
-    )
-    .get(`+${weeks * 7} days`, `+${(weeks + 1) * 7} days`) as { retained: number } | undefined;
-  return row?.retained ?? 0;
+export function recordProductSignal(
+  db: Database,
+  input: {
+    householdId: string | null | undefined;
+    name: ProductSignalName | string;
+    userId?: string | null;
+    now?: Date;
+  },
+) {
+  const householdId = input.householdId;
+  const name = input.name;
+  if (!householdId || !SIGNAL_NAMES.has(name)) return;
+
+  const now = input.now ?? new Date();
+  const seat = memberSeatFor(db, householdId, input.userId);
+  // Every event in this schema was caused by a household member. If the actor
+  // is not one of the household's two seats, the row would be meaningless —
+  // and a null seat would also escape the weekly uniqueness index, letting a
+  // non-member spam fabricated engagement. Drop it.
+  if (seat === null) return;
+  const weekKey = weekKeyOf(now);
+
+  try {
+    db.prepare(
+      `INSERT INTO product_signals (id, household_id, name, member_seat, week_key, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(randomUUID(), householdId, name, seat, weekKey, now.toISOString());
+  } catch {
+    // Two acceptable outcomes share this branch: the weekly uniqueness index
+    // rejecting a duplicate (the signal is already recorded — the correct
+    // state), and an instrumentation failure on a missing table or a deleted
+    // household. Neither may reach the user's action.
+  }
 }
 
 /**
- * Households where more than one person captured or attributed — the
- * product's core question: is this actually shared?
+ * Retention: fold raw rows into month-scoped counts, then delete them.
  *
- * Counted from capture_created/attribution signals only; the signals carry no
- * user id, so "contributing" here means the household recorded activity from
- * more than one session pattern is not knowable — and deliberately so. The
- * honest version of this question lives in the household's own data (who
- * captured what), which the insight layer already answers with the wording
- * rules in AGENTS.md. This function counts households that CAME BACK and
- * recorded activity after the first day, which is measurable without identity.
+ * Raw events are useful for about a quarter — long enough to answer D28
+ * retention and see a run of weeks. What must survive longer are trends, and
+ * `product_signal_monthlies` holds exactly that: counts by month, name and
+ * seat, with no household_id and no member identifier, so a surviving
+ * aggregate cannot be attributed to a household that later deleted its data.
+ *
+ * Rows belonging to a household that still exists are kept within the
+ * retention window; deleting a household cascades its raw rows away
+ * regardless (the FK does that), and the rollups it already contributed to
+ * stay for the reason above — they no longer name it.
+ *
+ * @returns {{folded: number, pruned: number}} for tests and operator logs
  */
-export function sustainedEngagement(db: Database) {
-  const row = db
-    .prepare(
-      `WITH created AS (
-         SELECT household_id, MIN(created_at) AS born
-         FROM product_signals WHERE name = 'household_created'
-         GROUP BY household_id
-       )
-       SELECT COUNT(DISTINCT s.household_id) AS engaged
-       FROM product_signals s JOIN created c ON c.household_id = s.household_id
-       WHERE s.created_at >= datetime(c.born, '+1 day')`,
-    )
-    .get() as { engaged: number } | undefined;
-  return row?.engaged ?? 0;
+export function foldAndPruneSignals(
+  db: Database,
+  now = new Date(),
+): { folded: number; pruned: number } {
+  const cutoff = new Date(now.getTime() - SIGNAL_RETENTION_DAYS * 86_400_000).toISOString();
+  try {
+    const stale = db
+      .prepare(
+        "SELECT id, name, member_seat, created_at FROM product_signals WHERE created_at < ?",
+      )
+      .all(cutoff) as Array<{ id: string; name: string; member_seat: number | null; created_at: string }>;
+    if (stale.length === 0) return { folded: 0, pruned: 0 };
+
+    const fold = db.prepare(
+      `INSERT INTO product_signal_monthlies (month, name, member_seat, events)
+       VALUES (?, ?, ?, 1)
+       ON CONFLICT(month, name, member_seat) DO UPDATE SET events = events + 1`,
+    );
+    const prune = db.prepare("DELETE FROM product_signals WHERE id = ?");
+
+    let folded = 0;
+    for (const row of stale) {
+      fold.run(row.created_at.slice(0, 7), row.name, row.member_seat);
+      prune.run(row.id);
+      folded += 1;
+    }
+    return { folded, pruned: folded };
+  } catch {
+    // Retention is opportunistic housekeeping. A missing table or a locked
+    // database just means it runs next time.
+    return { folded: 0, pruned: 0 };
+  }
+}
+
+/** Month-scoped rollups survive deletion; this is the operator's view of them. */
+export function signalMonthlies(db: Database) {
+  try {
+    return db
+      .prepare(
+        "SELECT month, name, member_seat, events FROM product_signal_monthlies ORDER BY month, name, member_seat",
+      )
+      .all() as Array<{ month: string; name: string; member_seat: number | null; events: number }>;
+  } catch {
+    return [];
+  }
 }
 
 /** How many households used each signal at all. One row per name. */
 export function signalCounts(db: Database) {
-  return db
-    .prepare(
-      "SELECT name, COUNT(*) AS count, COUNT(DISTINCT household_id) AS households FROM product_signals GROUP BY name ORDER BY name",
-    )
-    .all() as Array<{ name: string; count: number; households: number }>;
+  try {
+    return db
+      .prepare(
+        "SELECT name, COUNT(*) AS count, COUNT(DISTINCT household_id) AS households FROM product_signals GROUP BY name ORDER BY name",
+      )
+      .all() as Array<{ name: string; count: number; households: number }>;
+  } catch {
+    return [];
+  }
 }

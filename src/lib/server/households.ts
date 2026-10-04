@@ -63,7 +63,7 @@ export function createHousehold(
       VALUES (?, ?, 'owner', ?, ?, ?, ?)`)
       .run(householdId, userId, identity.displayName, identity.color, now, now);
     recordEvent(db, householdId, "household_created", userId, userId);
-    recordProductSignal(db, householdId, "household_created");
+    recordProductSignal(db, { householdId, name: "household_created", userId });
     return { householdId, householdName: "Our household", role: "owner" as const };
   });
 }

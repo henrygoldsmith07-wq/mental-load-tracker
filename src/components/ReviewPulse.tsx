@@ -74,10 +74,11 @@ export default function ReviewPulse({
       setDismissed(true);
       setRecords([]);
     }
-    // A count of reviews opened — never what the household answered.
-    recordReviewSignal(householdId, "weekly_review_opened");
+    // Deliberately NO signal here. Mounting is not engagement: this component
+    // renders whenever the board does. "Weekly review opened" is recorded at
+    // the review's own entry control instead (see WeeklyReview).
     setReady(true);
-  }, [householdId, storageKey]);
+  }, [storageKey]);
 
   const ask = useMemo(
     () => ready && !dismissed && needsPulse(records),
@@ -222,8 +223,10 @@ export default function ReviewPulse({
                     storageKey,
                   );
                   setRecords(next as PulseRecords);
-                  // A count of completed reviews — never the answers given.
-                  recordReviewSignal(householdId, "weekly_review_completed");
+                  // The optional check-in has its own event: submitting it is
+                  // not "the weekly review was completed" and must not stand
+                  // in for that. Never the answers themselves.
+                  recordReviewSignal(householdId, "weekly_check_in_answered");
                 } catch {
                   // Unreachable while the button is gated on bothAnswered.
                 }

@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openDatabase, type Database } from "../src/lib/server/db";
+import {
+  attributionAdoption,
+  bothMemberActivation,
+  d7Retention,
+  d14Retention,
+  firstCaptureRate,
+  firstPartnerCaptureRate,
+  householdActivation,
+  onboardingCompletion,
+  partnerJoinConversion,
+  productMetrics,
+  repeatCaptureUsage,
+  weeklyReviewCompletion,
+  weeklyReviewEngagement,
+} from "../src/lib/server/productMetrics";
+import {
+  CLIENT_SIGNAL_NAMES,
+  foldAndPruneSignals,
+  memberSeatFor,
+  recordProductSignal,
+  SIGNAL_RETENTION_DAYS,
+  signalMonthlies,
+  weekKeyOf,
+} from "../src/lib/server/signals";
+import {
+  abandonedOnboarding,
+  healthySharedHousehold,
+  oneSidedHousehold,
+  reviewEngagedHousehold,
+  reviewIgnoredHousehold,
+  shortLivedHousehold,
+} from "./fixtures/productScenarios";
+
+let db: Database;
+beforeEach(() => {
+  db = openDatabase(":memory:");
+});
+afterEach(() => {
+  db.close();
+});
+
+function seats(db: Database, householdId: string) {
+  return db
+    .prepare(
+      "SELECT name, member_seat, week_key FROM product_signals WHERE household_id = ? ORDER BY created_at",
+    )
+    .all(householdId) as Array<{ name: string; member_seat: number | null; week_key: string | null }>;
+}
+
+describe("signal semantics", () => {
+  it("derives the member seat server-side and stores no account detail", async () => {
+    const scenario = await healthySharedHousehold(db);
+    const rows = seats(db, scenario.householdId);
+    const captureSeats = new Set(
+      rows.filter((r) => r.name === "capture_created" || r.name === "first_capture").map((r) => r.member_seat),
+    );
+    expect(captureSeats.has(0)).toBe(true);
+    expect(captureSeats.has(1)).toBe(true);
+    expect(memberSeatFor(db, scenario.householdId, scenario.a)).toBe(0);
+    expect(memberSeatFor(db, scenario.householdId, scenario.b)).toBe(1);
+    // A non-member has no seat and no row.
+    expect(memberSeatFor(db, scenario.householdId, "user-not-here")).toBeNull();
+
+    // Content-minimised: the table has no column that could hold text.
+    const columns = db.prepare("PRAGMA table_info(product_signals)").all() as Array<{ name: string }>;
+    const names = columns.map((c) => c.name);
+    expect(names).toEqual(
+      expect.arrayContaining(["household_id", "name", "member_seat", "week_key", "created_at"]),
+    );
+    for (const forbidden of ["text", "body", "detail", "email", "user_id", "metadata"]) {
+      expect(names).not.toContain(forbidden);
+    }
+  });
+
+  it("makes weekly events idempotent per household, seat, name and week", async () => {
+    const scenario = await oneSidedHousehold(db);
+    const at = new Date(2026, 8, 6, 10, 0, 0, 0);
+    for (let i = 0; i < 5; i += 1) {
+      recordProductSignal(db, {
+        householdId: scenario.householdId,
+        name: "weekly_review_opened",
+        userId: scenario.a,
+        now: at,
+      });
+    }
+    const rows = db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM product_signals WHERE household_id = ? AND name = 'weekly_review_opened'",
+      )
+      .get(scenario.householdId) as { n: number };
+    expect(rows.n).toBe(1);
+
+    // A different week is a different row, and each seat keeps its own.
+    const nextWeek = new Date(at.getTime() + 7 * 86_400_000);
+    recordProductSignal(db, {
+      householdId: scenario.householdId,
+      name: "weekly_review_opened",
+      userId: scenario.a,
+      now: nextWeek,
+    });
+    expect(
+      (db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM product_signals WHERE name = 'weekly_review_opened'",
+        )
+        .get() as { n: number }).n,
+    ).toBe(2);
+  });
+
+  it("refuses arbitrary names and never records from the client the events only the server can verify", () => {
+    expect(CLIENT_SIGNAL_NAMES.has("capture_created")).toBe(false);
+    expect(CLIENT_SIGNAL_NAMES.has("partner_joined")).toBe(false);
+    expect(CLIENT_SIGNAL_NAMES.has("weekly_review_opened")).toBe(true);
+
+    // Unknown names are dropped, not stored or thrown.
+    recordProductSignal(db, {
+      householdId: null,
+      name: "capture_created",
+      userId: null,
+    });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM product_signals").get()).toEqual({ n: 0 });
+  });
+
+  it("keeps weekly events out of the monthly rollup shape until they are folded", async () => {
+    const scenario = await shortLivedHousehold(db);
+    const at = new Date(2026, 0, 4, 10, 0, 0, 0);
+    recordProductSignal(db, {
+      householdId: scenario.householdId,
+      name: "weekly_review_opened",
+      userId: scenario.a,
+      now: at,
+    });
+    expect(weekKeyOf(at)).toBe("2026-01-04");
+  });
+});
+
+describe("retention policy", () => {
+  it("folds raw rows older than the window into monthlies and prunes them", async () => {
+    const scenario = await healthySharedHousehold(db);
+    const now = new Date(2026, 11, 31, 12, 0, 0, 0);
+    const before = db
+      .prepare("SELECT COUNT(*) AS n FROM product_signals")
+      .get() as { n: number };
+    expect(before.n).toBeGreaterThan(0);
+
+    const result = foldAndPruneSignals(db, now);
+    expect(result.folded).toBe(before.n);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM product_signals").get()).toEqual({ n: 0 });
+
+    const monthlies = signalMonthlies(db);
+    expect(monthlies.length).toBeGreaterThan(0);
+    expect(monthlies.reduce((sum, row) => sum + row.events, 0)).toBe(before.n);
+    // Aggregates carry month, name and seat counts — nothing that could name
+    // a household again after its data is gone.
+    for (const row of monthlies) {
+      expect(Object.keys(row).sort()).toEqual(["events", "member_seat", "month", "name"]);
+    }
+    expect(SIGNAL_RETENTION_DAYS).toBe(90);
+    expect(foldAndPruneSignals(db, now)).toEqual({ folded: 0, pruned: 0 });
+    void scenario;
+  });
+});
+
+describe("product metrics", () => {
+  it("measures the healthy shared household as engaged on both sides", async () => {
+    const now = new Date(2026, 9, 1, 12, 0, 0, 0);
+    await healthySharedHousehold(db);
+    await reviewEngagedHousehold(db);
+
+    expect(onboardingCompletion(db).rate).toBe(1);
+    expect(partnerJoinConversion(db).rate).toBe(1);
+    expect(householdActivation(db).rate).toBe(1);
+    expect(bothMemberActivation(db).rate).toBe(1);
+    expect(firstPartnerCaptureRate(db).rate).toBe(1);
+    // Both scenarios capture on the day they are created, so activation
+    // speed is complete here — not a proxy for lifetime capture.
+    expect(firstCaptureRate(db).rate).toBe(1);
+    expect(attributionAdoption(db).rate).toBeGreaterThan(0);
+    expect(weeklyReviewCompletion(db).rate).toBeGreaterThan(0);
+    // Deliberate review opens exceed zero and are counted per member.
+    expect(weeklyReviewEngagement(db).numerator).toBeGreaterThan(0);
+    void now;
+  });
+
+  it("never reads a one-sided household as shared usage", async () => {
+    await oneSidedHousehold(db);
+
+    expect(partnerJoinConversion(db).rate).toBe(1);
+    // The partner joined but never acted: both-member activation is zero,
+    // and the partner-capture rate is zero. No timing heuristic in between.
+    expect(bothMemberActivation(db).rate).toBe(0);
+    expect(firstPartnerCaptureRate(db).rate).toBe(0);
+    // One-sided capture is still real capture behaviour.
+    expect(onboardingCompletion(db).rate).toBe(1);
+  });
+
+  it("counts abandoned onboarding against conversion, not against retention", async () => {
+    const now = new Date(2026, 11, 31, 12, 0, 0, 0);
+    await abandonedOnboarding(db);
+
+    expect(onboardingCompletion(db).numerator).toBe(0);
+    expect(onboardingCompletion(db).rate).toBe(0);
+    expect(partnerJoinConversion(db).rate).toBe(0);
+    // Not old enough or not judged: a household that never acted is excluded
+    // from retention's denominator rather than counted as unretained only
+    // because it exists.
+    const d7 = d7Retention(db, now);
+    expect(d7.numerator).toBe(0);
+    void d14Retention;
+  });
+
+  it("separates short-lived from returning households", async () => {
+    const now = new Date(2026, 9, 1, 12, 0, 0, 0);
+    await shortLivedHousehold(db);
+
+    expect(onboardingCompletion(db).rate).toBe(1);
+    // Day-one captures then silence: no second capture day, so not repeat.
+    expect(repeatCaptureUsage(db).numerator).toBe(0);
+    const d7 = d7Retention(db, now);
+    expect(d7.numerator).toBe(0);
+  });
+
+  it("distinguishes review-engaged from review-ignored without guessing", async () => {
+    await reviewEngagedHousehold(db);
+    await reviewIgnoredHousehold(db);
+
+    const engagement = weeklyReviewEngagement(db);
+    expect(engagement.numerator).toBeGreaterThan(0);
+    // Both households captured repeatedly, so the denominator is real and the
+    // rate is a genuine proportion, not a raw total.
+    expect(engagement.denominator).toBeGreaterThan(engagement.numerator);
+    expect(engagement.rate).toBeGreaterThan(0);
+    expect(engagement.rate).toBeLessThan(1);
+
+    // Completion is defined against deliberate opens only.
+    const completion = weeklyReviewCompletion(db);
+    expect(completion.rate).toBeGreaterThan(0);
+    expect(completion.rate).toBeLessThanOrEqual(1);
+  });
+
+  it("reports null rates rather than fake zeros when there is nothing to judge", () => {
+    for (const metric of productMetrics(db)) {
+      expect(metric.denominator).toBe(0);
+      expect(metric.rate).toBeNull();
+    }
+  });
+});

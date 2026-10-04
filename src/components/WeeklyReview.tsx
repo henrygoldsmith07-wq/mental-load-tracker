@@ -6,6 +6,7 @@ import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import LoadKinds from "@/components/LoadKinds";
 import MonthlyPatterns from "@/components/MonthlyPatterns";
 import ReviewPulse, { type AwarenessQuiz } from "@/components/ReviewPulse";
+import { recordReviewSignal } from "@/lib/signals";
 import type { Item } from "@/lib/types";
 import {
   buildMonthlyReview,
@@ -116,6 +117,23 @@ export default function WeeklyReview({
     onPulsePendingChange?.(pending);
   };
 
+  // Intentional engagement, not a mount. The review is entered by pressing
+  // "Review this week" and left by reaching its end, so those two signals
+  // mean a person did something — a remount, hydration, or scrolling past the
+  // card records nothing. Both are idempotent per week on the server, so a
+  // double click or a retried request cannot inflate engagement.
+  const [reviewEntered, setReviewEntered] = useState(false);
+
+  function startReview() {
+    setReviewEntered(true);
+    recordReviewSignal(householdId, "weekly_review_opened");
+  }
+
+  function finishReview() {
+    setReviewEntered(false);
+    recordReviewSignal(householdId, "weekly_review_completed");
+  }
+
   if (!happened.hasData) {
     return (
       <section
@@ -146,6 +164,25 @@ export default function WeeklyReview({
         <span className="pill">{weekOfLabel()}</span>
       </div>
 
+      {!reviewEntered ? (
+        /* The entry point. Collapsed by default so the board stays the daily
+           surface and the review reads as something you sit down with — which
+           is also what makes "opened" mean a person chose to. */
+        <div className="flex flex-col gap-3">
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            {happened.headline}
+          </p>
+          <button
+            type="button"
+            onClick={startReview}
+            className="min-h-11 self-start rounded-md bg-zinc-900 px-4 text-sm font-semibold text-white transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 dark:focus-visible:outline-zinc-100"
+          >
+            Review this week
+          </button>
+        </div>
+      ) : (
+        <>
+      
       <div className="flex flex-col gap-2">
         <StepHeading number={1}>What happened</StepHeading>
         <p className="text-sm leading-6 text-zinc-700 dark:text-zinc-300">{happened.headline}</p>
@@ -255,10 +292,23 @@ export default function WeeklyReview({
         </Disclosure>
       )}
 
-      <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        No score, no leaderboard — just what showed up this week. No
-        assignments, no due dates, no badges.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          No score, no leaderboard — just what showed up this week. No
+          assignments, no due dates, no badges.
+        </p>
+        {/* The review's clear end. Reaching it is what "completed" means —
+            not a check-in answer, not scrolling past. */}
+        <button
+          type="button"
+          onClick={finishReview}
+          className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:focus-visible:outline-zinc-100"
+        >
+          Done with this week
+        </button>
+      </div>
+        </>
+      )}
     </section>
   );
 }

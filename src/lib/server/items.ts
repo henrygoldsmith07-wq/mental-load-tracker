@@ -115,7 +115,11 @@ export function createItem(
   const prior = db
     .prepare("SELECT COUNT(*) AS count FROM items WHERE household_id = ? AND id <> ?")
     .get(householdId, id) as { count: number };
-  recordProductSignal(db, householdId, prior.count === 0 ? "first_capture" : "capture_created");
+  recordProductSignal(db, {
+    householdId,
+    name: prior.count === 0 ? "first_capture" : "capture_created",
+    userId,
+  });
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(id) as ItemRow);
 }
 
@@ -145,7 +149,13 @@ export function setItemResolved(
       resolvedInput ? new Date().toISOString() : null,
       itemId,
     );
-  if (resolvedInput) recordProductSignal(db, item.household_id, "capture_resolved");
+  if (resolvedInput) {
+    recordProductSignal(db, {
+      householdId: item.household_id,
+      name: "capture_resolved",
+      userId,
+    });
+  }
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 
@@ -178,8 +188,12 @@ export function setItemResolutionScope(
     itemId,
   );
   // The single product question "is attribution used at all?" — recorded as a
-  // count, never as which answer was chosen.
-  recordProductSignal(db, item.household_id, "attribution_used");
+  // count with the acting seat, never as which answer was chosen.
+  recordProductSignal(db, {
+    householdId: item.household_id,
+    name: "attribution_used",
+    userId,
+  });
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 

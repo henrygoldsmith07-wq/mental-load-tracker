@@ -165,3 +165,29 @@ test("a full two-person session keeps attribution optional and non-interrupting"
   await contextA.close();
   await contextB.close();
 });
+
+test("production security headers match the documented policy", async ({ request }) => {
+  // The response itself is the contract: these assertions would fail if a
+  // header were renamed, dropped, or weakened — including the one documented
+  // residual risk, which is asserted rather than assumed.
+  const response = await request.get("/");
+  const headers = response.headers();
+
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["x-frame-options"]).toBe("DENY");
+  expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(headers["cross-origin-opener-policy"]).toBe("same-origin");
+  expect(headers["cross-origin-resource-policy"]).toBe("same-origin");
+
+  const csp = headers["content-security-policy"] ?? "";
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("script-src 'self' 'unsafe-inline'");
+  expect(csp).toContain("script-src-attr 'none'");
+  expect(csp).toContain("connect-src 'self'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("base-uri 'self'");
+  // Exactly one script-src: a repeated directive is silently ignored after
+  // the first, so a second one would be dead text pretending to be policy.
+  expect(csp.match(/script-src[^-]/g)).toHaveLength(1);
+});

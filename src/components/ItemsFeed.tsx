@@ -211,7 +211,7 @@ export default function ItemsFeed({
     <div className="rounded-xl border border-dashed border-emerald-300 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
       {/* Phrase kept on one line: it is asserted as a literal in the
           application suite, and it reads better unbroken anyway. */}
-      {hiddenCount} {hiddenCount === 1 ? "item is" : "items are"} tucked behind this week&apos;s memory check. Answer above to see the record.
+      {hiddenCount} {hiddenCount === 1 ? "item is" : "items are"} tucked behind this week&apos;s memory check. Open the weekly review below to see the record.
     </div>
   ) : null;
 

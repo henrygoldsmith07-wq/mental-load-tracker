@@ -72,13 +72,19 @@ test("dark mode is applied to the board and the weekly review reads as one narra
     expect(channel).toBeLessThan(80);
   }
 
-  // One review, not five cards: the guided steps appear in order under a
-  // single heading, with the deeper patterns folded away behind their own
-  // disclosure — and only revealed once the optional check-in is settled,
-  // which is the pre-reveal gate, not a bug.
+  // One review, not five cards: the entry point is a deliberate action, the
+  // guided steps appear in order under a single heading once entered, and the
+  // deeper patterns stay folded behind their own disclosure — revealed only
+  // once the optional check-in is settled, which is the pre-reveal gate.
   await expect(page.getByRole("heading", { name: "Weekly review" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review this week" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /What happened/ })).toBeHidden();
+  await page.getByRole("button", { name: "Review this week" }).click();
   await expect(page.getByRole("heading", { name: /What happened/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: /A conversation prompt/ })).toBeVisible();
+
+  // The review has a clear end.
+  await expect(page.getByRole("button", { name: "Done with this week" })).toBeVisible();
 
   const patternsDisclosure = page.getByRole("button", { name: "Patterns over time" });
   await expect(patternsDisclosure).toBeHidden();
