@@ -148,10 +148,10 @@ They are retained on a simple schedule, and one call does the work:
 - **Study data stays separate.** Research export covers version and week
   state (see `docs/eval-protocol.md`) and is not derived from these rows.
 
-Run the fold as an operator cron (e.g. `node -e "...foldAndPruneSignals..."`)
-or on a schedule of your choosing; it is idempotent, order-independent, and
-safe to run far more often than the retention window. An empty database is
-not an error.
+Run the fold as a periodic housekeeping step alongside `npm run backup` —
+`npm run signals:fold` (`scripts/fold-signals.mjs`). It is idempotent,
+order-independent, and safe to run far more often than the retention window;
+an empty database is not an error.
 
 ## Security posture in production
 

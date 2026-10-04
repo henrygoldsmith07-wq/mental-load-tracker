@@ -16,7 +16,8 @@
     "test:security": "vitest run tests/backend.integration.test.ts",
     "test:e2e": "playwright test",
     "backup": "node scripts/backup.mjs",
-    "backup:verify": "node scripts/verify-backup.mjs"
+    "backup:verify": "node scripts/verify-backup.mjs",
+    "signals:fold": "node --experimental-strip-types scripts/fold-signals.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

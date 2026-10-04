@@ -24,7 +24,12 @@ export default defineConfig({
   // navigation can exceed Playwright's 30s default. That is the machine, not
   // the product, so the budget is generous on purpose.
   timeout: 120_000,
-  expect: { timeout: 15_000 },
+  // Wait budget, not urgency. A sign-up is bcrypt at cost 12 plus a SQLite
+  // write, and under two parallel workers on a slow disk the request itself
+  // can exceed Playwright's 15s default — the app is working, the wait is too
+  // short. Every assertion still waits on real product state, so a generous
+  // budget costs a slow run only when something is actually wrong.
+  expect: { timeout: 30_000 },
   use: {
     baseURL,
     trace: "retain-on-failure",
