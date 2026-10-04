@@ -116,19 +116,41 @@ Noticed stays deliberately small: no scores, leaderboard, assignments, due dates
 
 ### What the board knows, and what it does not
 
-The database records exactly two facts about finishing something:
+The database records exactly three facts about a thing's life — two about finishing it, one about who has it right now:
 
 | Column | Means |
 | --- | --- |
 | `noticed_by` / `created_by` | who **wrote it down** |
 | `resolved_by` | who **marked it done** |
 | `resolution_scope` | who **actually did it** — only if the household said so |
+| `carried_by_user_id` | who says they **have it right now** — self-declared, only |
 
 "Marked done" is **not** "handled". One person very often marks a thing done that the other actually did, so the two marks are separate: capturing says *"this exists"*, marking done says *"this is dealt with"*, and who did it is a third, entirely optional answer.
 
 That optional answer is the **Me / Partner / Together / Not sure** control that appears once an item is done. It is one tap, never required, and creates no task, deadline or assignment. Its only purpose is to let Noticed eventually say something *true* about who is carrying what; without it, the product can only talk about who wrote a thing down, and says so.
 
 Any person-level claim about who is **doing** work is gated on `attributionEvidence(...).canComparePeople` — at least three attributed items for each of two people. Households that never use the field simply never get those claims, and nothing else about the product changes.
+
+### Carrying is self-declared, and that is the whole design
+
+`carried_by_user_id` answers a question the other three columns cannot: *is anyone on this right now?* It is the only forward-looking ownership fact in the product, and its scope is enforced by what the code refuses to do rather than by what it does:
+
+- **Nobody can carry on anyone else's behalf.** `setItemCarriedBy(db, userId, itemId, carrying)` takes no target and no due date. There is deliberately no sibling operation that names somebody else, anywhere in the codebase or the API. That absence is what makes a rota, a chore chart or an assignment tool impossible through this surface rather than merely unavailable in the UI.
+- **It is cleared, never accumulated, when an item is marked done.** Carrying is a statement about the present tense; a closed item has no present. This is also what keeps it from reading as "this person is still doing it" when they are not.
+- **It never becomes a metric.** Using it records a bare `item_carried` event with the acting member's seat — never a per-person count, which would turn the column into a fairness meter.
+- **It is voluntary and reversible in one tap.** Nobody is notified, nagged, or tracked for *not* taking something on.
+
+The weekly review reports carries as coverage ("3 of 8 open things have someone on them"), never as a comparison between the two partners. The split is already visible on each row, where a person put themselves there; the product does not rank it for them.
+
+### Unresolved household load
+
+The weekly review's second step answers "what is still open", counted across the **whole** board rather than only this week. That distinction is deliberate and was a real reporting gap: the previous `stillOpen` count only counted captures made in the current week, so a household carrying a backlog of week-old loose ends was told "2 still are open" every week and never saw the rest.
+
+`src/lib/loadState.mjs` now counts every open, confirmed item, orders them oldest-first (age is the most useful thing about an open thing, and newest-first is what hid it), and splits them by whether anyone has said they are on them. Age is reported as duration only — "open for 4 weeks", never "you left this for 4 weeks". An empty board produces no sentence at all rather than a reassuring one, and a one-person household is never prompted to redistribute, because there is nobody to redistribute to.
+
+### One-tap re-capture
+
+Re-noticing a recurring responsibility used to mean retyping it. `src/lib/recapture.mjs` offers the last few rhythms — seen at least twice, seen within four weeks, drawn from the same shared engine every other recurrence surface uses — as single taps above the capture box, in the household's own most recent wording. Nothing is created until a tap, nothing is due-dated, and a household that ignores every chip loses nothing.
 
 ### One rhythm engine
 

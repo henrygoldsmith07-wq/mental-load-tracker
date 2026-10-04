@@ -10,6 +10,7 @@ import StudyPanel from "@/components/StudyPanel";
 import WeeklyReview from "@/components/WeeklyReview";
 import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
+import { recaptureSuggestions as recaptureSuggestionsFor } from "@/lib/recapture.mjs";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -52,6 +53,7 @@ export default function Board({
     resolveItem,
     reopenItem,
     setResolutionScope,
+    setCarriedBy,
   } = useHouseholdItems(membership);
 
   // Opt-in study mode: assignment is fetched from the household-
@@ -87,6 +89,34 @@ export default function Board({
     !studyActive || studyArmState === "insight";
   const showInsightSurfaces =
     !studyActive || (studyArmState === "insight" && !reviewPulsePending);
+
+  // The partner's display name, derived from the record the board already
+  // holds rather than from another fetch. `noticed_by` is the name as that
+  // user wrote it, so the newest such row is the freshest label — the same
+  // reason the rhythm engine prefers the most recent phrasing. Falls back to
+  // null when the partner has not appeared in the record yet.
+  const partnerName = useMemo(() => {
+    // A holder object rather than a narrowed local: assignments made inside the
+    // helper closure are not tracked by control-flow analysis, so a plain
+    // `let` would be inferred as `never` at the read below.
+    const best: { name: string | null; at: string } = { name: null, at: "" };
+    const consider = (userId: string | null, name: string | null, at: string) => {
+      if (!userId || !name || userId === membership.user_id) return;
+      if (best.name === null || at.localeCompare(best.at ?? "") > 0) {
+        best.name = name;
+        best.at = at;
+      }
+    };
+    for (const item of confirmedItems) {
+      consider(item.created_by, item.noticed_by, item.created_at ?? "");
+      consider(
+        item.resolved_by_user_id,
+        item.resolved_by,
+        item.resolved_at ?? item.created_at ?? "",
+      );
+    }
+    return best.name;
+  }, [confirmedItems, membership.user_id]);
 
   const hiddenItemIds = useMemo(
     () =>
@@ -232,6 +262,14 @@ export default function Board({
     </>
   );
 
+  // Responsibilities the household has captured before and that are plausibly
+  // due again. Derived on-device from the shared rhythm engine — no request,
+  // and nothing is created until someone actually taps one.
+  const recaptureSuggestions = useMemo(
+    () => recaptureSuggestionsFor(confirmedItems),
+    [confirmedItems],
+  );
+
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
       <HouseholdBar
@@ -269,7 +307,7 @@ export default function Board({
         >
           Capture
         </h2>
-        <CaptureBar onCapture={addItem} />
+        <CaptureBar onCapture={addItem} suggestions={recaptureSuggestions} />
       </section>
 
       <section aria-labelledby="board-noticed" className="flex flex-col gap-4">
@@ -287,7 +325,10 @@ export default function Board({
             onResolve={resolveItem}
             onReopen={reopenItem}
             onAttribute={setResolutionScope}
+            onCarry={setCarriedBy}
             currentName={membership.display_name}
+            currentUserId={membership.user_id}
+            partnerName={partnerName ?? undefined}
             mutatingItemIds={mutatingItemIds}
           />
         )}

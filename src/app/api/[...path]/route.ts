@@ -18,6 +18,7 @@ import {
   clearItemResolutionScope,
   createItem,
   listItems,
+  setItemCarriedBy,
   setItemResolutionScope,
   setItemResolved,
 } from "@/lib/server/items";
@@ -347,6 +348,19 @@ async function dispatch(request: NextRequest, context: Context) {
   }
   if (segments[0] === "items" && segments[1] && segments[2] === "attribution" && method === "DELETE") {
     return okay(clearItemResolutionScope(db, user.id, segments[1]));
+  }
+
+  // Carrying a thing right now: self-declared and nothing else.
+  //
+  // Note what this route does NOT accept. There is no userId, no target, no
+  // assignee, no due date — the body carries a single boolean, and the carrier
+  // is always the signed-in member. There is deliberately no sibling route
+  // that could name somebody else, which is what makes an assignment or a rota
+  // impossible through this API rather than merely unavailable in the UI.
+  if (segments[0] === "items" && segments[1] && segments[2] === "carrying" && method === "PATCH") {
+    const input = await body(request);
+    assertRateLimit(rateLimitKey("item-carrying", user.id), 120, 60_000);
+    return okay(setItemCarriedBy(db, user.id, segments[1], input.carrying));
   }
 
   throw new BackendError(404, "not_found", "Route not found");

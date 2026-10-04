@@ -32,6 +32,8 @@ type ItemRow = {
   resolved_by_user_id: string | null;
   resolved_at: string | null;
   resolution_scope: string | null;
+  carried_by_user_id: string | null;
+  carried_at: string | null;
 };
 
 export type SerializedItem = Omit<ItemRow, "resolved"> & { resolved: boolean };
@@ -128,6 +130,11 @@ export function createItem(
  *
  * Reopening clears the attribution: a scope recorded for a previous resolution
  * must not silently survive onto a different one.
+ *
+ * Marking done also clears any carry. Carrying is a statement about the
+ * present tense ("this is on me now"), so once the item is closed there is
+ * nothing left to carry, and a stale carrier on a finished item would read as
+ * "this person is still doing it" when in fact they are not.
  */
 export function setItemResolved(
   db: Database,
@@ -140,7 +147,8 @@ export function setItemResolved(
   assert(item, 404, "item_not_found", "Item not found");
   const member = requireMember(db, item.household_id, userId);
   db.prepare(`UPDATE items
-      SET resolved = ?, resolved_by = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_scope = NULL
+      SET resolved = ?, resolved_by = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_scope = NULL,
+          carried_by_user_id = NULL, carried_at = NULL
     WHERE id = ?`)
     .run(
       resolvedInput ? 1 : 0,
@@ -207,6 +215,63 @@ export function clearItemResolutionScope(
   assert(item, 404, "item_not_found", "Item not found");
   requireMember(db, item.household_id, userId);
   db.prepare("UPDATE items SET resolution_scope = NULL WHERE id = ?").run(itemId);
+  return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
+}
+
+/**
+ * Take an open item on, or put it back down. Self-declared, always.
+ *
+ * This is the only writer of `carried_by_user_id` in the entire codebase, and
+ * it takes no user id, no target, and no due date: the carrier is always the
+ * signed-in member and the "when" is now. There is deliberately no sibling
+ * operation that accepts someone else's id, which is what makes a rota or a
+ * chore chart impossible rather than merely discouraged — nobody, anywhere,
+ * can put a job on another person through this API.
+ *
+ * Marking an item done clears the carry (see `setItemResolved`), and a
+ * finished item cannot be carried, so "carrying" can never survive into a
+ * state where it would misrepresent who is currently doing something.
+ */
+export function setItemCarriedBy(
+  db: Database,
+  userId: string,
+  itemId: string,
+  carryingInput: unknown,
+) {
+  assert(
+    typeof carryingInput === "boolean",
+    400,
+    "invalid_carry",
+    "Carrying must be a boolean",
+  );
+  const item = db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow | undefined;
+  assert(item, 404, "item_not_found", "Item not found");
+  requireMember(db, item.household_id, userId);
+  assert(
+    !item.resolved,
+    409,
+    "item_already_resolved",
+    "Only an open item can be carried",
+  );
+
+  if (carryingInput) {
+    db.prepare(
+      "UPDATE items SET carried_by_user_id = ?, carried_at = ? WHERE id = ?",
+    ).run(userId, new Date().toISOString(), itemId);
+    // Only the fact that carrying is used at all. Never whose, never about what:
+    // a per-person count of this would turn the column into a fairness meter,
+    // which is precisely what this feature must not become.
+    recordProductSignal(db, {
+      householdId: item.household_id,
+      name: "item_carried",
+      userId,
+    });
+  } else {
+    db.prepare(
+      "UPDATE items SET carried_by_user_id = NULL, carried_at = NULL WHERE id = ?",
+    ).run(itemId);
+  }
+
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 

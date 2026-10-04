@@ -82,7 +82,17 @@ if (!path) {
       const itemColumns = new Set(
         db.prepare("PRAGMA table_info(items)").all().map((row) => String(row.name)),
       );
-      for (const column of ["id", "text", "resolved", "resolution_scope"]) {
+      for (const column of [
+        "id",
+        "text",
+        "resolved",
+        "resolution_scope",
+        // Migration 007. Without these the restored server would reject every
+        // carry write as an unknown column, so the failure moves from restore
+        // time to the first tap.
+        "carried_by_user_id",
+        "carried_at",
+      ]) {
         if (!itemColumns.has(column)) {
           fail(`items is missing column "${column}" — this backup predates that migration`);
         }

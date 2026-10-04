@@ -415,4 +415,12 @@ export function productMetrics(db: Database, now = new Date()): Ratio[] {
  * 6. Exact ACTIVE minutes or attention. Nothing is measured client-side
  *    beyond deliberate button presses; there are no pageviews, no focus
  *    timers, and no session replay.
+ *
+ * 7. How the carrying load SPLITS between the two partners. The `item_carried`
+ *    event records that someone took an item on and which seat they were — it
+ *    is deliberately not a per-person tally, because counting who carries more
+ *    would turn the voluntary "I have got this" button into a fairness meter
+ *    and could be exported as one. The household's own rows show every carry
+ *    that was declared, so the split is available to the two people who
+ *    declared it; it is simply never counted here.
  */

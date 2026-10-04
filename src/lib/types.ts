@@ -17,6 +17,14 @@ export type Item = {
    * the product is entirely usable in.
    */
   resolution_scope: "me" | "partner" | "together" | "unsure" | null;
+  /**
+   * Who has said THEY are carrying this right now — always self-declared,
+   * never assigned. null means nobody has taken it on, which is the default
+   * and a perfectly ordinary state. Cleared when the item is marked done,
+   * because carrying is a statement about the present tense.
+   */
+  carried_by_user_id: string | null;
+  carried_at: string | null;
   client_nonce?: string | null;
   /** Set for optimistic local rows that have not been confirmed yet. */
   pending?: boolean;

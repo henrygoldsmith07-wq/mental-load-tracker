@@ -7,7 +7,8 @@
  *   auth.ts         accounts, credentials, sessions, account deletion
  *   households.ts   creation, membership, ownership, removal
  *   invitations.ts  one-time hashed household invitations
- *   items.ts        captures, the done mark, and optional attribution
+ *   items.ts        captures, the done mark, optional attribution, and the
+ *                   self-declared carry
  *   audit.ts        writing the trail and the records that outlive a household
  *   auditLog.ts     reading the trail
  *   study.ts        household-consistent immutable study assignment
@@ -60,6 +61,7 @@ export {
   setItemResolved,
   setItemResolutionScope,
   clearItemResolutionScope,
+  setItemCarriedBy,
   type SerializedItem,
 } from "./items";
 

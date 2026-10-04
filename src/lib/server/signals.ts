@@ -21,6 +21,9 @@ import type { Database } from "./db";
  *                            recorded as first_capture only)
  *   capture_resolved         a capture was marked done
  *   attribution_used         the optional "who actually did it" was answered
+ *   item_carried             a member said they are carrying an open item.
+ *                            Recorded as a bare event — never as a per-person
+ *                            count, which would make it a fairness meter.
  *   weekly_review_opened     a person deliberately started the weekly review
  *                            from its entry point — NOT the review card
  *                            rendering because someone opened the board.
@@ -50,6 +53,7 @@ export type ProductSignalName =
   | "capture_created"
   | "capture_resolved"
   | "attribution_used"
+  | "item_carried"
   | "weekly_review_opened"
   | "weekly_review_completed"
   | "weekly_check_in_answered";
@@ -72,6 +76,7 @@ const SIGNAL_NAMES = new Set<string>([
   "capture_created",
   "capture_resolved",
   "attribution_used",
+  "item_carried",
   "weekly_review_opened",
   "weekly_review_completed",
   "weekly_check_in_answered",

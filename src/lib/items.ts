@@ -297,6 +297,49 @@ export function useHouseholdItems(membership: Membership | null) {
     [refresh],
   );
 
+  /**
+   * Take an open item on, or put it back down. Only ever the signed-in
+   * member's own carry — the endpoint has no notion of a target.
+   *
+   * Safe to fail the same way attribution is: a lost carry is recoverable by
+   * tapping again, so the error is surfaced but never blocks the board.
+   */
+  const setCarriedBy = useCallback(
+    async (id: string, carrying: boolean) => {
+      if (id.startsWith("pending:") || mutatingRef.current.has(id)) return;
+      mutatingRef.current.add(id);
+      setActionError(null);
+      setMutatingItemIds((previous) => new Set(previous).add(id));
+      try {
+        const updated = await api<Item>(
+          `/api/items/${id}/carrying`,
+          json("PATCH", { carrying }),
+        );
+        setServerItems((previous) =>
+          previous.map((item) => (item.id === id ? updated : item)),
+        );
+      } catch (requestError) {
+        const typed = requestError as ApiError;
+        diagnostics.record({
+          class: "write-failure",
+          context: "items:carry",
+          outcome: "error",
+          code: typed.code,
+        });
+        setActionError(typed.message);
+      } finally {
+        mutatingRef.current.delete(id);
+        setMutatingItemIds((previous) => {
+          const next = new Set(previous);
+          next.delete(id);
+          return next;
+        });
+        void refresh();
+      }
+    },
+    [refresh],
+  );
+
   return {
     items,
     loading,
@@ -311,5 +354,6 @@ export function useHouseholdItems(membership: Membership | null) {
     resolveItem: (id: string) => setResolved(id, true),
     reopenItem: (id: string) => setResolved(id, false),
     setResolutionScope,
+    setCarriedBy,
   };
 }

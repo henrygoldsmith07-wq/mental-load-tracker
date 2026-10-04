@@ -2,6 +2,8 @@
 
 import type { Item } from "@/lib/types";
 import { RESOLUTION_SCOPES, SCOPE_LABELS, isResolutionScope } from "@/lib/attribution.mjs";
+import { describeCarry } from "@/lib/carrying.mjs";
+import { openAgePhrase } from "@/lib/loadState.mjs";
 import { isSameDay, isSameWeek, relativeTime } from "@/lib/date";
 
 type Props = {
@@ -11,7 +13,11 @@ type Props = {
   onReopen: (id: string) => void;
   /** Optional, always skippable: who actually did the work. */
   onAttribute?: (id: string, scope: string | null) => void;
+  /** Optional, self-declared only: take this on, or put it down. */
+  onCarry?: (id: string, carrying: boolean) => void;
   currentName: string;
+  currentUserId?: string;
+  partnerName?: string;
   mutatingItemIds?: ReadonlySet<string>;
 };
 
@@ -90,19 +96,93 @@ function AttributionChips({
   );
 }
 
+/**
+ * Take this on, or put it back down.
+ *
+ * The one forward-looking "who is on it" control in the product, and it is
+ * deliberately the narrowest possible shape:
+ *
+ *   * It is offered only on an OPEN item — there is nothing to take on that
+ *     is already done.
+ *   * It acts on the signed-in member only. There is no way from this control,
+ *     or from the endpoint behind it, to hand something to anyone else. That
+ *     absence is what keeps this from becoming a rota.
+ *   * It is one tap in and one tap out. Nobody is notified, nagged, or
+ *     tracked for having not taken something on.
+ *
+ * When the partner is carrying something, the row says so as a plain fact —
+ * they put themselves there — and the button is simply not offered, because
+ * this viewer cannot change it.
+ */
+function CarryButton({
+  item,
+  onCarry,
+  currentUserId,
+  partnerName,
+  disabled,
+}: {
+  item: Item;
+  onCarry: (id: string, carrying: boolean) => void;
+  currentUserId?: string;
+  partnerName?: string;
+  disabled: boolean;
+}) {
+  const self = describeCarry(item, { userId: currentUserId, partnerName });
+  if (self.carrying && !self.self) {
+    // The partner put themselves on this. State the fact; offer no control.
+    return (
+      <p
+        className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400"
+        data-testid={`carried-${item.id}`}
+      >
+        {self.label}
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid={`carry-${item.id}`}>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-pressed={self.self}
+        onClick={() => onCarry(item.id, !self.self)}
+        className={`min-h-9 rounded-full border px-2.5 py-1 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:focus-visible:outline-zinc-100 ${
+          self.self
+            ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
+            : "border-zinc-300 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
+        }`}
+      >
+        {self.self ? "You have this" : "I have got this"}
+      </button>
+      {!self.self && (
+        <span className="text-zinc-400 dark:text-zinc-500">
+          only you can say this
+        </span>
+      )}
+    </div>
+  );
+}
+
 function ItemRow({
   item,
   onResolve,
   onReopen,
   onAttribute,
+  onCarry,
   currentName,
+  currentUserId,
+  partnerName,
   saving,
 }: {
   item: Item;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
   onAttribute: (id: string, scope: string | null) => void;
+  onCarry: ((id: string, carrying: boolean) => void) | undefined;
   currentName: string;
+  currentUserId?: string;
+  partnerName?: string;
   saving: boolean;
 }) {
   const pending = Boolean(item.pending);
@@ -134,6 +214,12 @@ function ItemRow({
       ? `${item.resolved_by === currentName ? "you" : item.resolved_by} marked it done \u00b7 `
       : "marked done \u00b7 ";
   })();
+
+  // "since this week" is already implied by the section heading above, so it
+  // is not repeated on the row.
+  const openAge =
+    !resolved && !pending ? openAgePhrase(item) : null;
+  const ageSuffix = openAge && openAge !== "since this week" ? openAge : null;
 
   return (
     <li
@@ -184,12 +270,26 @@ function ItemRow({
           />
           {item.noticed_by === currentName ? "You" : item.noticed_by} noticed · {whoText}
           {relativeTime(item.created_at)}
+          {ageSuffix && (
+            <span className="text-zinc-400 dark:text-zinc-500">
+              · open {ageSuffix}
+            </span>
+          )}
           {saving && (
             <span className="font-medium text-zinc-700 dark:text-zinc-300">
               · saving…
             </span>
           )}
         </p>
+        {!resolved && !pending && onCarry && (
+          <CarryButton
+            item={item}
+            onCarry={onCarry}
+            currentUserId={currentUserId}
+            partnerName={partnerName}
+            disabled={saving}
+          />
+        )}
         {resolved && onAttribute && (
           <AttributionChips item={item} onAttribute={onAttribute} disabled={saving} />
         )}
@@ -204,7 +304,10 @@ export default function ItemsFeed({
   onResolve,
   onReopen,
   onAttribute,
+  onCarry,
   currentName,
+  currentUserId,
+  partnerName,
   mutatingItemIds = new Set<string>(),
 }: Props) {
   const hiddenNotice = hiddenCount > 0 ? (
@@ -271,7 +374,10 @@ export default function ItemsFeed({
                   onResolve={onResolve}
                   onReopen={onReopen}
                   onAttribute={onAttribute ?? (() => {})}
+                  onCarry={onCarry}
                   currentName={currentName}
+                  currentUserId={currentUserId}
+                  partnerName={partnerName}
                   saving={mutatingItemIds.has(item.id)}
                 />
               ))}

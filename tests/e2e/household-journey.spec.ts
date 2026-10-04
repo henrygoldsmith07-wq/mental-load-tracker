@@ -142,3 +142,86 @@ test("invitation links refuse invalid tokens instead of joining anything", async
     page.getByRole("alert").filter({ hasText: /no longer valid/i }),
   ).toBeVisible();
 });
+
+test("a thing can be taken on by one person and put back down, and never by the other", async ({ browser }) => {
+  const suffix = testSuffix();
+  const text = `Sort the recycling rota ${suffix}`;
+
+  const contextA = await isolatedContext(browser);
+  const pageA = await contextA.newPage();
+  await createOwner(pageA, "Carrier");
+
+  const inviteLink = await createInviteLink(pageA);
+  const contextB = await isolatedContext(browser);
+  const pageB = await contextB.newPage();
+  await pageB.goto(inviteLink);
+  await createAccount(pageB, `carrier-b-${suffix}@example.com`);
+  await pageB.getByLabel("Your name").fill("Partner");
+  await pageB.getByRole("button", { name: "Join household" }).click();
+  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+
+  await capture(pageA, text);
+
+  // The carry control is offered on the OPEN item, one tap, and the row says
+  // plainly that only this person can claim it.
+  const ownCarry = pageA.getByRole("button", { name: "I have got this" }).first();
+  await expect(ownCarry).toBeVisible({ timeout: 20_000 });
+  await expect(pageA.getByText("only you can say this").first()).toBeVisible();
+
+  await ownCarry.click();
+  await expect(pageA.getByRole("button", { name: "You have this" }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+
+  // The partner sees who has it as a plain fact, and is offered NO control to
+  // change it — there is no operation anywhere that can put it on someone else.
+  await pageB.reload();
+  await expect(pageB.getByText("Carrier is carrying this")).toBeVisible({ timeout: 25_000 });
+  await expect(pageB.getByRole("button", { name: "I have got this" })).toHaveCount(0);
+
+  // Putting it back down is one more tap, and the partner sees it released.
+  await pageA.reload();
+  await pageA.getByRole("button", { name: "You have this" }).first().click();
+  await expect(pageA.getByRole("button", { name: "I have got this" }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(pageB.getByText("Carrier is carrying this")).not.toBeVisible();
+
+  await contextA.close();
+  await contextB.close();
+});
+
+test("the weekly review says what is still open, and offers a swap only when one is possible", async ({ page }) => {
+  const suffix = testSuffix();
+  await createOwner(page, "Reviewer");
+
+  await capture(page, `Chase the school form ${suffix}`);
+  await page.getByRole("button", { name: "Review this week" }).click();
+
+  // One open thing, nobody on it: the load is stated plainly, with no ranking.
+  await expect(page.getByText(/1 thing is still open\./)).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText(/None of them has anyone on it yet\./)).toBeVisible();
+
+  // A solo household is never prompted to hand work to nobody.
+  await expect(
+    page.getByText(/Is this one worth taking between you\?/),
+  ).toHaveCount(0);
+
+  // And the control states its own limit rather than implying an assignment.
+  await expect(
+    page.getByText(/Anyone can put their name against something on the board/),
+  ).toBeVisible();
+
+  // Taking it on is reflected in the same sentence, as coverage.
+  await page.getByRole("button", { name: "Done with this week" }).click();
+  await page.getByRole("button", { name: "I have got this" }).first().click();
+  await expect(page.getByRole("button", { name: "You have this" }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+
+  await page.reload();
+  await page.getByRole("button", { name: "Review this week" }).click();
+  await expect(page.getByText(/All of them have someone on them right now\./)).toBeVisible({
+    timeout: 25_000,
+  });
+});
