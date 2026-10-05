@@ -32,6 +32,7 @@ finishing it, and one about who has it right now:
 | `resolved_by` | who MARKED IT DONE |
 | `resolution_scope` | who ACTUALLY DID IT — only if the household said so |
 | `carried_by_user_id` | who says they HAVE IT RIGHT NOW — self-declared, only |
+| `retracted_at` | when its capturer WITHDREW it — the row stays, every panel ignores it |
 
 "Marked done" is **not** "handled". One person very often marks a thing done
 that the other actually did.
@@ -81,6 +82,32 @@ convention:
 `tests/backend.integration.test.ts` enforce this. Any new surface that reads
 this column needs the same kind of assertion.
 
+## The rule that governs retraction
+
+`retracted_at` exists because every other word for "this capture was wrong"
+was a claim: marking done asserts the work happened, reopening asserts it is
+still outstanding. Without it, a typo permanently contaminated every derived
+surface, because each one treats every row as true.
+
+- **Retract, never delete.** The row is retained and filtered out of every
+  derived surface. Deleting it would erase the fact that someone had been
+  asked about it, rewriting history underneath the partner who read it.
+- **Self-only, and open-only.** You may withdraw what *you* captured, never
+  your partner's, and never something already marked done — a closed item is
+  the review's memory of work that happened. Both rules are enforced
+  server-side; a hidden control is presentation, not a guarantee.
+- **No target parameter**, for the same structural reason as carrying. If you
+  need to retract on someone's behalf, you have left the product.
+- **Reversible by the same person.** Mistaking a correction for a verdict must
+  not itself require a correction.
+- **No product signal.** How often a household retracts is a fact about its
+  honesty habits, not a measure of the product. A rate here would invite
+  optimising the wrong thing.
+
+Filter retracted rows at the single point where confirmed rows are derived
+(`Board.tsx`), not in each consumer — that is what stops a withdrawn capture
+colouring one panel but not another.
+
 ## Architecture
 
 - `src/lib/rhythm.mjs` — the single rhythm engine. Weekly digest, invisible-
@@ -96,8 +123,25 @@ this column needs the same kind of assertion.
   pile, not just this week, orders it oldest-first, and splits it by whether
   anyone has declared themselves on it. `buildRedistributionPrompt` lives here
   too, and returns null unless a fair swap is genuinely possible.
+- **Never drop a row for being slightly in the future.** `created_at` is stamped
+  at capture and a screen's clock is read at render, so the two differ by a few
+  hundred milliseconds as a matter of course. Treating that as clock skew
+  silently emptied the entire load panel — "Nothing is open right now." about a
+  thing captured seconds earlier. Only refuse a row past
+  `CLOCK_SKEW_TOLERANCE_MS`, which is real skew.
+- A screen that computes many things about the same history takes **one
+  clock** (`useClock`), so two steps cannot disagree across a week or month
+  boundary — but it must be current, never frozen at mount, for the reason
+  above.
 - `src/lib/recapture.mjs` — one-tap re-capture of a known rhythm. Reads the
-  shared engine; invents no wording of its own.
+  shared engine; invents no wording of its own, and withholds a chip for any
+  responsibility already open on the board so it cannot manufacture duplicates.
+- `src/lib/memory.ts` also owns `splitCapturedEntries`, the one rule for
+  reading a pasted list as several things. Capture and the recall ritual both
+  call it; neither may re-spell the separators.
+- Week boundaries have exactly one definition: `weekKeyOf` in `rhythm.mjs`.
+  `date.ts` and `server/signals.ts` import it rather than recomputing it. A
+  second implementation is how a member-week splits in two inside the metrics.
 - `src/lib/server/` — the service layer, split by domain (`auth`,
   `households`, `invitations`, `items`, `audit`, `auditLog`, `study`,
   `membership`, `validation`, `recovery`). `noticed.ts` is a barrel so old

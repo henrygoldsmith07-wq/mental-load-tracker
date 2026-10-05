@@ -560,10 +560,15 @@ test("solo-carry outranks concentration and recurrences show their age", async (
   // whole point of having one engine: the forecast and the memory ritual now
   // agree about which responsibilities come back, instead of the monthly
   // panel using a stricter matcher and contradicting them.
+  //
+  // The age is measured in whole elapsed days now (34 days -> 4 weeks), not
+  // from the engine's `weeksBack`, which clamps to at least 1 and rounds — so
+  // a responsibility first seen two days ago used to report "back for over a
+  // week".
   const looseEnds = review.insights.find((i) => i.kind === "recurring-open");
   assert.match(
     looseEnds.sentence,
-    /2 recurring responsibilities keep coming back without sticking — the oldest, “Plan meals for the week”, has been back for 5 weeks\./,
+    /2 recurring responsibilities keep coming back without sticking — the oldest, “Plan meals for the week”, has been back for 4 weeks\./,
   );
   // Ordered most-recently-seen first, so [0] is the pharmacy pair (first
   // seen 4 weeks back); the meal rhythm behind it goes back 5.

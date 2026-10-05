@@ -26,10 +26,16 @@
  * rhythm engine, so a chip can only ever appear for something the forecast,
  * the memory ritual and the weekly review already agree is a rhythm.
  *
+ * A chip is additionally withheld when that responsibility is ALREADY sitting
+ * open on the board. Without this the feature would manufacture the duplicate
+ * rows it exists to prevent: notice "bins", tap the "bins" chip, and you have
+ * two open rows for one job — which then inflates the unresolved-load count and
+ * invites the review to raise the same thing twice.
+ *
  * Free of I/O and React so `node --test` can exercise it with a fixed clock.
  */
 
-import { buildRhythms } from "./rhythm.mjs";
+import { buildRhythms, sameResponsibility } from "./rhythm.mjs";
 
 /** Never offer more than this many taps, however much history exists. */
 export const RECAPTURE_CHIP_LIMIT = 3;
@@ -85,6 +91,17 @@ export function recaptureSuggestions(items, options = {}) {
   });
 
   const nowMs = now.getTime();
+
+  // Anything already open on the board is, by definition, already noticed.
+  // Using the engine's own matcher means "the same responsibility" cannot be
+  // defined a second time here and drift from what the digest groups.
+  const alreadyOpen = new Set(
+    (items ?? [])
+      .filter((item) => item && !item.resolved && !item.pending)
+      .map((item) => String(item.text ?? ""))
+      .filter(Boolean),
+  );
+
   const suggestions = rhythms
     .filter((rhythm) => rhythm.occurrences >= RECAPTURE_MIN_OCCURRENCES)
     .map((rhythm) => {
@@ -100,9 +117,13 @@ export function recaptureSuggestions(items, options = {}) {
         // not offered: suggesting a tap for something nobody has mentioned in
         // a month is nagging by another name.
         eligible: daysSince !== null && daysSince <= RECAPTURE_MAX_DAYS_SINCE,
+        // Already on the board and not closed yet: nothing to re-notice.
+        stillOpen: Array.from(alreadyOpen).some((text) =>
+          sameResponsibility(rhythm.label, text),
+        ),
       };
     })
-    .filter((entry) => entry.eligible)
+    .filter((entry) => entry.eligible && !entry.stillOpen)
     .sort(
       (a, b) =>
         (a.daysSinceLastSeen ?? Infinity) - (b.daysSinceLastSeen ?? Infinity) ||

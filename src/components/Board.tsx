@@ -54,6 +54,7 @@ export default function Board({
     reopenItem,
     setResolutionScope,
     setCarriedBy,
+    setRetracted,
   } = useHouseholdItems(membership);
 
   // Opt-in study mode: assignment is fetched from the household-
@@ -68,8 +69,14 @@ export default function Board({
   const [consentStatus, setConsentStatus] = useState<ConsentStatus | undefined>(undefined);
   const [reviewPulsePending, setReviewPulsePending] = useState(true);
   const [memoryRevealed, setMemoryRevealed] = useState(false);
+  // The one population every derived surface may reason about: server-confirmed
+  // rows, minus anything the person who captured it withdrew. Retracted rows
+  // are still on the server — the record of what was noticed is not rewritten —
+  // but they must not count towards load, rhythm, the review, or the memory
+  // ritual. Filtering here rather than in each consumer is what keeps a
+  // withdrawn capture from quietly colouring one panel but not another.
   const confirmedItems = useMemo(
-    () => items.filter((item) => !item.pending),
+    () => items.filter((item) => !item.pending && !item.retracted_at),
     [items],
   );
   // Items the partner MARKED DONE this week. The pre-reveal memory ritual
@@ -237,8 +244,13 @@ export default function Board({
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          That capture was not saved. Its text is back in the box so you can
-          edit it or try again.
+          {/* Deliberately does not claim where the text went. The old wording asserted
+              that the text had been returned to the input, which was false
+              whenever anyone had typed while the request was in flight —
+              CaptureBar now shows the unsaved text itself, so this only has to
+              say what happened. */}
+          That capture was not saved. The text is shown below so you can try
+          again.
         </p>
       )}
       {actionError && (
@@ -326,6 +338,7 @@ export default function Board({
             onReopen={reopenItem}
             onAttribute={setResolutionScope}
             onCarry={setCarriedBy}
+            onRetract={setRetracted}
             currentName={membership.display_name}
             currentUserId={membership.user_id}
             partnerName={partnerName ?? undefined}

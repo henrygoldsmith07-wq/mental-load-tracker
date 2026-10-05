@@ -34,6 +34,8 @@ type ItemRow = {
   resolution_scope: string | null;
   carried_by_user_id: string | null;
   carried_at: string | null;
+  retracted_at: string | null;
+  retracted_by_user_id: string | null;
 };
 
 export type SerializedItem = Omit<ItemRow, "resolved"> & { resolved: boolean };
@@ -276,3 +278,75 @@ export function setItemCarriedBy(
 }
 
 export { recordEvent };
+
+/**
+ * Withdraw a capture that should not have existed.
+ *
+ * The missing verb. Marking an item done asserts the work happened; reopening
+ * asserts it is still outstanding. Neither can say "that did not happen", so a
+ * typo or a mistaken capture used to contaminate the rhythm engine, the weekly
+ * review and the attribution evidence forever.
+ *
+ * The rules, and why each is the way it is:
+ *
+ *   * SELF-ONLY. You can withdraw what you captured, never what your partner
+ *     captured. Otherwise one person could quietly delete the other's
+ *     observations from the shared record. This is enforced here, server-side,
+ *     rather than by simply not rendering a control.
+ *   * OPEN-ONLY. A closed item is the review's memory of what was done. Letting
+ *     it be retracted would be a way to erase the fact that work was ever
+ *     finished, and with it the partner's week.
+ *   * REVERSIBLE by the same person. A retraction is a correction, not a
+ *     verdict — which is why restoring it takes no argument.
+ *   * NO TARGET PARAMETER. The signature is the whole permission model: you can
+ *     only act on yourself. There is no `retractItemFor(targetUserId)` variant
+ *     for someone to add later.
+ *
+ * The row is retained rather than deleted, so the history of what the
+ * household was asked about is never rewritten underneath the person who read
+ * it. Derived surfaces filter retracted rows out rather than counting them.
+ */
+export function setItemRetracted(
+  db: Database,
+  userId: string,
+  itemId: string,
+  retractedInput: unknown,
+) {
+  assert(
+    typeof retractedInput === "boolean",
+    400,
+    "invalid_retraction",
+    "Retraction must be a boolean",
+  );
+  const item = db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow | undefined;
+  assert(item, 404, "item_not_found", "Item not found");
+  requireMember(db, item.household_id, userId);
+  assert(
+    item.created_by === userId,
+    403,
+    "not_the_capturer",
+    "You can only retract something you captured",
+  );
+  assert(
+    !item.resolved,
+    409,
+    "item_already_resolved",
+    "An item that was marked done is part of the record and cannot be retracted",
+  );
+
+  if (retractedInput) {
+    db.prepare(
+      "UPDATE items SET retracted_at = ?, retracted_by_user_id = ? WHERE id = ?",
+    ).run(new Date().toISOString(), userId, itemId);
+    // Not recorded as a product signal: whether a household uses retraction,
+    // and how often, is a property of its honesty habits rather than a measure
+    // of the product's behaviour. Retraction is rare and self-directed; a rate
+    // would invite exactly the wrong optimisation.
+  } else {
+    db.prepare(
+      "UPDATE items SET retracted_at = NULL, retracted_by_user_id = NULL WHERE id = ?",
+    ).run(itemId);
+  }
+
+  return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
+}

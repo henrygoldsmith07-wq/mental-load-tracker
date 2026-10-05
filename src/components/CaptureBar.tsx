@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { splitCapturedEntries } from "@/lib/memory";
 
 type Props = {
   onCapture: (text: string) => Promise<boolean>;
@@ -15,26 +16,37 @@ type Props = {
 export default function CaptureBar({ onCapture, suggestions = [] }: Props) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [logged, setLogged] = useState(0);
+  // Text that failed to save, kept where it actually is rather than merged
+  // back into the box. Merging silently discarded it whenever the user had
+  // typed something while the request was in flight — while the banner still
+  // told them "its text is back in the box so you can edit it". An honest
+  // product does not claim to have kept something it threw away.
+  const [rejected, setRejected] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || submitting) return;
 
+    // Several things listed at once become several captures. Uses the same
+    // splitter as the recall ritual, so one string is never read two ways.
+    const entries = splitCapturedEntries(trimmed);
+    if (entries.length === 0) return;
+
     setSubmitting(true);
     setText("");
-    try {
-      const accepted = await onCapture(trimmed);
-      if (!accepted) {
-        // Do not overwrite anything the user started typing while the request
-        // was in flight. Restore only when the box is still empty.
-        setText((current) => current || trimmed);
-      }
-    } catch {
-      setText((current) => current || trimmed);
-    } finally {
-      setSubmitting(false);
+    setRejected(null);
+    let accepted = true;
+    for (const entry of entries) {
+      // Sequential on purpose: a list of captures should reach the board in
+      // the order it was written.
+      const ok = await onCapture(entry);
+      if (!ok) accepted = false;
     }
+    if (!accepted) setRejected(trimmed);
+    else setLogged((n) => n + 1);
+    setSubmitting(false);
   }
 
   /** One tap re-captures a known responsibility, using the household's own wording. */
@@ -53,13 +65,40 @@ export default function CaptureBar({ onCapture, suggestions = [] }: Props) {
 
   return (
     <div className="flex w-full flex-col gap-2">
-      <form onSubmit={handleSubmit} className="flex w-full gap-2">
-        <input
+      {rejected && (
+        <p className="text-xs text-amber-800 dark:text-amber-300">
+          This didn&apos;t save: {rejected}
+        </p>
+      )}
+      {/* A screen-reader user pressing "Log it" previously got silence — the
+          box emptied and the only feedback was a row appearing visually.
+          Announced here rather than in the banner, which is for problems. */}
+      <p role="status" className="sr-only">
+        {logged > 0 ? `Logged ${logged === 1 ? "it" : `${logged} things`}` : ""}
+      </p>
+      <form onSubmit={handleSubmit} className="flex w-full items-end gap-2">
+        {/* A textarea, not an input: an `<input>` cannot contain a newline, so
+            a pasted list could never actually be typed or pasted as one — the
+            list handling below was unreachable through the UI. Two rows tall so
+            the single-capture case, which is the overwhelmingly common one,
+            still looks like a one-line box. */}
+        <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Add what you noticed this week"
+          onKeyDown={(e) => {
+            // Enter submits, as it did with the single-line field. Shift+Enter
+            // inserts a newline, which is how several things are listed.
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }}
+          // The accessible name is kept stable across the placeholder change: tests and
+          // assistive technology both locate this control by it.
+          placeholder="Add what you noticed this week — one per line"
           aria-label="Add what you noticed this week"
-          className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-sm focus-visible:border-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-500 dark:border-zinc-700 dark:bg-zinc-950"
+          rows={2}
+          className="min-w-0 flex-1 resize-y rounded-md border border-zinc-300 bg-white px-3 py-2.5 text-sm focus-visible:border-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-500 dark:border-zinc-700 dark:bg-zinc-950"
           maxLength={280}
         />
         <button

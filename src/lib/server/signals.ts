@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { weekKeyOf } from "../rhythm.mjs";
 import type { Database } from "./db";
 
 /**
@@ -88,15 +89,15 @@ export const SIGNAL_RETENTION_DAYS = 90;
 /**
  * The Sunday-starting week key for a moment. Stored only on weekly events so
  * the uniqueness index can enforce one row per week.
+ *
+ * This used to be a private copy of the rhythm engine's `weekKeyOf`. That was
+ * the dangerous kind of duplicate: it agreed today, but if the app's week
+ * definition ever changed, these metrics — and the weekly uniqueness index
+ * built on it — would have kept bucketing by the old rule while the rest of
+ * the product moved, silently splitting one member-week into two. There is now
+ * exactly one definition of "what week is this", and it is imported.
  */
-export function weekKeyOf(now: Date): string {
-  const date = new Date(now);
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - date.getDay());
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
+export { weekKeyOf } from "../rhythm.mjs";
 
 /**
  * Which of the household's two seats a user occupies: the creator is seat 0,

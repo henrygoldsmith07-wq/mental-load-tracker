@@ -55,7 +55,7 @@ test("offline capture recovery retries without a network transition", async () =
 });
 
 
-test("queue overflow preserves the oldest unsynced captures and reports limited durability", async () => {
+test("queue overflow preserves the newest unsynced captures and reports limited durability", async () => {
   const {
     MAX_PENDING_WRITES,
     loadPendingWrites,
@@ -86,8 +86,13 @@ test("queue overflow preserves the oldest unsynced captures and reports limited 
   assert.equal(savePendingWrites(storage, key, entries), false);
   const restored = loadPendingWrites(storage, key);
   assert.equal(restored.length, MAX_PENDING_WRITES);
-  assert.equal(restored[0].nonce, "nonce-0");
-  assert.equal(restored.at(-1).nonce, `nonce-${MAX_PENDING_WRITES - 1}`);
+  // Keeps the NEWEST, and does so in capture order. The cap previously kept
+  // the oldest, which threw away precisely the capture still in the person's
+  // head — the one most likely to be lost for good if it is dropped — while
+  // preserving a week-old entry nobody would remember omitting. Order within
+  // the survivors is unchanged, so the flush loop still drains oldest-first.
+  assert.equal(restored[0].nonce, "nonce-1");
+  assert.equal(restored.at(-1).nonce, `nonce-${MAX_PENDING_WRITES}`);
 });
 
 test("storage rejection is reported instead of pretending the queue is durable", async () => {

@@ -21,6 +21,7 @@ import {
   setItemCarriedBy,
   setItemResolutionScope,
   setItemResolved,
+  setItemRetracted,
 } from "@/lib/server/items";
 import {
   accountDeletionRequirements,
@@ -361,6 +362,18 @@ async function dispatch(request: NextRequest, context: Context) {
     const input = await body(request);
     assertRateLimit(rateLimitKey("item-carrying", user.id), 120, 60_000);
     return okay(setItemCarriedBy(db, user.id, segments[1], input.carrying));
+  }
+
+  // Withdrawing a capture that was wrong.
+  //
+  // Same shape as the carrying route on purpose: the body carries one boolean
+  // and the actor is always the signed-in member. There is no target, so no
+  // client can retract somebody else's observation even if it wanted to; the
+  // service layer additionally requires the capturer to be the caller.
+  if (segments[0] === "items" && segments[1] && segments[2] === "retracted" && method === "PATCH") {
+    const input = await body(request);
+    assertRateLimit(rateLimitKey("item-retraction", user.id), 60, 60_000);
+    return okay(setItemRetracted(db, user.id, segments[1], input.retracted));
   }
 
   throw new BackendError(404, "not_found", "Route not found");

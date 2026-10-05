@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useClock } from "@/lib/useClock";
 import Disclosure from "@/components/Disclosure";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import LoadKinds from "@/components/LoadKinds";
@@ -102,14 +103,29 @@ export default function WeeklyReview({
     () => membersFromItems(items, currentUserId, currentName),
     [currentName, currentUserId, items],
   );
-  const happened = useMemo(() => buildWhatHappened(items), [items]);
-  const stillOpen = useMemo(() => buildWhatIsStillOpen(visibleItems), [visibleItems]);
-  const invisible = useMemo(() => buildWhatWasInvisible(visibleItems, members), [members, visibleItems]);
-  const comingBack = useMemo(() => buildWhatComesBack(visibleItems), [visibleItems]);
-  const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems), [visibleItems]);
-  const conversation = useMemo(() => buildConversationPrompt(visibleItems), [visibleItems]);
-  const redistribution = useMemo(() => buildRedistribution(visibleItems), [visibleItems]);
-  const review = useMemo(() => buildMonthlyReview(visibleItems), [visibleItems]);
+  // One clock for every step on this screen, so two steps cannot disagree about
+  // the same history when they cross a week or month boundary — and never a
+  // stale one, which is what made freshly captured rows look future-dated and
+  // get dropped as clock-skewed. See `useClock`.
+  const now = useClock();
+  const happened = useMemo(() => buildWhatHappened(items, now), [items, now]);
+  const stillOpen = useMemo(() => buildWhatIsStillOpen(visibleItems, now), [visibleItems, now]);
+  const invisible = useMemo(() => buildWhatWasInvisible(visibleItems, members, now), [members, visibleItems, now]);
+  const comingBack = useMemo(() => buildWhatComesBack(visibleItems, now), [visibleItems, now]);
+  const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems, now), [visibleItems, now]);
+  const conversation = useMemo(() => buildConversationPrompt(visibleItems, now), [visibleItems, now]);
+  const redistribution = useMemo(() => buildRedistribution(visibleItems, now), [visibleItems, now]);
+  // `members` was previously omitted here. Without it `createDoerResolver(null)`
+// // yields no partner id, so `canComparePeople` could never become true: the
+// // monthly panel silently dropped its `attributed-doing` insight and the
+// // `attributed-doer` awareness probe could never fire — while step 3 on this
+// // same screen, which did receive members, printed the attribution sentence.
+// // One screen, two verdicts about the same household. Thread it through, and
+// // let both steps derive from the same clock.
+  const review = useMemo(
+    () => buildMonthlyReview(visibleItems, now, members),
+    [members, visibleItems, now],
+  );
   const quiz = useMemo(
     () => makeAwarenessQuestion(review, currentName, currentUserId) as AwarenessQuiz,
     [currentName, currentUserId, review],

@@ -110,6 +110,7 @@ export function buildRedistribution(
 export function buildWhatWasInvisible(
   items: Array<Record<string, unknown>>,
   members?: Array<{ user_id: string; display_name: string }> | null,
+  now?: Date,
 ): WhatWasInvisible;
 export function buildWhatComesBack(
   items: Array<Record<string, unknown>>,

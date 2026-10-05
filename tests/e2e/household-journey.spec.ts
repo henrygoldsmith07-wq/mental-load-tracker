@@ -225,3 +225,78 @@ test("the weekly review says what is still open, and offers a swap only when one
     timeout: 25_000,
   });
 });
+
+test("a capture can be withdrawn, restored, and is never offered on someone else's", async ({ browser }) => {
+  const suffix = testSuffix();
+  const text = `Take the parcel round ${suffix}`;
+
+  const contextA = await isolatedContext(browser);
+  const pageA = await contextA.newPage();
+  await createOwner(pageA, "Mistaker");
+
+  const inviteLink = await createInviteLink(pageA);
+  const contextB = await isolatedContext(browser);
+  const pageB = await contextB.newPage();
+  await pageB.goto(inviteLink);
+  await createAccount(pageB, `mistake-b-${suffix}@example.com`);
+  await pageB.getByLabel("Your name").fill("Partner");
+  await pageB.getByRole("button", { name: "Join household" }).click();
+  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+
+  await capture(pageA, text);
+
+  // The partner can see it and has no way to withdraw it: the control is
+  // offered only on your own capture, and the server refuses regardless.
+  await pageB.reload();
+  await expect(pageB.getByText(text, { exact: true })).toBeVisible({ timeout: 25_000 });
+  await expect(pageB.getByRole("button", { name: "That wasn't right" })).toHaveCount(0);
+
+  // Withdrawing keeps the row but removes it from the honest count of what is
+  // open — otherwise a mistaken capture would inflate the household's load for
+  // ever. The count lives in the review, so this checks it there.
+  await pageA.reload();
+  await pageA.getByRole("button", { name: "Review this week" }).click();
+  await expect(pageA.getByText(/1 thing is still open\./)).toBeVisible({ timeout: 25_000 });
+  await pageA.getByRole("button", { name: "Done with this week" }).click();
+  await pageA.getByRole("button", { name: "That wasn't right" }).first().click();
+  await expect(pageA.getByText("withdrawn")).toBeVisible({ timeout: 20_000 });
+
+  // A retraction is a correction, not a verdict, so it is undoable by the same
+  // person — and the row is still there to undo.
+  await pageA.getByRole("button", { name: "Put this back" }).first().click();
+  await expect(pageA.getByText("withdrawn")).not.toBeVisible({ timeout: 20_000 });
+  await expect(pageA.getByRole("button", { name: "That wasn't right" }).first()).toBeVisible();
+
+  // Once marked done it is part of the record and the control is gone: a closed
+  // item is the review's memory of work that happened.
+  await pageA.getByRole("button", { name: "Mark as done" }).first().click();
+  await expect(
+    pageA.getByRole("button", { name: "That wasn't right" }),
+  ).toHaveCount(0);
+
+  await contextA.close();
+  await contextB.close();
+});
+
+test("several things listed in one go become several captures", async ({ page }) => {
+  const suffix = testSuffix();
+  await createOwner(page, "Lister");
+
+  // The behaviour this replaces: the whole list was stored as one row and
+  // rendered as "bins out school form milk", silently losing two of the three.
+  // Newlines are only reachable because the field is a textarea; an `<input>`
+  // cannot hold one, which is why this was unreachable before.
+  const box = page.getByLabel("Add what you noticed this week");
+  await box.fill(`Take the bins out ${suffix}\nSign the school form\nBuy more washing tablets`);
+  await page.getByRole("button", { name: "Log it" }).click();
+
+  await expect(page.getByText(`Take the bins out ${suffix}`, { exact: true })).toBeVisible({
+    timeout: 25_000,
+  });
+  await expect(page.getByText("Sign the school form", { exact: true })).toBeVisible();
+  await expect(page.getByText("Buy more washing tablets", { exact: true })).toBeVisible();
+
+  // Three separate rows, not one collapsed line.
+  await page.getByRole("button", { name: "Review this week" }).click();
+  await expect(page.getByText(/3 things are still open\./)).toBeVisible({ timeout: 25_000 });
+});

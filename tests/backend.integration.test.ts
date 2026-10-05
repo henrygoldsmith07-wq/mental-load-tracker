@@ -8,7 +8,7 @@ import {
   createItem, createSession, deleteHousehold, enrollStudy, leaveHousehold,
   listAuditEvents, listDeletionEventsForUser, listHouseholdHistory,
   listHouseholdMembers, listItems,
-  listMemberships, registerUser, removeMember, setItemCarriedBy, setItemResolved, transferOwnership,
+  listMemberships, registerUser, removeMember, setItemCarriedBy, setItemResolved, setItemRetracted, transferOwnership,
   verifyPassword,
 } from "../src/lib/server/noticed";
 
@@ -324,6 +324,99 @@ describe("carrying is self-declared and provably not an assignment", () => {
   });
 });
 
+
+describe("retraction withdraws a capture without erasing the record", () => {
+  /** Two-person household, returned with both accounts and their ids. */
+  async function couple(suffix: string) {
+    const owner = await user(`retract-owner-${suffix}@example.com`);
+    const partner = await user(`retract-partner-${suffix}@example.com`);
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+    return { owner, partner, household };
+  }
+
+  it("can only ever act on the caller's own capture — there is no target parameter", async () => {
+    const { owner, partner, household } = await couple("shape");
+
+    // The structural guarantee, asserted rather than trusted: the signature
+    // has no slot for somebody else. If someone later adds one, this fails.
+    expect(setItemRetracted.length).toBe(4);
+
+    const mine = createItem(db, owner.id, household.householdId, "Bins rota", "n-retract-1");
+    const theirs = createItem(db, partner.id, household.householdId, "Water the plants", "n-retract-2");
+
+    expect(setItemRetracted(db, owner.id, mine.id, true).retracted_at).toBeTruthy();
+    // The partner cannot withdraw the owner's observation, however they ask.
+    expect(() => setItemRetracted(db, partner.id, mine.id, true))
+      .toThrowError(BackendError);
+    expect(listItems(db, owner.id, household.householdId)
+      .find((i) => i.id === mine.id)?.retracted_at).toBeTruthy();
+
+    expect(setItemRetracted(db, partner.id, theirs.id, true).retracted_by_user_id).toBe(partner.id);
+  });
+
+  it("refuses to retract something already marked done", async () => {
+    const { owner, household } = await couple("closed");
+    const item = createItem(db, owner.id, household.householdId, "Renew the car insurance", "n-retract-3");
+    setItemResolved(db, owner.id, item.id, true);
+
+    // A closed item is the review's memory of work that happened. Letting it
+    // be retracted would erase the fact that it was ever finished.
+    expect(() => setItemRetracted(db, owner.id, item.id, true)).toThrowError(BackendError);
+    expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
+  });
+
+  it("keeps the row and the fact it existed, and is reversible by the same person", async () => {
+    const { owner, household } = await couple("reversible");
+    const item = createItem(db, owner.id, household.householdId, "Typo: bins rota", "n-retract-4");
+
+    setItemRetracted(db, owner.id, item.id, true);
+    // Not deleted: the record of what the household was asked about survives,
+    // so the partner is never left looking at a silently rewritten history.
+    const rows = listItems(db, owner.id, household.householdId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toBe("Typo: bins rota");
+    expect(rows[0].retracted_at).toBeTruthy();
+
+    // A retraction is a correction, not a verdict, so it must be undoable.
+    const restored = setItemRetracted(db, owner.id, item.id, false);
+    expect(restored.retracted_at).toBeNull();
+    expect(restored.retracted_by_user_id).toBeNull();
+    expect(restored.text).toBe("Typo: bins rota");
+  });
+
+  it("rejects anything that is not an explicit boolean", async () => {
+    const { owner, household } = await couple("shape2");
+    const item = createItem(db, owner.id, household.householdId, "Book the boiler service", "n-retract-5");
+
+    for (const bad of ["u-alex", "true", 1, null, {}, []]) {
+      expect(() => setItemRetracted(db, owner.id, item.id, bad)).toThrowError(BackendError);
+    }
+    expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
+  });
+
+  it("leaves an outsider unable to retract anything", async () => {
+    const { owner, household } = await couple("outsider");
+    const outsider = await user("retract-outsider@example.com");
+    const item = createItem(db, owner.id, household.householdId, "Chase the school form", "n-retract-6");
+
+    expect(() => setItemRetracted(db, outsider.id, item.id, true)).toThrowError(BackendError);
+    expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
+  });
+
+  it("records no product signal — retraction is a household habit, not a measure", async () => {
+    const { owner, household } = await couple("signal");
+    const item = createItem(db, owner.id, household.householdId, "Accidental capture", "n-retract-7");
+    setItemRetracted(db, owner.id, item.id, true);
+
+    // A rate here would invite optimising the wrong thing, and would turn an
+    // honesty habit into a measured behaviour.
+    const signals = db.prepare("SELECT name FROM product_signals WHERE name LIKE ?")
+      .all("%retract%") as Array<{ name: string }>;
+    expect(signals).toHaveLength(0);
+  });
+});
 
 describe("privacy-safe API diagnostics", () => {
   it("collapses dynamic identifiers into bounded route labels", () => {

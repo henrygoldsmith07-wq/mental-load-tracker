@@ -32,7 +32,7 @@ export function invitationTokenFromInput(value: string) {
 export default function OnboardingForm({ initialInvitationToken, onComplete }: Props) {
   const [mode, setMode] = useState<Mode>(initialInvitationToken ? "invite" : "start");
   const [name, setName] = useState("");
-  const [color, setColor] = useState<string>(IDENTITY_COLORS[0]);
+  const [color, setColor] = useState<string>(IDENTITY_COLORS[0].hex);
   const [invitationToken, setInvitationToken] = useState(initialInvitationToken ?? "");
   const [legacyCode, setLegacyCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -153,19 +153,19 @@ export default function OnboardingForm({ initialInvitationToken, onComplete }: P
       <fieldset className="flex flex-col gap-1.5 text-sm">
         <legend className="font-medium">Your color</legend>
         <div className="mt-1.5 flex gap-2">
-          {IDENTITY_COLORS.map((c) => (
+          {IDENTITY_COLORS.map(({ hex, name }) => (
             <button
-              key={c}
+              key={hex}
               type="button"
-              onClick={() => setColor(c)}
-              aria-label={`Choose color ${c}`}
-              aria-pressed={color === c}
+              onClick={() => setColor(hex)}
+              aria-label={`Choose ${name}`}
+              aria-pressed={color === hex}
               className={`h-11 w-11 rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
-                color === c
+                color === hex
                   ? "ring-2 ring-offset-2 ring-zinc-900 dark:ring-offset-black dark:ring-zinc-100"
                   : ""
               }`}
-              style={{ backgroundColor: c }}
+              style={{ backgroundColor: hex }}
             />
           ))}
         </div>

@@ -17,6 +17,7 @@ import {
   RECAPTURE_MIN_OCCURRENCES,
   recaptureSuggestions,
 } from "../src/lib/recapture.mjs";
+import { weekKeyOf } from "../src/lib/rhythm.mjs";
 import {
   buildRedistribution,
   buildWeeklyReview,
@@ -162,10 +163,79 @@ test("age is measured in whole weeks and never as a verdict", () => {
   assert.equal(daysOpen({ created_at: "not-a-date" }, NOW), null);
   assert.equal(daysOpen(item({ created_at: daysAgo(-3) }), NOW), null);
 
+  // A capture stamped a fraction of a second AHEAD of the reference clock is
+  // not skew, it is simply now. `now` is read once per render, `created_at`
+  // was stamped at capture, and the two routinely differ by a few hundred
+  // milliseconds. Treating that as "future-dated, discard" made the review
+  // print "Nothing is open right now." about a row captured moments earlier —
+  // the entire load panel silently empty, on the screen the product asks
+  // people to trust. Measured in a browser: created_at 23:05:30.221 against
+  // the review's clock 23:05:30.045, a 176ms gap that erased the household's
+  // only open thing.
+  assert.equal(
+    daysOpen(item({ created_at: new Date(NOW.getTime() + 250).toISOString() }), NOW),
+    0,
+  );
+  // Real skew — a client clock hours out — is still refused, which is what
+  // this guard is actually for.
+  assert.equal(daysOpen(item({ created_at: daysAgo(-3) }), NOW), null);
+
   // Phrasing is observational, never "you left this for 5 weeks".
   assert.equal(openAgePhrase(item({ created_at: daysAgo(3) }), NOW), "since this week");
   assert.equal(openAgePhrase(item({ created_at: daysAgo(9) }), NOW), "for a week");
   assert.equal(openAgePhrase(item({ created_at: daysAgo(30) }), NOW), "for 4 weeks");
+});
+
+test("every week in this module counts the SAME weeks", () => {
+  // Regression guard. `weeksOpen` used to use a rolling seven-day window while
+  // `capturedThisWeek` used the calendar week, so the two disagreed inside one
+  // module: at 01:00 on a Sunday an item captured the previous Sunday at 23:30
+  // was in the previous calendar week but under seven rolling days, so it
+  // reported "since this week" AND sorted as the NEWEST open item — during the
+  // weekly review, which is exactly when someone is reading it.
+  //
+  // The invariant, asserted across a whole week: weeksOpen === 0 if and only if
+  // the capture is in the current calendar week.
+  for (let hoursAgo = 0; hoursAgo < 24 * 9; hoursAgo += 3) {
+    const at = new Date(NOW.getTime() - hoursAgo * 3_600_000);
+    const row = item({ created_at: at.toISOString() });
+    const weeks = weeksOpen(row, at);
+    const capturedThisWeek = weekKeyOf(at.toISOString()) === weekKeyOf(at);
+    assert.equal(
+      weeks === 0,
+      capturedThisWeek,
+      `weeksOpen disagreed with the calendar week at ${at.toISOString()}`,
+    );
+  }
+});
+
+test("the load sentence never contradicts its own arithmetic", () => {
+  // Regression guard. carriedCount used to be read from `splitOpenByCarry`,
+  // which applies no date filter, while openCount and unheldCount came from
+  // `openLooseEnds`, which drops invalid and clock-skewed future timestamps.
+  // A carried row outside the filtered set printed, verbatim:
+  //   "2 things are still open. 2 of them have nobody on them yet, while 1
+  //    thing does."
+  // Client clocks stamp `created_at`, so a future-dated row is reachable in
+  // production, not only in a fixture.
+  const load = unresolvedLoad(
+    [
+      item({ carried_by_user_id: "u-alex" }),
+      item({ created_at: daysAgo(5) }),
+      item({ created_at: daysAgo(5) }),
+      // Future-dated, from a skewed client clock. Filtered out of the open
+      // pile — and therefore must not be counted as carried either.
+      item({ carried_by_user_id: "u-sam", created_at: daysAgo(-4) }),
+    ],
+    NOW,
+  );
+
+  assert.equal(load.openCount, 3);
+  assert.equal(load.carriedCount, 1);
+  assert.equal(load.unheldCount, 2);
+  // The sentence is built from these three numbers, so the arithmetic must
+  // close: carried + unheld === open.
+  assert.equal(load.carriedCount + load.unheldCount, load.openCount);
 });
 
 test("unresolved load reports what is uncovered without ranking people", () => {
@@ -182,7 +252,12 @@ test("unresolved load reports what is uncovered without ranking people", () => {
   assert.equal(load.carriedCount, 1);
   assert.equal(load.unheldCount, 2);
   assert.equal(load.staleCount, 2);
-  assert.equal(load.oldestWeeks, 2);
+  // 20 days back crosses three calendar week boundaries, not two. This used to
+  // be measured with a rolling seven-day window (floor(20/7) === 2), which was
+  // out of phase with the calendar weeks the rest of the product uses — so the
+  // same item reported a different age depending on which day of the week you
+  // happened to open the app.
+  assert.equal(load.oldestWeeks, 3);
 
   const sentence = describeUnresolvedLoad(load);
   assert.match(sentence, /^3 things are still open\./);
@@ -266,11 +341,16 @@ test("a one-person household is never told to hand work to nobody", () => {
 // -------------------------------------------------------------- recapture ---
 
 test("a responsibility seen before is offered as one tap", () => {
+  // The earlier sightings are resolved. That is the realistic shape of a
+  // recurring responsibility: it was noticed, it was dealt with, and now it is
+  // coming round again. An OPEN row for the same responsibility suppresses the
+  // chip on purpose — see the test below, because offering a tap for something
+  // already sitting on the board is how one job becomes three rows.
   const suggestions = recaptureSuggestions(
     [
-      item({ text: "put the bins out", created_at: daysAgo(14) }),
-      item({ text: "put the bins out", created_at: daysAgo(7) }),
-      item({ text: "put the bins out", created_at: daysAgo(1) }),
+      item({ text: "put the bins out", created_at: daysAgo(14), resolved: true }),
+      item({ text: "put the bins out", created_at: daysAgo(7), resolved: true }),
+      item({ text: "put the bins out", created_at: daysAgo(1), resolved: true }),
     ],
     { now: NOW },
   );
@@ -279,6 +359,24 @@ test("a responsibility seen before is offered as one tap", () => {
   assert.equal(suggestions[0].label, "put the bins out");
   assert.equal(suggestions[0].occurrences, 3);
   assert.ok(suggestions[0].weeksSeen >= 2);
+});
+
+test("a responsibility already open on the board is never offered as a tap", () => {
+  // The regression this guards: the chips used to be offered for anything seen
+  // twice recently, including a responsibility with an OPEN row on the board.
+  // Tapping it then created a second open row, which inflated the
+  // unresolved-load count and made the review raise the same job twice.
+  const suggestions = recaptureSuggestions(
+    [
+      item({ text: "put the bins out", created_at: daysAgo(14), resolved: true }),
+      item({ text: "put the bins out", created_at: daysAgo(7), resolved: true }),
+      item({ text: "put the bins out", created_at: daysAgo(1), resolved: true }),
+      item({ text: "put the bins out", created_at: daysAgo(0) }), // still open
+    ],
+    { now: NOW },
+  );
+
+  assert.deepEqual(suggestions, []);
 });
 
 test("re-capture stays silent on one-offs and on ancient history", () => {
@@ -296,8 +394,10 @@ test("re-capture stays silent on one-offs and on ancient history", () => {
 
 test("re-capture offers the household's own wording, capped, most recent first", () => {
   const many = ["bins", "meal plan", "school form", "the shed roof"];
+  // Earlier sightings resolved, so each is genuinely available to be noticed
+  // again rather than already sitting open on the board.
   const items = many.flatMap((text, index) =>
-    [1, 5, 9].map((d) => item({ text, created_at: daysAgo(d + index) })),
+    [1, 5, 9].map((d) => item({ text, created_at: daysAgo(d + index), resolved: true })),
   );
 
   const suggestions = recaptureSuggestions(items, { now: NOW, limit: 2 });

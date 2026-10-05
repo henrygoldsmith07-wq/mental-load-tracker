@@ -92,6 +92,11 @@ if (!path) {
         // time to the first tap.
         "carried_by_user_id",
         "carried_at",
+        // Migration 009. Same reasoning as 007: a restored server missing
+        // these rejects every retraction as an unknown column, so the failure
+        // would surface on the first "That wasn't right" tap rather than here.
+        "retracted_at",
+        "retracted_by_user_id",
       ]) {
         if (!itemColumns.has(column)) {
           fail(`items is missing column "${column}" — this backup predates that migration`);

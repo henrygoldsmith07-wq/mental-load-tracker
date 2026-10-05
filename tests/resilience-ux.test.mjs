@@ -22,7 +22,7 @@ test("HTTP throttling and server failures keep captures queued", () => {
   assert.equal(isRetryableWriteError("Failed to validate", 400), false);
 });
 
-test("hard-rejected captures are restored to the capture box", async () => {
+test("hard-rejected captures are shown to the user, not silently dropped", async () => {
   const [items, capture, board] = await Promise.all([
     source("src/lib/items.ts"),
     source("src/components/CaptureBar.tsx"),
@@ -35,13 +35,41 @@ test("hard-rejected captures are restored to the capture box", async () => {
   assert.match(items, /isRetryableWriteError\(typed\.message, typed\.status\)/);
 
   assert.match(capture, /Promise<boolean>/);
-  assert.match(capture, /const accepted = await onCapture\(trimmed\)/);
-  assert.match(capture, /setText\(\(current\) => current \|\| trimmed\)/);
   assert.match(capture, /aria-busy=\{submitting\}/);
   assert.match(capture, /Saving…/);
 
+  // A rejected capture used to be merged back into the box with
+  // `current || trimmed`, which silently discarded it whenever the user had
+  // typed anything while the request was in flight — while the board banner
+  // still promised "its text is back in the box". The text is now shown
+  // explicitly, so the banner can be honest about what actually happened.
+  assert.match(capture, /setRejected\(trimmed\)/);
+  assert.doesNotMatch(capture, /setText\(\(current\) => current \|\| trimmed\)/);
+  assert.match(capture, /This didn&apos;t save: \{rejected\}/);
+
   assert.match(board, /That capture was not saved/);
-  assert.match(board, /text is back in the box/);
+  // Must NOT claim the text was returned to the box when it may not have been.
+  assert.doesNotMatch(board, /text is back in the box/);
+});
+
+test("several things listed at once become several captures", async () => {
+  const [capture, memory] = await Promise.all([
+    source("src/components/CaptureBar.tsx"),
+    source("src/lib/memory.ts"),
+  ]);
+
+  // Capture now splits pasted lists the same way the recall ritual always
+  // did. Previously a pasted "bins out / school form / milk" was stored as one
+  // row and CSS collapsed it into "bins out school form milk", silently
+  // losing two of the three things someone had just noticed.
+  assert.match(capture, /splitCapturedEntries\(trimmed\)/);
+  assert.match(memory, /export function splitCapturedEntries/);
+  // One rule, one definition: capture must not re-spell the separators.
+  assert.equal(
+    (capture.match(/split\(\[?\\n/g) ?? []).length,
+    0,
+    "CaptureBar must not define its own separator rule",
+  );
 });
 
 test("manual household joining accepts a full invite URL", async () => {

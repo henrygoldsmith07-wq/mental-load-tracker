@@ -2,41 +2,10 @@
 
 import { useMemo, useState } from "react";
 import type { Item } from "@/lib/types";
-import { buildMonthlyReview, findUpcoming } from "@/lib/patterns.mjs";
+import { buildMonthlyReview, type MonthlyReview } from "@/lib/patterns.mjs";
 
 const MAX_THEME_BARS = 6;
 const MAX_RECURRING_SHOWN = 4;
-
-type ThemePerson = {
-  key?: string;
-  userId?: string | null;
-  name: string;
-  count: number;
-  color?: string | null;
-};
-type MonthlyTheme = {
-  id: string;
-  label: string;
-  count: number;
-  people: ThemePerson[];
-};
-type MonthlyReview = {
-  themes: MonthlyTheme[];
-  recurringOpen: {
-    text: string;
-    occurrences: number;
-    bounced: boolean;
-    firstSeen?: string;
-    weeksBack?: number;
-    noticedBy: (
-      | [string, number]
-      | [string, number, string | null, string]
-    )[];
-  }[];
-  upcoming?: { text: string; label: string; daysAhead: number }[];
-  forecast?: { weekday: string; count: number; total: number; sentence: string } | null;
-  insights: { id: string; kind: string; sentence: string; starter: string }[];
-};
 
 export type Props = {
   items: Item[];
@@ -69,12 +38,18 @@ function CopyStarterButton({ starter }: { starter: string }) {
 }
 
 export default function MonthlyPatterns({ items, review }: Props) {
-  const computed = useMemo(
-    () => buildMonthlyReview(items) as MonthlyReview,
-    [items],
-  );
+  // `computed` used to be built unconditionally and then thrown away whenever
+  // `review` was supplied — which the parent always does. `buildMonthlyReview`
+  // runs the rhythm engine twice internally, so that was a full second pass of
+  // the most expensive derivation on this screen, every render, for nothing.
+  const computed = useMemo(() => (review ? null : buildMonthlyReview(items)), [items, review]);
   const resolved = review ?? computed;
-  const upcoming = useMemo(() => findUpcoming(items), [items]);
+  if (!resolved) return null;
+
+  // `upcoming` came from a second source (`findUpcoming(items)`) rather than
+  // from the review it is already inside, so the list shown could disagree
+  // with the review that produced it.
+  const upcoming = resolved.upcoming;
   const forecast = resolved.forecast ?? null;
 
   const { themes, recurringOpen, insights } = resolved;

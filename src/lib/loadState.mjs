@@ -30,7 +30,6 @@
  * Free of I/O and React so `node --test` can exercise it with a fixed clock.
  */
 
-import { splitOpenByCarry } from "./carrying.mjs";
 import { weekKeyOf } from "./rhythm.mjs";
 
 /** Open for at least this long and it is reported as "been open a while". */
@@ -47,19 +46,52 @@ export const UNHELD_PREVIEW_LIMIT = 3;
 
 const DAY_MS = 86_400_000;
 
+/**
+ * How far ahead of the reference clock a capture may be dated before we stop
+ * believing the record.
+ *
+ * Small negative elapsed time is not clock skew, it is simply now: a row
+ * stamped the instant it was captured is legitimately a few milliseconds ahead
+ * of whatever clock a later render happens to read. Treating that as skew made
+ * the review answer "Nothing is open right now." about a thing noticed seconds
+ * earlier, because the two clocks differed by ~200ms. Genuine skew — a client
+ * whose clock is hours or days out — still fails this test and is still
+ * dropped, which is the behaviour that guard exists for.
+ */
+export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000;
+
 /** Whole days since a capture was made, never negative and never NaN. */
 export function daysOpen(item, now = new Date()) {
   const created = new Date(item?.created_at ?? "");
   if (Number.isNaN(created.getTime())) return null;
   const elapsed = now.getTime() - created.getTime();
-  if (elapsed < 0) return null;
-  return Math.floor(elapsed / DAY_MS);
+  if (elapsed < -CLOCK_SKEW_TOLERANCE_MS) return null;
+  return Math.max(0, Math.floor(elapsed / DAY_MS));
 }
 
-/** Whole weeks since a capture was made. The unit the rhythm engine uses. */
+/**
+ * Whole calendar weeks since a capture was made.
+ *
+ * Deliberately measured against the SAME week boundary the rest of the product
+ * uses (`weekKeyOf`), not a rolling seven days. Rolling windows are out of
+ * phase with calendar weeks by up to nearly a full week, which made this
+ * module disagree with itself: at 01:00 on a Sunday an item captured the
+ * previous Sunday at 23:30 is in the PREVIOUS calendar week, yet seven rolling
+ * days had not elapsed, so it reported "since this week" AND sorted as the
+ * newest open item. Every week-boundary claim in the product now derives from
+ * one definition, so `weeksOpen === 0` and `capturedThisWeek` agree by
+ * construction rather than by coincidence.
+ *
+ * @returns {number | null}
+ */
 export function weeksOpen(item, now = new Date()) {
-  const days = daysOpen(item, now);
-  return days === null ? null : Math.floor(days / 7);
+  const created = new Date(item?.created_at ?? "");
+  if (Number.isNaN(created.getTime())) return null;
+  if (daysOpen(item, now) === null) return null;
+  const from = Date.parse(`${weekKeyOf(created)}T00:00:00`);
+  const to = Date.parse(`${weekKeyOf(now)}T00:00:00`);
+  if (Number.isNaN(from) || Number.isNaN(to)) return null;
+  return Math.max(0, Math.round((to - from) / (7 * DAY_MS)));
 }
 
 /**
@@ -137,13 +169,21 @@ export function openLooseEnds(items, now = new Date()) {
  */
 export function unresolvedLoad(items, now = new Date()) {
   const open = openLooseEnds(items, now);
-  const carried = splitOpenByCarry(items);
   const stale = open.filter((row) => row.stale);
   const unheld = open.filter((row) => !row.carriedByUserId);
+  // Counted from the SAME rows as everything else. This previously read
+  // `splitOpenByCarry(items)`, which applies no date filter at all, while
+  // openCount and unheldCount came from `openLooseEnds`, which drops rows with
+  // an invalid or clock-skewed future timestamp. A carried row outside the
+  // filtered set therefore produced the sentence "2 things are still open. 2
+  // of them have nobody on them yet, while 1 thing does" — arithmetic that
+  // does not add up, printed by the one panel the product asks people to trust.
+  // Every number below now describes one population.
+  const carried = open.filter((row) => row.carriedByUserId);
 
   return {
     openCount: open.length,
-    carriedCount: carried.carried,
+    carriedCount: carried.length,
     unheldCount: unheld.length,
     staleCount: stale.length,
     thisWeekCount: open.filter((row) => row.capturedThisWeek).length,
@@ -219,8 +259,14 @@ export function buildRedistributionPrompt(items, now = new Date()) {
   const distinctCarriers = new Set(
     open.map((row) => row.carriedByUserId).filter(Boolean),
   );
-  const householdHasTwoPeople = distinctCarriers.size >= 1;
-  if (unheld.length === 0 || !householdHasTwoPeople) return null;
+  // Named for what it actually tests, because the previous name said "two
+  // people" while the test was "at least one" — an invitation for the next
+  // reader to "fix" it to `>= 2` and silently break the contract. It is
+  // deliberately NOT a check that a partner exists: the real question is
+  // whether anyone has ever said they are on something, because a household
+  // where nobody has used the word yet cannot redistribute to anybody.
+  const somebodyHasEverCarried = distinctCarriers.size >= 1;
+  if (unheld.length === 0 || !somebodyHasEverCarried) return null;
 
   // Oldest first: the thing that has waited longest is the one worth a look.
   const candidate = unheld[0];

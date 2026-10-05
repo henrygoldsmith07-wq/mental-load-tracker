@@ -340,6 +340,46 @@ export function useHouseholdItems(membership: Membership | null) {
     [refresh],
   );
 
+  // Withdraw a capture that was wrong. The row stays on the server — the
+  // record of what was noticed is not rewritten — so the client keeps it in the
+  // list and lets the derived surfaces filter it out, exactly as it already
+  // filters unsynced captures rather than hiding them optimistically away.
+  const setRetracted = useCallback(
+    async (id: string, retracted: boolean) => {
+      if (id.startsWith("pending:") || mutatingRef.current.has(id)) return;
+      mutatingRef.current.add(id);
+      setActionError(null);
+      setMutatingItemIds((previous) => new Set(previous).add(id));
+      try {
+        const updated = await api<Item>(
+          `/api/items/${id}/retracted`,
+          json("PATCH", { retracted }),
+        );
+        setServerItems((previous) =>
+          previous.map((item) => (item.id === id ? updated : item)),
+        );
+      } catch (requestError) {
+        const typed = requestError as ApiError;
+        diagnostics.record({
+          class: "write-failure",
+          context: "items:retract",
+          outcome: "error",
+          code: typed.code,
+        });
+        setActionError(typed.message);
+      } finally {
+        mutatingRef.current.delete(id);
+        setMutatingItemIds((previous) => {
+          const next = new Set(previous);
+          next.delete(id);
+          return next;
+        });
+        void refresh();
+      }
+    },
+    [refresh],
+  );
+
   return {
     items,
     loading,
@@ -355,5 +395,6 @@ export function useHouseholdItems(membership: Membership | null) {
     reopenItem: (id: string) => setResolved(id, false),
     setResolutionScope,
     setCarriedBy,
+    setRetracted,
   };
 }

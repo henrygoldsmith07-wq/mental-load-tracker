@@ -7,7 +7,7 @@
  */
 
 import { inferCategory } from "./categories.mjs";
-import { buildRhythms, weekKeyOf } from "./rhythm.mjs";
+import { indexRhythms, weekKeyOf } from "./rhythm.mjs";
 
 /**
  * Collapse capture text to a comparable form so repeats count as recurring
@@ -52,13 +52,11 @@ export function summarizeWeek(items, now = new Date()) {
   const weekKey = weekKeyOf(now);
 
   // Recurrence comes from the shared engine, so this panel cannot call two
-  // captures one responsibility while the forecast calls them two.
-  const rhythmByCapture = new Map();
-  for (const rhythm of buildRhythms(list, { now, minCaptures: 1 })) {
-    for (const item of rhythm.items) {
-      if (item?.id) rhythmByCapture.set(String(item.id), rhythm);
-    }
-  }
+  // captures one responsibility while the forecast calls them two. This used
+  // to rebuild the capture-id → rhythm index inline, which is the exact body
+  // the engine already exports as `indexRhythms`; a second copy of that index
+  // would be free to drift from the engine's own grouping.
+  const rhythmByCapture = indexRhythms(list, { now, minCaptures: 1 });
 
   let noticed = 0;
   let markedDone = 0;

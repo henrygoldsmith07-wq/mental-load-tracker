@@ -62,6 +62,7 @@ export {
   setItemResolutionScope,
   clearItemResolutionScope,
   setItemCarriedBy,
+  setItemRetracted,
   type SerializedItem,
 } from "./items";
 

@@ -93,13 +93,19 @@ export function loadPendingWrites(storage, key) {
  * Persist the queue after every mutation. The in-memory queue remains usable
  * when browser storage is unavailable.
  *
+ * The cap keeps the NEWEST entries, not the oldest. It previously did the
+ * opposite, which dropped exactly the wrong capture: someone offline who had
+ * just noticed something was the newest write, and it was the one thrown away
+ * while a week-old entry survived. Losing what is still in someone's head is
+ * the failure this queue exists to prevent.
+ *
  * @param {StorageLike} storage
  * @param {string} key
  * @param {PendingWrite[]} entries
  */
 export function savePendingWrites(storage, key, entries) {
   try {
-    const bounded = entries.slice(0, MAX_PENDING_WRITES);
+    const bounded = entries.slice(-MAX_PENDING_WRITES);
     if (bounded.length === 0) {
       storage.removeItem(key);
     } else {

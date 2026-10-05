@@ -15,6 +15,8 @@ type Props = {
   onAttribute?: (id: string, scope: string | null) => void;
   /** Optional, self-declared only: take this on, or put it down. */
   onCarry?: (id: string, carrying: boolean) => void;
+  /** Withdraw a capture that was not right. Self-only, open-only. */
+  onRetract?: (id: string, retracted: boolean) => void;
   currentName: string;
   currentUserId?: string;
   partnerName?: string;
@@ -170,6 +172,7 @@ function ItemRow({
   onReopen,
   onAttribute,
   onCarry,
+  onRetract,
   currentName,
   currentUserId,
   partnerName,
@@ -180,6 +183,7 @@ function ItemRow({
   onReopen: (id: string) => void;
   onAttribute: (id: string, scope: string | null) => void;
   onCarry: ((id: string, carrying: boolean) => void) | undefined;
+  onRetract: ((id: string, retracted: boolean) => void) | undefined;
   currentName: string;
   currentUserId?: string;
   partnerName?: string;
@@ -187,6 +191,10 @@ function ItemRow({
 }) {
   const pending = Boolean(item.pending);
   const resolved = item.resolved && !pending;
+  // A withdrawn capture stays visible to the person who withdrew it, because a
+  // retraction has to be undoable by the same person. It reads as withdrawn
+  // rather than as work, and it is excluded from every derived surface.
+  const retracted = Boolean(item.retracted_at);
   const scope = isResolutionScope(item.resolution_scope) ? item.resolution_scope : null;
   // Two different marks, and neither of them claims who did the work:
   // capturing means "this exists"; marking done means "this is dealt with".
@@ -226,7 +234,9 @@ function ItemRow({
       className={`flex items-start gap-3 rounded-lg border p-3 ${
         pending
           ? "border-dashed border-amber-400 dark:border-amber-600"
-          : "border-zinc-200 dark:border-zinc-800"
+          : retracted
+            ? "border-zinc-200 bg-zinc-50 opacity-70 dark:border-zinc-800 dark:bg-zinc-900/40"
+            : "border-zinc-200 dark:border-zinc-800"
       }`}
     >
       <button
@@ -252,13 +262,18 @@ function ItemRow({
       <div className="min-w-0 flex-1">
         <p
           className={`text-sm ${
-            resolved ? "text-zinc-500 line-through dark:text-zinc-400" : ""
+            resolved || retracted ? "text-zinc-500 line-through dark:text-zinc-400" : ""
           }`}
         >
           {item.text}
           {pending && (
             <span className="ml-2 align-middle text-xs font-medium text-amber-700 dark:text-amber-400">
               saving…
+            </span>
+          )}
+          {retracted && (
+            <span className="ml-2 align-middle text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              withdrawn
             </span>
           )}
         </p>
@@ -293,6 +308,20 @@ function ItemRow({
         {resolved && onAttribute && (
           <AttributionChips item={item} onAttribute={onAttribute} disabled={saving} />
         )}
+        {/* Retracting is offered only on your own still-open capture. The
+            server enforces the same rule, so this is presentation, not the
+            guarantee — a hidden control here is not what keeps the partner's
+            record safe from being quietly altered. */}
+        {!resolved && !pending && onRetract && item.created_by === currentUserId && (
+          <button
+            type="button"
+            onClick={() => onRetract(item.id, !item.retracted_at)}
+            disabled={saving}
+            className="mt-1 text-xs text-zinc-400 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:text-zinc-500 dark:focus-visible:outline-zinc-100"
+          >
+            {item.retracted_at ? "Put this back" : "That wasn't right"}
+          </button>
+        )}
       </div>
     </li>
   );
@@ -305,6 +334,7 @@ export default function ItemsFeed({
   onReopen,
   onAttribute,
   onCarry,
+  onRetract,
   currentName,
   currentUserId,
   partnerName,
@@ -341,6 +371,13 @@ export default function ItemsFeed({
   }
 
   const { today, thisWeek, earlier } = groupItems(items);
+  // NOTE: an open count on the board was tried and removed. It read well in
+  // isolation, but the weekly review already opens with the same sentence —
+  // "1 thing is still open. None of them has anyone on it yet." — so the board
+  // was saying half of it, with the second half hidden behind the ritual. Two
+  // panels stating the same fact in two different lengths is the kind of drift
+  // this codebase is built to avoid. The rows themselves already carry the
+  // open/closed state and the age.
   const sections: [string, Item[]][] = [
     ["Today", today],
     ["This week", thisWeek],
@@ -375,6 +412,7 @@ export default function ItemsFeed({
                   onReopen={onReopen}
                   onAttribute={onAttribute ?? (() => {})}
                   onCarry={onCarry}
+                  onRetract={onRetract}
                   currentName={currentName}
                   currentUserId={currentUserId}
                   partnerName={partnerName}
