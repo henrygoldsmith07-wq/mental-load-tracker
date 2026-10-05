@@ -8,12 +8,17 @@
  * single guided narrative instead:
  *
  *   1. What happened        what entered the shared board this week
- *   2. What may have been invisible   one or two observations, only when
+ *   2. What is still open   the WHOLE unresolved pile, of any age, split by
+ *                            whether anyone has said they are on it — the seed
+ *                            of any fair redistribution
+ *   3. What may have been invisible   one or two observations, only when
  *                                     the evidence is actually strong enough
- *   3. What keeps coming back         recurring responsibilities, in the
+ *   4. What keeps coming back         recurring responsibilities, in the
  *                                     household's own words
- *   4. What may surface next          high-confidence look-ahead only
- *   5. A conversation prompt          one neutral thing to talk about
+ *   5. What may surface next          high-confidence look-ahead only
+ *   6. A conversation prompt          one neutral thing to talk about, plus a
+ *                                     redistribution question when something
+ *                                     is genuinely unheld
  *
  * Two rules shape every step. Silence is preferable to a weak insight: a step
  * with thin evidence is empty and says so, rather than filling the space. And
@@ -31,6 +36,11 @@
 
 import { attributionEvidence, createDoerResolver, describeAttribution } from "./attribution.mjs";
 import { forecastUpcomingWork } from "./forecast.mjs";
+import {
+  buildRedistributionPrompt,
+  describeUnresolvedLoad,
+  unresolvedLoad,
+} from "./loadState.mjs";
 import { buildMonthlyReview } from "./patterns.mjs";
 import { buildRhythms, weekKeyOf, weekdayName } from "./rhythm.mjs";
 import { summarizeWeek } from "./weekly.mjs";
@@ -54,13 +64,20 @@ function plural(count, one, many) {
  * Counts only what the record holds: captures created this week, and items
  * marked done this week. "Marked done", never "handled": the record says who
  * marked it, which is not who did it.
+ *
+ * `stillOpen` is deliberately NOT the household's open load. It counts only
+ * this week's captures that are unresolved, and it is labelled that way in the
+ * copy (`thisWeekOpen`) because reading it as "N still are open" understated
+ * every backlog older than seven days — a household could carry a pile of
+ * week-old loose ends and be told the board was nearly clear. The real
+ * unresolved load, counted across all ages, comes from `unresolvedLoad()`.
  */
 export function buildWhatHappened(items, now = new Date()) {
   const summary = summarizeWeek(items, now);
   const counts = {
     noticed: summary.noticed,
     markedDone: summary.resolved,
-    stillOpen: summary.stillOpen,
+    thisWeekOpen: summary.stillOpen,
     recurring: summary.recurring,
   };
   const headline =
@@ -76,15 +93,20 @@ export function buildWhatHappened(items, now = new Date()) {
 }
 
 /**
- * Step 2 — what may have been invisible.
+ * Step 3 — what may have been invisible.
  *
  * Only the observations that clear their own evidence bar. The attribution
  * sentence is the one place the review may speak about who did work, and only
  * when the household attributed enough items to two people. Everything else in
  * this step describes the shape of the week, never a verdict about a person.
  */
-export function buildWhatWasInvisible(items, members = null) {
-  const review = buildMonthlyReview(items, new Date(), members);
+export function buildWhatWasInvisible(items, members = null, now = new Date()) {
+  // `now` was previously hardcoded to the real clock, which made the exported
+  // `buildWeeklyReview(items, now, members)` not a function of its `now`
+  // argument and this step untestable with a fixed clock — the one thing the
+  // module header promises. It also made step 3 disagree with step 4 about
+  // the same history whenever they crossed a month boundary.
+  const review = buildMonthlyReview(items, now, members);
   const attribution = attributionEvidence(items, createDoerResolver(members));
   const attributionSummary = describeAttribution(attribution);
 
@@ -105,7 +127,7 @@ export function buildWhatWasInvisible(items, members = null) {
 }
 
 /**
- * Step 3 — what keeps coming back.
+ * Step 4 — what keeps coming back.
  *
  * Recurring responsibilities, named the way the household would recognise
  * them: "Laundry planning has appeared in 3 different weeks." Never the
@@ -130,7 +152,7 @@ export function buildWhatComesBack(items, now = new Date()) {
 }
 
 /**
- * Step 4 — what may surface next.
+ * Step 5 — what may surface next.
  *
  * High confidence only. A rhythm that recurred but lands irregularly is not
  * worth a look-ahead — that would be an invented deadline, and the product
@@ -180,7 +202,38 @@ export function buildConversationPrompt(items, now = new Date()) {
 }
 
 /**
- * The whole review as five steps, each of which may honestly be empty.
+ * Step 2 — what is still open.
+ *
+ * Unlike the other steps this one answers "now", not "this week". It counts
+ * the WHOLE unresolved pile, whatever its age, and splits it by whether anyone
+ * has declared themselves on it. That split is the seed of every fair
+ * redistribution: an unheld thing is the only kind that can move, and a held
+ * one is not a problem to be solved.
+ *
+ * Silence is the default. An empty or near-empty board says nothing rather
+ * than something reassuring.
+ */
+export function buildWhatIsStillOpen(items, now = new Date()) {
+  const load = unresolvedLoad(items, now);
+  return {
+    ...load,
+    sentence: describeUnresolvedLoad(load),
+  };
+}
+
+/**
+ * Step 6 — a redistribution prompt, when there is genuinely something to move.
+ *
+ * Returns null unless an open item has nobody on it. It is a question about one
+ * named thing, not a list of jobs handed out — and it never assigns it to
+ * anyone. See `buildRedistributionPrompt`.
+ */
+export function buildRedistribution(items, now = new Date()) {
+  return buildRedistributionPrompt(items, now);
+}
+
+/**
+ * The whole review as six steps, each of which may honestly be empty.
  *
  * @param {Array<object>} items confirmed captures
  * @param {Date} [now]
@@ -188,21 +241,29 @@ export function buildConversationPrompt(items, now = new Date()) {
  */
 export function buildWeeklyReview(items, now = new Date(), members = null) {
   const happened = buildWhatHappened(items, now);
-  const invisible = buildWhatWasInvisible(items, members);
+  const stillOpen = buildWhatIsStillOpen(items, now);
+  const invisible = buildWhatWasInvisible(items, members, now);
   const comingBack = buildWhatComesBack(items, now);
   const nextUp = buildWhatMaySurfaceNext(items, now);
   const conversation = buildConversationPrompt(items, now);
+  const redistribution = buildRedistribution(items, now);
 
   return {
     weekKey: weekKeyOf(now),
     happened,
+    stillOpen,
     invisible,
     comingBack,
     nextUp,
     conversation,
+    redistribution,
     // True when the review has anything at all to say beyond step 1. Used to
-    // render a single quiet line instead of five empty sections.
+    // render a single quiet line instead of six empty sections.
     hasReflection:
-      invisible.hasAnything || comingBack.length > 0 || nextUp.length > 0,
+      invisible.hasAnything ||
+      comingBack.length > 0 ||
+      nextUp.length > 0 ||
+      stillOpen.hasAnything ||
+      redistribution !== null,
   };
 }

@@ -52,8 +52,16 @@ test("every recurrence surface derives identity from the one shared engine", asy
   // the invariant that stops two panels contradicting each other: if any of
   // these called clusterByTopic directly with its own threshold, the forecast
   // could call something a rhythm that the monthly review did not.
+  //
+  // `indexRhythms` counts as asking the engine: it is the engine's own export
+  // for "capture id → rhythm", and `weekly.mjs` was previously rebuilding that
+  // index inline — the exact body of the function it now calls.
   for (const [name, src] of Object.entries(surfaces)) {
-    assert.match(src, /buildRhythms/, `${name} must use the shared engine`);
+    assert.match(
+      src,
+      /buildRhythms|indexRhythms/,
+      `${name} must use the shared engine`,
+    );
     assert.doesNotMatch(
       src,
       /clusterByTopic\s*\(/,

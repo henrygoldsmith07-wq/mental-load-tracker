@@ -23,13 +23,16 @@ Do not add a feature merely because a competitor has one.
 
 ## The rule that governs all the insight copy
 
-The database records exactly two facts about finishing something:
+The database records exactly three facts about a thing's life — two about
+finishing it, and one about who has it right now:
 
 | Column | Means |
 | --- | --- |
 | `noticed_by` / `created_by` | who WROTE IT DOWN |
 | `resolved_by` | who MARKED IT DONE |
 | `resolution_scope` | who ACTUALLY DID IT — only if the household said so |
+| `carried_by_user_id` | who says they HAVE IT RIGHT NOW — self-declared, only |
+| `retracted_at` | when its capturer WITHDREW it — the row stays, every panel ignores it |
 
 "Marked done" is **not** "handled". One person very often marks a thing done
 that the other actually did.
@@ -37,7 +40,8 @@ that the other actually did.
 So the wording rules are:
 
 - Safe: "captured by", "noticed by", "marked resolved by", "appeared
-  repeatedly", "may reflect anticipating", "looks like keeping track".
+  repeatedly", "may reflect anticipating", "looks like keeping track",
+  "has someone on it", "nobody has said they are on it", "open for N weeks".
 - Unsafe unless the data proves it: "X handled…", "X carries…", "X did
   most…", "X is responsible for…".
 - A claim about who is DOING work requires
@@ -48,6 +52,62 @@ So the wording rules are:
 `tests/attribution-rhythm.test.mjs` enforces most of this. If you add a new
 insight, add the same kind of assertion.
 
+## The rule that governs carrying
+
+`carried_by_user_id` is the only forward-looking ownership fact in the
+product. It exists so the review can tell "nobody has taken this on" apart
+from "someone already has it" — the distinction that makes a fair handover
+possible at all.
+
+It is NOT an assignment, and the guarantee is structural rather than a
+convention:
+
+- `setItemCarriedBy(db, userId, itemId, carrying)` is the only writer in the
+  codebase and takes no target, no assignee and no due date. There is
+  deliberately no sibling operation that can name somebody else, so a rota
+  cannot be bolted on later. Keep it that way: if you ever need to name a
+  third person, you have left the product.
+- Marking an item done clears the carry. Carrying is present tense; a closed
+  item has no present, and a carried-but-done row would read as "this person
+  is still doing it".
+- Never count carries per person and never phrase a comparison between the
+  two partners. Report coverage — "3 of 8 open things have someone on them".
+  The split is already visible on each row, self-declared; the product does
+  not rank it for them.
+- Never prompt a redistribution when nobody has ever carried anything. There
+  is nobody to redistribute to, and asking a solo household to hand work to
+  nobody is the failure mode, not a nicety.
+
+`tests/household-load.test.mjs` and the carrying cases in
+`tests/backend.integration.test.ts` enforce this. Any new surface that reads
+this column needs the same kind of assertion.
+
+## The rule that governs retraction
+
+`retracted_at` exists because every other word for "this capture was wrong"
+was a claim: marking done asserts the work happened, reopening asserts it is
+still outstanding. Without it, a typo permanently contaminated every derived
+surface, because each one treats every row as true.
+
+- **Retract, never delete.** The row is retained and filtered out of every
+  derived surface. Deleting it would erase the fact that someone had been
+  asked about it, rewriting history underneath the partner who read it.
+- **Self-only, and open-only.** You may withdraw what *you* captured, never
+  your partner's, and never something already marked done — a closed item is
+  the review's memory of work that happened. Both rules are enforced
+  server-side; a hidden control is presentation, not a guarantee.
+- **No target parameter**, for the same structural reason as carrying. If you
+  need to retract on someone's behalf, you have left the product.
+- **Reversible by the same person.** Mistaking a correction for a verdict must
+  not itself require a correction.
+- **No product signal.** How often a household retracts is a fact about its
+  honesty habits, not a measure of the product. A rate here would invite
+  optimising the wrong thing.
+
+Filter retracted rows at the single point where confirmed rows are derived
+(`Board.tsx`), not in each consumer — that is what stops a withdrawn capture
+colouring one panel but not another.
+
 ## Architecture
 
 - `src/lib/rhythm.mjs` — the single rhythm engine. Weekly digest, invisible-
@@ -57,6 +117,31 @@ insight, add the same kind of assertion.
   that checks exactly this.
 - `src/lib/attribution.mjs` — who did the work, and, mostly, when we do not
   know. No I/O, no React.
+- `src/lib/carrying.mjs` — who has a thing right now. Deliberately the
+  smallest vocabulary in the product: one optional fact, one boolean.
+- `src/lib/loadState.mjs` — the unresolved-load engine. Counts the whole open
+  pile, not just this week, orders it oldest-first, and splits it by whether
+  anyone has declared themselves on it. `buildRedistributionPrompt` lives here
+  too, and returns null unless a fair swap is genuinely possible.
+- **Never drop a row for being slightly in the future.** `created_at` is stamped
+  at capture and a screen's clock is read at render, so the two differ by a few
+  hundred milliseconds as a matter of course. Treating that as clock skew
+  silently emptied the entire load panel — "Nothing is open right now." about a
+  thing captured seconds earlier. Only refuse a row past
+  `CLOCK_SKEW_TOLERANCE_MS`, which is real skew.
+- A screen that computes many things about the same history takes **one
+  clock** (`useClock`), so two steps cannot disagree across a week or month
+  boundary — but it must be current, never frozen at mount, for the reason
+  above.
+- `src/lib/recapture.mjs` — one-tap re-capture of a known rhythm. Reads the
+  shared engine; invents no wording of its own, and withholds a chip for any
+  responsibility already open on the board so it cannot manufacture duplicates.
+- `src/lib/memory.ts` also owns `splitCapturedEntries`, the one rule for
+  reading a pasted list as several things. Capture and the recall ritual both
+  call it; neither may re-spell the separators.
+- Week boundaries have exactly one definition: `weekKeyOf` in `rhythm.mjs`.
+  `date.ts` and `server/signals.ts` import it rather than recomputing it. A
+  second implementation is how a member-week splits in two inside the metrics.
 - `src/lib/server/` — the service layer, split by domain (`auth`,
   `households`, `invitations`, `items`, `audit`, `auditLog`, `study`,
   `membership`, `validation`, `recovery`). `noticed.ts` is a barrel so old

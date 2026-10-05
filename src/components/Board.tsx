@@ -10,6 +10,7 @@ import StudyPanel from "@/components/StudyPanel";
 import WeeklyReview from "@/components/WeeklyReview";
 import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems } from "@/lib/items";
+import { recaptureSuggestions as recaptureSuggestionsFor } from "@/lib/recapture.mjs";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -52,6 +53,8 @@ export default function Board({
     resolveItem,
     reopenItem,
     setResolutionScope,
+    setCarriedBy,
+    setRetracted,
   } = useHouseholdItems(membership);
 
   // Opt-in study mode: assignment is fetched from the household-
@@ -66,8 +69,14 @@ export default function Board({
   const [consentStatus, setConsentStatus] = useState<ConsentStatus | undefined>(undefined);
   const [reviewPulsePending, setReviewPulsePending] = useState(true);
   const [memoryRevealed, setMemoryRevealed] = useState(false);
+  // The one population every derived surface may reason about: server-confirmed
+  // rows, minus anything the person who captured it withdrew. Retracted rows
+  // are still on the server — the record of what was noticed is not rewritten —
+  // but they must not count towards load, rhythm, the review, or the memory
+  // ritual. Filtering here rather than in each consumer is what keeps a
+  // withdrawn capture from quietly colouring one panel but not another.
   const confirmedItems = useMemo(
-    () => items.filter((item) => !item.pending),
+    () => items.filter((item) => !item.pending && !item.retracted_at),
     [items],
   );
   // Items the partner MARKED DONE this week. The pre-reveal memory ritual
@@ -87,6 +96,34 @@ export default function Board({
     !studyActive || studyArmState === "insight";
   const showInsightSurfaces =
     !studyActive || (studyArmState === "insight" && !reviewPulsePending);
+
+  // The partner's display name, derived from the record the board already
+  // holds rather than from another fetch. `noticed_by` is the name as that
+  // user wrote it, so the newest such row is the freshest label — the same
+  // reason the rhythm engine prefers the most recent phrasing. Falls back to
+  // null when the partner has not appeared in the record yet.
+  const partnerName = useMemo(() => {
+    // A holder object rather than a narrowed local: assignments made inside the
+    // helper closure are not tracked by control-flow analysis, so a plain
+    // `let` would be inferred as `never` at the read below.
+    const best: { name: string | null; at: string } = { name: null, at: "" };
+    const consider = (userId: string | null, name: string | null, at: string) => {
+      if (!userId || !name || userId === membership.user_id) return;
+      if (best.name === null || at.localeCompare(best.at ?? "") > 0) {
+        best.name = name;
+        best.at = at;
+      }
+    };
+    for (const item of confirmedItems) {
+      consider(item.created_by, item.noticed_by, item.created_at ?? "");
+      consider(
+        item.resolved_by_user_id,
+        item.resolved_by,
+        item.resolved_at ?? item.created_at ?? "",
+      );
+    }
+    return best.name;
+  }, [confirmedItems, membership.user_id]);
 
   const hiddenItemIds = useMemo(
     () =>
@@ -207,8 +244,13 @@ export default function Board({
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          That capture was not saved. Its text is back in the box so you can
-          edit it or try again.
+          {/* Deliberately does not claim where the text went. The old wording asserted
+              that the text had been returned to the input, which was false
+              whenever anyone had typed while the request was in flight —
+              CaptureBar now shows the unsaved text itself, so this only has to
+              say what happened. */}
+          That capture was not saved. The text is shown below so you can try
+          again.
         </p>
       )}
       {actionError && (
@@ -230,6 +272,14 @@ export default function Board({
         </p>
       )}
     </>
+  );
+
+  // Responsibilities the household has captured before and that are plausibly
+  // due again. Derived on-device from the shared rhythm engine — no request,
+  // and nothing is created until someone actually taps one.
+  const recaptureSuggestions = useMemo(
+    () => recaptureSuggestionsFor(confirmedItems),
+    [confirmedItems],
   );
 
   return (
@@ -269,7 +319,7 @@ export default function Board({
         >
           Capture
         </h2>
-        <CaptureBar onCapture={addItem} />
+        <CaptureBar onCapture={addItem} suggestions={recaptureSuggestions} />
       </section>
 
       <section aria-labelledby="board-noticed" className="flex flex-col gap-4">
@@ -287,7 +337,11 @@ export default function Board({
             onResolve={resolveItem}
             onReopen={reopenItem}
             onAttribute={setResolutionScope}
+            onCarry={setCarriedBy}
+            onRetract={setRetracted}
             currentName={membership.display_name}
+            currentUserId={membership.user_id}
+            partnerName={partnerName ?? undefined}
             mutatingItemIds={mutatingItemIds}
           />
         )}

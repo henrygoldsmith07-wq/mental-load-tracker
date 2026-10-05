@@ -32,6 +32,10 @@ type ItemRow = {
   resolved_by_user_id: string | null;
   resolved_at: string | null;
   resolution_scope: string | null;
+  carried_by_user_id: string | null;
+  carried_at: string | null;
+  retracted_at: string | null;
+  retracted_by_user_id: string | null;
 };
 
 export type SerializedItem = Omit<ItemRow, "resolved"> & { resolved: boolean };
@@ -128,6 +132,11 @@ export function createItem(
  *
  * Reopening clears the attribution: a scope recorded for a previous resolution
  * must not silently survive onto a different one.
+ *
+ * Marking done also clears any carry. Carrying is a statement about the
+ * present tense ("this is on me now"), so once the item is closed there is
+ * nothing left to carry, and a stale carrier on a finished item would read as
+ * "this person is still doing it" when in fact they are not.
  */
 export function setItemResolved(
   db: Database,
@@ -140,7 +149,8 @@ export function setItemResolved(
   assert(item, 404, "item_not_found", "Item not found");
   const member = requireMember(db, item.household_id, userId);
   db.prepare(`UPDATE items
-      SET resolved = ?, resolved_by = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_scope = NULL
+      SET resolved = ?, resolved_by = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_scope = NULL,
+          carried_by_user_id = NULL, carried_at = NULL
     WHERE id = ?`)
     .run(
       resolvedInput ? 1 : 0,
@@ -210,4 +220,133 @@ export function clearItemResolutionScope(
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 
+/**
+ * Take an open item on, or put it back down. Self-declared, always.
+ *
+ * This is the only writer of `carried_by_user_id` in the entire codebase, and
+ * it takes no user id, no target, and no due date: the carrier is always the
+ * signed-in member and the "when" is now. There is deliberately no sibling
+ * operation that accepts someone else's id, which is what makes a rota or a
+ * chore chart impossible rather than merely discouraged — nobody, anywhere,
+ * can put a job on another person through this API.
+ *
+ * Marking an item done clears the carry (see `setItemResolved`), and a
+ * finished item cannot be carried, so "carrying" can never survive into a
+ * state where it would misrepresent who is currently doing something.
+ */
+export function setItemCarriedBy(
+  db: Database,
+  userId: string,
+  itemId: string,
+  carryingInput: unknown,
+) {
+  assert(
+    typeof carryingInput === "boolean",
+    400,
+    "invalid_carry",
+    "Carrying must be a boolean",
+  );
+  const item = db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow | undefined;
+  assert(item, 404, "item_not_found", "Item not found");
+  requireMember(db, item.household_id, userId);
+  assert(
+    !item.resolved,
+    409,
+    "item_already_resolved",
+    "Only an open item can be carried",
+  );
+
+  if (carryingInput) {
+    db.prepare(
+      "UPDATE items SET carried_by_user_id = ?, carried_at = ? WHERE id = ?",
+    ).run(userId, new Date().toISOString(), itemId);
+    // Only the fact that carrying is used at all. Never whose, never about what:
+    // a per-person count of this would turn the column into a fairness meter,
+    // which is precisely what this feature must not become.
+    recordProductSignal(db, {
+      householdId: item.household_id,
+      name: "item_carried",
+      userId,
+    });
+  } else {
+    db.prepare(
+      "UPDATE items SET carried_by_user_id = NULL, carried_at = NULL WHERE id = ?",
+    ).run(itemId);
+  }
+
+  return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
+}
+
 export { recordEvent };
+
+/**
+ * Withdraw a capture that should not have existed.
+ *
+ * The missing verb. Marking an item done asserts the work happened; reopening
+ * asserts it is still outstanding. Neither can say "that did not happen", so a
+ * typo or a mistaken capture used to contaminate the rhythm engine, the weekly
+ * review and the attribution evidence forever.
+ *
+ * The rules, and why each is the way it is:
+ *
+ *   * SELF-ONLY. You can withdraw what you captured, never what your partner
+ *     captured. Otherwise one person could quietly delete the other's
+ *     observations from the shared record. This is enforced here, server-side,
+ *     rather than by simply not rendering a control.
+ *   * OPEN-ONLY. A closed item is the review's memory of what was done. Letting
+ *     it be retracted would be a way to erase the fact that work was ever
+ *     finished, and with it the partner's week.
+ *   * REVERSIBLE by the same person. A retraction is a correction, not a
+ *     verdict — which is why restoring it takes no argument.
+ *   * NO TARGET PARAMETER. The signature is the whole permission model: you can
+ *     only act on yourself. There is no `retractItemFor(targetUserId)` variant
+ *     for someone to add later.
+ *
+ * The row is retained rather than deleted, so the history of what the
+ * household was asked about is never rewritten underneath the person who read
+ * it. Derived surfaces filter retracted rows out rather than counting them.
+ */
+export function setItemRetracted(
+  db: Database,
+  userId: string,
+  itemId: string,
+  retractedInput: unknown,
+) {
+  assert(
+    typeof retractedInput === "boolean",
+    400,
+    "invalid_retraction",
+    "Retraction must be a boolean",
+  );
+  const item = db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow | undefined;
+  assert(item, 404, "item_not_found", "Item not found");
+  requireMember(db, item.household_id, userId);
+  assert(
+    item.created_by === userId,
+    403,
+    "not_the_capturer",
+    "You can only retract something you captured",
+  );
+  assert(
+    !item.resolved,
+    409,
+    "item_already_resolved",
+    "An item that was marked done is part of the record and cannot be retracted",
+  );
+
+  if (retractedInput) {
+    db.prepare(
+      "UPDATE items SET retracted_at = ?, retracted_by_user_id = ? WHERE id = ?",
+    ).run(new Date().toISOString(), userId, itemId);
+    // Not recorded as a product signal: whether a household uses retraction,
+    // and how often, is a property of its honesty habits rather than a measure
+    // of the product's behaviour. Retraction is rare and self-directed; a rate
+    // would invite exactly the wrong optimisation.
+  } else {
+    db.prepare(
+      "UPDATE items SET retracted_at = NULL, retracted_by_user_id = NULL WHERE id = ?",
+    ).run(itemId);
+  }
+
+  return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
+}

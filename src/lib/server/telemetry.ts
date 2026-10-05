@@ -18,6 +18,10 @@ export function apiRouteLabel(segments: string[], method: string): string {
   if (first === "auth" && second === "logout") return "auth-logout";
   if (first === "memberships") return "memberships";
   if (first === "items" && third === "resolved") return "item-resolved";
+  // Without these the third segment is folded into a generic fallback, which
+  // lumps two distinct write paths together in every diagnostic.
+  if (first === "items" && third === "carrying") return "item-carrying";
+  if (first === "items" && third === "retracted") return "item-retracted";
 
   if (first === "households") {
     if (!second && method === "POST") return "household-create";

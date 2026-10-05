@@ -101,6 +101,22 @@ export function claimLegacyHousehold(
   });
 }
 
+/**
+ * Clear every carry held by a member who is leaving this household.
+ *
+ * The `carried_by_user_id` foreign key uses ON DELETE SET NULL, which only
+ * fires when the *user row* is deleted — and removing a member deletes their
+ * membership, not their account. So without this explicit step a member who
+ * was removed (or who left voluntarily) would keep appearing as "is carrying
+ * this" on rows the surviving partner still reads, naming someone who is no
+ * longer in the household. Called from both departure paths.
+ */
+function clearCarriesForMember(db: Database, householdId: string, userId: string) {
+  db.prepare(
+    "UPDATE items SET carried_by_user_id = NULL, carried_at = NULL WHERE household_id = ? AND carried_by_user_id = ?",
+  ).run(householdId, userId);
+}
+
 export function removeMember(
   db: Database,
   ownerId: string,
@@ -112,6 +128,7 @@ export function removeMember(
     "DELETE FROM household_memberships WHERE household_id = ? AND user_id = ? AND role = 'member'",
   ).run(householdId, targetUserId);
   if (result.changes) {
+    clearCarriesForMember(db, householdId, targetUserId);
     recordEvent(db, householdId, "member_removed", ownerId, targetUserId);
     revokeSessionsFor(db, targetUserId);
   }
@@ -166,6 +183,9 @@ export function leaveHousehold(db: Database, userId: string, householdId: string
     recordEvent(db, householdId, "member_removed", userId, userId, { how: "left" });
     db.prepare("DELETE FROM household_memberships WHERE household_id = ? AND user_id = ?")
       .run(householdId, userId);
+    // Same reason as `removeMember`: a voluntary departure must not leave the
+    // survivor looking at rows that still name the person who left.
+    clearCarriesForMember(db, householdId, userId);
     revokeSessionsFor(db, userId);
     return true;
   });

@@ -24,7 +24,15 @@ import {
   createDoerResolver,
   describeAttribution,
 } from "./attribution.mjs";
-import { buildRhythms } from "./rhythm.mjs";
+import { balanceFromShares, buildRhythms } from "./rhythm.mjs";
+
+/**
+ * Re-exported, not redefined. This number was previously a byte-for-byte copy
+ * of the rhythm engine's, which meant two copies could drift and the monthly
+ * panel could disagree with the digest about how evenly noticing was split.
+ * There is now one definition and both surfaces read it.
+ */
+export { balanceFromShares };
 
 /** Below this many notices a concentration claim is noise, not a pattern. */
 export const CONCENTRATION_MIN_NOTICES = 3;
@@ -42,25 +50,6 @@ const WEEK_MS = 7 * 86_400_000;
 
 function monthStart(date, offsetMonths = 0) {
   return new Date(date.getFullYear(), date.getMonth() - offsetMonths, 1);
-}
-
-/**
- * How evenly the noticing was split, 0 (one person carried everything) to
- * 1 (perfectly even). Intentionally simple and explainable over any number
- * of household members: distance of the busiest share from a fair split.
- */
-export function balanceFromShares(topShare, peopleCount = 2) {
-  const count = Math.max(1, Math.floor(Number(peopleCount) || 1));
-  if (count === 1) return 0;
-
-  const share = Math.min(1, Math.max(0, Number(topShare) || 0));
-  const fairShare = 1 / count;
-  if (share <= fairShare) return 1;
-
-  return Math.max(
-    0,
-    1 - (share - fairShare) / (1 - fairShare),
-  );
 }
 
 function identityKey(userId, name) {
@@ -326,7 +315,7 @@ export function findUpcoming(items, now = new Date(), limit = 3) {
  *   3. recurring responsibilities that never stick
  *   4. quiet hand-offs — finished by someone other than the noticer
  */
-export function buildInsights(themes, recurringOpen, attribution = null) {
+export function buildInsights(themes, recurringOpen, attribution = null, now = new Date()) {
   const insights = [];
 
   let themeObservation = null;
@@ -407,10 +396,22 @@ export function buildInsights(themes, recurringOpen, attribution = null) {
     const oldest = [...recurringOpen].sort(
       (a, b) => new Date(a.firstSeen ?? 0) - new Date(b.firstSeen ?? 0),
     )[0];
-    const ageOf = (entry) =>
-      entry.weeksBack === 1
-        ? "for over a week"
-        : `for ${entry.weeksBack} weeks`;
+    // Age comes from real elapsed days, not from `weeksBack`.
+    //
+    // The engine clamps `weeksBack` to at least 1, so a responsibility first
+    // seen two days ago and one seen nine days ago both produced "back for
+    // over a week". A weekly cadence makes those genuinely different facts,
+    // and the smaller one is the one where the claim does the most damage.
+    const DAY = 86_400_000;
+    const ageOf = (entry, referenceMs) => {
+      const first = new Date(entry.firstSeen ?? 0).getTime();
+      if (!Number.isFinite(first)) return "for a while now";
+      const days = Math.max(0, Math.floor((referenceMs - first) / DAY));
+      if (days < 7) return days <= 1 ? "since yesterday" : `for a few days`;
+      const weeks = Math.floor(days / 7);
+      return weeks === 1 ? "for over a week" : `for ${weeks} weeks`;
+    };
+    const referenceMs = new Date(now).getTime();
     insights.push({
       id: "recurring-open",
       kind: "recurring-open",
@@ -418,8 +419,8 @@ export function buildInsights(themes, recurringOpen, attribution = null) {
       // at all, so a long-standing loose end looked identical to a new one.
       sentence:
         n === 1
-          ? `One recurring responsibility is still unresolved — “${latest.text}”, back ${ageOf(latest)}.`
-          : `${n} recurring responsibilities keep coming back without sticking — the oldest, “${oldest.text}”, has been back ${ageOf(oldest)}.`,
+          ? `One recurring responsibility is still unresolved — “${latest.text}”, back ${ageOf(latest, referenceMs)}.`
+          : `${n} recurring responsibilities keep coming back without sticking — the oldest, “${oldest.text}”, has been back ${ageOf(oldest, referenceMs)}.`,
       starter:
         n === 1
           ? `“${latest.text}” has come back more than once now. What would make it stick for good?`
@@ -609,7 +610,7 @@ export function buildMonthlyReview(items, now = new Date(), members = null) {
     recurringOpen,
     upcoming: findUpcoming(list, now),
     forecast: findQuietForecast(list, now),
-    insights: buildInsights(themes, recurringOpen, attribution),
+    insights: buildInsights(themes, recurringOpen, attribution, now),
     // Null unless the household has actually told us. The UI shows nothing at
     // all rather than falling back to a capture-derived guess.
     attributionSummary: describeAttribution(attribution),

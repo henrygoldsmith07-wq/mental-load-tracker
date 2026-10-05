@@ -14,11 +14,36 @@ export const NEXT_UP_MIN_CONSISTENCY: number;
 export type WhatHappened = {
   noticed: number;
   markedDone: number;
-  stillOpen: number;
+  /** This week's captures that are unresolved. NOT the household's open load. */
+  thisWeekOpen: number;
   recurring: number;
   headline: string | null;
   themes: Array<{ id: string; label: string; count: number }>;
   hasData: boolean;
+};
+
+export type WhatIsStillOpen = {
+  openCount: number;
+  carriedCount: number;
+  unheldCount: number;
+  staleCount: number;
+  thisWeekCount: number;
+  oldestWeeks: number;
+  unheldPreview: Array<{
+    id: string | undefined;
+    text: string | undefined;
+    agePhrase: string | null;
+    stale: boolean;
+  }>;
+  hasAnything: boolean;
+  sentence: string | null;
+};
+
+export type Redistribution = {
+  id: string;
+  text: string;
+  agePhrase: string | null;
+  sentence: string;
 };
 
 export type InvisibleObservation = {
@@ -61,10 +86,12 @@ export type ConversationPrompt = {
 export type WeeklyReview = {
   weekKey: string;
   happened: WhatHappened;
+  stillOpen: WhatIsStillOpen;
   invisible: WhatWasInvisible;
   comingBack: ComingBackEntry[];
   nextUp: NextUpEntry[];
   conversation: ConversationPrompt;
+  redistribution: Redistribution | null;
   hasReflection: boolean;
 };
 
@@ -72,9 +99,18 @@ export function buildWhatHappened(
   items: Array<Record<string, unknown>>,
   now?: Date,
 ): WhatHappened;
+export function buildWhatIsStillOpen(
+  items: Array<Record<string, unknown>>,
+  now?: Date,
+): WhatIsStillOpen;
+export function buildRedistribution(
+  items: Array<Record<string, unknown>>,
+  now?: Date,
+): Redistribution | null;
 export function buildWhatWasInvisible(
   items: Array<Record<string, unknown>>,
   members?: Array<{ user_id: string; display_name: string }> | null,
+  now?: Date,
 ): WhatWasInvisible;
 export function buildWhatComesBack(
   items: Array<Record<string, unknown>>,

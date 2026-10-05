@@ -116,19 +116,72 @@ Noticed stays deliberately small: no scores, leaderboard, assignments, due dates
 
 ### What the board knows, and what it does not
 
-The database records exactly two facts about finishing something:
+The database records exactly three facts about a thing's life — two about finishing it, one about who has it right now:
 
 | Column | Means |
 | --- | --- |
 | `noticed_by` / `created_by` | who **wrote it down** |
 | `resolved_by` | who **marked it done** |
 | `resolution_scope` | who **actually did it** — only if the household said so |
+| `carried_by_user_id` | who says they **have it right now** — self-declared, only |
+| `retracted_at` | when its capturer **withdrew** it — the row stays, every panel ignores it |
 
 "Marked done" is **not** "handled". One person very often marks a thing done that the other actually did, so the two marks are separate: capturing says *"this exists"*, marking done says *"this is dealt with"*, and who did it is a third, entirely optional answer.
 
 That optional answer is the **Me / Partner / Together / Not sure** control that appears once an item is done. It is one tap, never required, and creates no task, deadline or assignment. Its only purpose is to let Noticed eventually say something *true* about who is carrying what; without it, the product can only talk about who wrote a thing down, and says so.
 
 Any person-level claim about who is **doing** work is gated on `attributionEvidence(...).canComparePeople` — at least three attributed items for each of two people. Households that never use the field simply never get those claims, and nothing else about the product changes.
+
+### Carrying is self-declared, and that is the whole design
+
+`carried_by_user_id` answers a question the other three columns cannot: *is anyone on this right now?* It is the only forward-looking ownership fact in the product, and its scope is enforced by what the code refuses to do rather than by what it does:
+
+- **Nobody can carry on anyone else's behalf.** `setItemCarriedBy(db, userId, itemId, carrying)` takes no target and no due date. There is deliberately no sibling operation that names somebody else, anywhere in the codebase or the API. That absence is what makes a rota, a chore chart or an assignment tool impossible through this surface rather than merely unavailable in the UI.
+- **It is cleared, never accumulated, when an item is marked done.** Carrying is a statement about the present tense; a closed item has no present. This is also what keeps it from reading as "this person is still doing it" when they are not.
+- **It never becomes a metric.** Using it records a bare `item_carried` event with the acting member's seat — never a per-person count, which would turn the column into a fairness meter.
+- **It is voluntary and reversible in one tap.** Nobody is notified, nagged, or tracked for *not* taking something on.
+
+The weekly review reports carries as coverage ("3 of 8 open things have someone on them"), never as a comparison between the two partners. The split is already visible on each row, where a person put themselves there; the product does not rank it for them.
+
+### Retracting a capture that was wrong
+
+Noticed had no way to take a capture back. The only edits available both make a *claim* — marking something done asserts the work happened, reopening asserts it is still outstanding — so a typo, a mis-capture or a note one partner did not mean to publish stayed on the board permanently and quietly coloured the rhythm engine, the weekly review and the attribution evidence.
+
+Every derived surface treats every row as true, so this was not cosmetic. "bin rota" for "bins rota" or a thing captured on autopilot that never happened would have counted towards open load forever.
+
+**"That wasn't right"** on your own open capture is the missing verb. It is shaped so it cannot become anything else:
+
+- **Self-only.** You can withdraw what *you* captured, never your partner's. One person cannot quietly remove the other's observations. Enforced server-side, not by hiding a button.
+- **Retraction, not deletion.** The row is kept and excluded from every derived surface, so the history of what the household was asked about is never rewritten underneath the person who read it.
+- **Open-only.** A closed item is the review's memory of work that happened; letting it be retracted would erase the fact that it was ever finished.
+- **Reversible by the same person.** A correction is not a verdict, so undoing a mistaken retraction must not itself need a correction.
+- **No target parameter.** `setItemRetracted(db, userId, itemId, retracted)` takes no assignee and no due date, so it cannot grow into an administrative tool.
+
+It records no product signal: how often a household retracts is a fact about its honesty habits, not a measure of the product, and a rate here would invite optimising the wrong thing.
+
+### Unresolved household load
+
+The weekly review's second step answers "what is still open", counted across the **whole** board rather than only this week. That distinction is deliberate and was a real reporting gap: the previous `stillOpen` count only counted captures made in the current week, so a household carrying a backlog of week-old loose ends was told "2 still are open" every week and never saw the rest.
+
+`src/lib/loadState.mjs` now counts every open, confirmed item, orders them oldest-first (age is the most useful thing about an open thing, and newest-first is what hid it), and splits them by whether anyone has said they are on them. Age is reported as duration only — "open for 4 weeks", never "you left this for 4 weeks". An empty board produces no sentence at all rather than a reassuring one, and a one-person household is never prompted to redistribute, because there is nobody to redistribute to.
+
+Three honesty bugs lived in that one sentence and are now fixed and guarded by tests:
+
+- It used to count carried items from a *different population* than the one it counted open items from, so a clock-skewed row could produce the nonsense "2 things are still open. 2 of them have nobody on them yet, while 1 thing does." Carried is now counted from the same rows, so the arithmetic always closes.
+- Age was measured in rolling seven-day windows while everything else measured calendar weeks. In the first hours of a new week that made an item open since Sunday report "since this week" *and* sort as the newest thing on the board. Both now count the same weeks.
+- **Any open row dated even slightly ahead of the review's clock was discarded as clock-skewed.** `created_at` is stamped at capture while the review's clock is read at render, so the two routinely differ by a fraction of a second — 176ms, measured in a browser. The effect was the whole panel reading "Nothing is open right now." about a thing captured seconds earlier, on the one screen the product asks people to trust. A gap under `CLOCK_SKEW_TOLERANCE_MS` is now treated as *now*; real skew, hours or days out, is still refused, which is what that guard was for.
+
+The board deliberately does **not** repeat the count or fold finished rows away. Both were tried: hiding marked-done rows made the board disagree with the review about what happened, and a shorter version of a sentence the review already prints in full is exactly the drift this codebase exists to prevent. The rows carry their own state and age; the review states the load once, completely.
+
+### Several things listed at once
+
+Pasting a list into the capture box used to store it as one row, which CSS then collapsed into the unreadable single line "bins out school form milk" — silently discarding two of the three things someone had just noticed. Capture now splits a list into separate captures using `splitCapturedEntries`, the same rule the recall ritual has always used for its own list input. One rule, two callers, so the two surfaces cannot disagree about the same string.
+
+### One-tap re-capture
+
+Re-noticing a recurring responsibility used to mean retyping it. `src/lib/recapture.mjs` offers the last few rhythms — seen at least twice, seen within four weeks, drawn from the same shared engine every other recurrence surface uses — as single taps above the capture box, in the household's own most recent wording. Nothing is created until a tap, nothing is due-dated, and a household that ignores every chip loses nothing.
+
+A chip is withheld when that responsibility is **already sitting open on the board**, using the engine's own `sameResponsibility` matcher. Without that check the feature manufactured the duplicates it exists to prevent: tapping "bins" while a bins row was already open created a second row, which inflated the open-load count and invited the review to raise the same job twice.
 
 ### One rhythm engine
 

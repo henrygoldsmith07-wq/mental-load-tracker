@@ -129,12 +129,29 @@ export function reviewStorageKey(householdId: string, userId: string, now = new 
   return `noticed:weekly-memory:${householdId}:${userId}:${weekKeyOf(now)}`;
 }
 
-function guessEntries(text: string): string[] {
+/**
+ * Split a multi-line entry into the separate things a person listed.
+ *
+ * Shared, and deliberately not written twice. The recall ritual always asked
+ * "which of these do you remember?", so it has always split pasted text on
+ * newlines, commas and semicolons and stripped list bullets. Capture did not:
+ * it stored "bins out / school form / milk" as one row and CSS collapsed it
+ * into the single unreadable line "bins out school form milk", silently
+ * discarding two of the three things someone had just noticed.
+ *
+ * One rule, both callers. A future change to what counts as a separator cannot
+ * make the two surfaces disagree about the same string.
+ */
+export function splitCapturedEntries(text: string, limit = 20): string[] {
   return text
     .split(/[\n,;]+/)
     .map((entry) => entry.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
     .filter(Boolean)
-    .slice(0, 20);
+    .slice(0, limit);
+}
+
+function guessEntries(text: string): string[] {
+  return splitCapturedEntries(text);
 }
 
 /** Compare a person's own memory to what was actually marked done, one-to-one. */

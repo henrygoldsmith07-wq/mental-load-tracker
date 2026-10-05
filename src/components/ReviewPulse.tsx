@@ -171,13 +171,19 @@ export default function ReviewPulse({
             {QUESTIONS.map((question) => (
               <fieldset key={question.key} className="flex flex-col gap-1.5">
                 <legend className="text-sm">{question.text}</legend>
-                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={question.text}>
+                {/* Toggle buttons, not radios. This announced as a radio group with no
+                    arrow-key handling, so a screen-reader user was told to use
+                    arrow keys and could not. `aria-pressed` in a plain group is
+                    the same interaction model as the attribution chips on the
+                    board, so the product no longer has two chip groups that
+                    behave differently. The legend already carries the question,
+                    so repeating it in aria-label announced it twice. */}
+                <div className="flex flex-wrap gap-1.5">
                   {PULSE_SCALE.map((label, value) => (
                     <button
                       key={label}
                       type="button"
-                      role="radio"
-                      aria-checked={
+                      aria-pressed={
                         (question.key === "clarity"
                           ? clarity
                           : followThrough) === value

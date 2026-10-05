@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useClock } from "@/lib/useClock";
 import Disclosure from "@/components/Disclosure";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import LoadKinds from "@/components/LoadKinds";
@@ -14,8 +15,10 @@ import {
 } from "@/lib/patterns.mjs";
 import {
   buildConversationPrompt,
+  buildRedistribution,
   buildWhatComesBack,
   buildWhatHappened,
+  buildWhatIsStillOpen,
   buildWhatMaySurfaceNext,
   buildWhatWasInvisible,
 } from "@/lib/weeklyReview.mjs";
@@ -100,12 +103,29 @@ export default function WeeklyReview({
     () => membersFromItems(items, currentUserId, currentName),
     [currentName, currentUserId, items],
   );
-  const happened = useMemo(() => buildWhatHappened(items), [items]);
-  const invisible = useMemo(() => buildWhatWasInvisible(visibleItems, members), [members, visibleItems]);
-  const comingBack = useMemo(() => buildWhatComesBack(visibleItems), [visibleItems]);
-  const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems), [visibleItems]);
-  const conversation = useMemo(() => buildConversationPrompt(visibleItems), [visibleItems]);
-  const review = useMemo(() => buildMonthlyReview(visibleItems), [visibleItems]);
+  // One clock for every step on this screen, so two steps cannot disagree about
+  // the same history when they cross a week or month boundary — and never a
+  // stale one, which is what made freshly captured rows look future-dated and
+  // get dropped as clock-skewed. See `useClock`.
+  const now = useClock();
+  const happened = useMemo(() => buildWhatHappened(items, now), [items, now]);
+  const stillOpen = useMemo(() => buildWhatIsStillOpen(visibleItems, now), [visibleItems, now]);
+  const invisible = useMemo(() => buildWhatWasInvisible(visibleItems, members, now), [members, visibleItems, now]);
+  const comingBack = useMemo(() => buildWhatComesBack(visibleItems, now), [visibleItems, now]);
+  const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems, now), [visibleItems, now]);
+  const conversation = useMemo(() => buildConversationPrompt(visibleItems, now), [visibleItems, now]);
+  const redistribution = useMemo(() => buildRedistribution(visibleItems, now), [visibleItems, now]);
+  // `members` was previously omitted here. Without it `createDoerResolver(null)`
+// // yields no partner id, so `canComparePeople` could never become true: the
+// // monthly panel silently dropped its `attributed-doing` insight and the
+// // `attributed-doer` awareness probe could never fire — while step 3 on this
+// // same screen, which did receive members, printed the attribution sentence.
+// // One screen, two verdicts about the same household. Thread it through, and
+// // let both steps derive from the same clock.
+  const review = useMemo(
+    () => buildMonthlyReview(visibleItems, now, members),
+    [members, visibleItems, now],
+  );
   const quiz = useMemo(
     () => makeAwarenessQuestion(review, currentName, currentUserId) as AwarenessQuiz,
     [currentName, currentUserId, review],
@@ -134,7 +154,12 @@ export default function WeeklyReview({
     recordReviewSignal(householdId, "weekly_review_completed");
   }
 
-  if (!happened.hasData) {
+  // A quiet week is not the same as a clear board. Hiding the whole review
+  // whenever nothing was captured this week also hid every unresolved item
+  // from earlier weeks — which is precisely when the household most needs to
+  // see what is still open. The review now exists whenever there is anything
+  // open, and only stands down when the board is genuinely clear.
+  if (!happened.hasData && !stillOpen.hasAnything) {
     return (
       <section
         aria-labelledby="weekly-review-title"
@@ -170,7 +195,7 @@ export default function WeeklyReview({
            is also what makes "opened" mean a person chose to. */
         <div className="flex flex-col gap-3">
           <p className="text-sm text-zinc-600 dark:text-zinc-400">
-            {happened.headline}
+            {happened.headline ?? stillOpen.sentence}
           </p>
           <button
             type="button"
@@ -183,24 +208,61 @@ export default function WeeklyReview({
       ) : (
         <>
       
+      {happened.headline ? (
+        <div className="flex flex-col gap-2">
+          <StepHeading number={1}>What happened</StepHeading>
+          <p className="text-sm leading-6 text-zinc-700 dark:text-zinc-300">{happened.headline}</p>
+          {happened.thisWeekOpen > 0 && (
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              {happened.thisWeekOpen} from this week {happened.thisWeekOpen === 1 ? "is" : "are"} still open.
+            </p>
+          )}
+          {happened.themes.length > 0 && (
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">
+              Mostly {happened.themes.map((theme) => theme.label.toLowerCase()).join(" and ")}.
+            </p>
+          )}
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-2">
-        <StepHeading number={1}>What happened</StepHeading>
-        <p className="text-sm leading-6 text-zinc-700 dark:text-zinc-300">{happened.headline}</p>
-        {happened.stillOpen > 0 && (
+        <StepHeading number={2}>What is still open</StepHeading>
+        {stillOpen.sentence ? (
+          <>
+            <p className="text-sm leading-6 text-zinc-700 dark:text-zinc-300">
+              {stillOpen.sentence}
+            </p>
+            {stillOpen.unheldPreview.length > 0 && (
+              <ul className="flex flex-col gap-1">
+                {stillOpen.unheldPreview.map((row) => (
+                  <li key={row.id} className="text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+                    {row.text}
+                    {row.agePhrase && (
+                      <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-500">
+                        · open {row.agePhrase}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {stillOpen.unheldPreview.length > 0 && (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Anyone can put their name against something on the board. Nobody
+                can put it on anyone else.
+              </p>
+            )}
+          </>
+        ) : (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            {happened.stillOpen} still {happened.stillOpen === 1 ? "is" : "are"} open.
-          </p>
-        )}
-        {happened.themes.length > 0 && (
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            Mostly {happened.themes.map((theme) => theme.label.toLowerCase()).join(" and ")}.
+            Nothing is open right now.
           </p>
         )}
       </div>
 
       {insightsAllowed && (
         <div className="flex flex-col gap-3">
-          <StepHeading number={2}>What may have been invisible</StepHeading>
+          <StepHeading number={3}>What may have been invisible</StepHeading>
           {invisible.observations.map((observation) => (
             <p key={observation.id} className="text-sm leading-6 text-zinc-700 dark:text-zinc-300">
               {observation.sentence}
@@ -222,7 +284,7 @@ export default function WeeklyReview({
       )}
 
       <div className="flex flex-col gap-2">
-        <StepHeading number={3}>What keeps coming back</StepHeading>
+        <StepHeading number={4}>What keeps coming back</StepHeading>
         {comingBack.length === 0 ? (
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
             Nothing has needed remembering twice yet.
@@ -245,7 +307,7 @@ export default function WeeklyReview({
 
       {insightsAllowed && (
         <div className="flex flex-col gap-2">
-          <StepHeading number={4}>What may surface next</StepHeading>
+          <StepHeading number={5}>What may surface next</StepHeading>
           {nextUp.length === 0 ? (
             <p className="text-sm text-zinc-500 dark:text-zinc-400">
               Nothing is regular enough to look ahead to yet.
@@ -266,10 +328,15 @@ export default function WeeklyReview({
       )}
 
       <div className="flex flex-col gap-2">
-        <StepHeading number={5}>A conversation prompt</StepHeading>
+        <StepHeading number={6}>A conversation prompt</StepHeading>
         <p className="text-base leading-7 text-zinc-800 dark:text-zinc-200">
           {conversation.sentence}
         </p>
+        {redistribution && (
+          <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+            {redistribution.sentence}
+          </p>
+        )}
       </div>
 
       <ReviewPulse

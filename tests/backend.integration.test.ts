@@ -8,7 +8,7 @@ import {
   createItem, createSession, deleteHousehold, enrollStudy, leaveHousehold,
   listAuditEvents, listDeletionEventsForUser, listHouseholdHistory,
   listHouseholdMembers, listItems,
-  listMemberships, registerUser, removeMember, setItemResolved, transferOwnership,
+  listMemberships, registerUser, removeMember, setItemCarriedBy, setItemResolved, setItemRetracted, transferOwnership,
   verifyPassword,
 } from "../src/lib/server/noticed";
 
@@ -241,6 +241,182 @@ describe("household administration", () => {
   });
 });
 
+describe("carrying is self-declared and provably not an assignment", () => {
+  it("records the carrier as the acting member and nobody else", async () => {
+    const owner = await user("carry-owner@example.com");
+    const partner = await user("carry-partner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+    const item = createItem(db, owner.id, household.householdId, "Sort the bins rota", "n-carry-1");
+
+    // A member may take an open item on.
+    const carried = setItemCarriedBy(db, owner.id, item.id, true);
+    expect(carried.carried_by_user_id).toBe(owner.id);
+    expect(carried.carried_at).not.toBeNull();
+
+    // There is no parameter through which a member could put the item on
+    // anyone else: the function takes the acting user and nothing that names
+    // a target. This is the structural reason a rota cannot exist here, so it
+    // is asserted rather than merely described.
+    expect(setItemCarriedBy.length).toBe(4);
+
+    // Either partner can take it on, and putting it down clears it.
+    const handed = setItemCarriedBy(db, partner.id, item.id, false);
+    expect(handed.carried_by_user_id).toBeNull();
+    expect(handed.carried_at).toBeNull();
+  });
+
+  it("denies every cross-household carry and denies non-members entirely", async () => {
+    const owner = await user("carry-iso-owner@example.com");
+    const outsider = await user("carry-iso-outsider@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const item = createItem(db, owner.id, household.householdId, "Renew the car insurance", "n-carry-2");
+
+    // A non-member cannot take anything on, in any household. The membership
+    // guard reports "not found" rather than "forbidden" so it never confirms
+    // that the household exists to someone outside it.
+    expect(() => setItemCarriedBy(db, outsider.id, item.id, true))
+      .toThrowError(/Household not found/u);
+    // And the outsider cannot read the item that carries the marker either.
+    expect(() => listItems(db, outsider.id, household.householdId)).toThrowError(BackendError);
+  });
+
+  it("clears the carry when the item is marked done, and cannot carry a closed one", async () => {
+    const owner = await user("carry-done-owner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const item = createItem(db, owner.id, household.householdId, "Call the plumber", "n-carry-3");
+
+    setItemCarriedBy(db, owner.id, item.id, true);
+    const done = setItemResolved(db, owner.id, item.id, true);
+    // Carrying is present tense; a closed item has no present to carry.
+    expect(done.carried_by_user_id).toBeNull();
+    expect(done.carried_at).toBeNull();
+
+    // And a finished item cannot be picked back up as an open one.
+    expect(() => setItemCarriedBy(db, owner.id, item.id, true))
+      .toThrowError(BackendError);
+  });
+
+  it("rejects anything that is not an explicit boolean", async () => {
+    const owner = await user("carry-shape-owner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const item = createItem(db, owner.id, household.householdId, "Book the boiler service", "n-carry-4");
+
+    for (const bad of ["u-alex", "true", 1, null, {}, []]) {
+      expect(() => setItemCarriedBy(db, owner.id, item.id, bad))
+        .toThrowError(BackendError);
+    }
+    expect(listItems(db, owner.id, household.householdId)[0].carried_by_user_id).toBeNull();
+  });
+
+  it("records carrying without ever recording who is behind", async () => {
+    const owner = await user("carry-signal-owner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const item = createItem(db, owner.id, household.householdId, "Chase the school form", "n-carry-5");
+    setItemCarriedBy(db, owner.id, item.id, true);
+
+    const signals = db.prepare("SELECT name, member_seat FROM product_signals WHERE name = ?")
+      .all("item_carried") as Array<{ name: string; member_seat: number | null }>;
+    expect(signals).toHaveLength(1);
+    // A seat inside one household, and no capture text anywhere on the row.
+    expect(signals[0].member_seat).toBe(0);
+  });
+});
+
+
+describe("retraction withdraws a capture without erasing the record", () => {
+  /** Two-person household, returned with both accounts and their ids. */
+  async function couple(suffix: string) {
+    const owner = await user(`retract-owner-${suffix}@example.com`);
+    const partner = await user(`retract-partner-${suffix}@example.com`);
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+    return { owner, partner, household };
+  }
+
+  it("can only ever act on the caller's own capture — there is no target parameter", async () => {
+    const { owner, partner, household } = await couple("shape");
+
+    // The structural guarantee, asserted rather than trusted: the signature
+    // has no slot for somebody else. If someone later adds one, this fails.
+    expect(setItemRetracted.length).toBe(4);
+
+    const mine = createItem(db, owner.id, household.householdId, "Bins rota", "n-retract-1");
+    const theirs = createItem(db, partner.id, household.householdId, "Water the plants", "n-retract-2");
+
+    expect(setItemRetracted(db, owner.id, mine.id, true).retracted_at).toBeTruthy();
+    // The partner cannot withdraw the owner's observation, however they ask.
+    expect(() => setItemRetracted(db, partner.id, mine.id, true))
+      .toThrowError(BackendError);
+    expect(listItems(db, owner.id, household.householdId)
+      .find((i) => i.id === mine.id)?.retracted_at).toBeTruthy();
+
+    expect(setItemRetracted(db, partner.id, theirs.id, true).retracted_by_user_id).toBe(partner.id);
+  });
+
+  it("refuses to retract something already marked done", async () => {
+    const { owner, household } = await couple("closed");
+    const item = createItem(db, owner.id, household.householdId, "Renew the car insurance", "n-retract-3");
+    setItemResolved(db, owner.id, item.id, true);
+
+    // A closed item is the review's memory of work that happened. Letting it
+    // be retracted would erase the fact that it was ever finished.
+    expect(() => setItemRetracted(db, owner.id, item.id, true)).toThrowError(BackendError);
+    expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
+  });
+
+  it("keeps the row and the fact it existed, and is reversible by the same person", async () => {
+    const { owner, household } = await couple("reversible");
+    const item = createItem(db, owner.id, household.householdId, "Typo: bins rota", "n-retract-4");
+
+    setItemRetracted(db, owner.id, item.id, true);
+    // Not deleted: the record of what the household was asked about survives,
+    // so the partner is never left looking at a silently rewritten history.
+    const rows = listItems(db, owner.id, household.householdId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toBe("Typo: bins rota");
+    expect(rows[0].retracted_at).toBeTruthy();
+
+    // A retraction is a correction, not a verdict, so it must be undoable.
+    const restored = setItemRetracted(db, owner.id, item.id, false);
+    expect(restored.retracted_at).toBeNull();
+    expect(restored.retracted_by_user_id).toBeNull();
+    expect(restored.text).toBe("Typo: bins rota");
+  });
+
+  it("rejects anything that is not an explicit boolean", async () => {
+    const { owner, household } = await couple("shape2");
+    const item = createItem(db, owner.id, household.householdId, "Book the boiler service", "n-retract-5");
+
+    for (const bad of ["u-alex", "true", 1, null, {}, []]) {
+      expect(() => setItemRetracted(db, owner.id, item.id, bad)).toThrowError(BackendError);
+    }
+    expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
+  });
+
+  it("leaves an outsider unable to retract anything", async () => {
+    const { owner, household } = await couple("outsider");
+    const outsider = await user("retract-outsider@example.com");
+    const item = createItem(db, owner.id, household.householdId, "Chase the school form", "n-retract-6");
+
+    expect(() => setItemRetracted(db, outsider.id, item.id, true)).toThrowError(BackendError);
+    expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
+  });
+
+  it("records no product signal — retraction is a household habit, not a measure", async () => {
+    const { owner, household } = await couple("signal");
+    const item = createItem(db, owner.id, household.householdId, "Accidental capture", "n-retract-7");
+    setItemRetracted(db, owner.id, item.id, true);
+
+    // A rate here would invite optimising the wrong thing, and would turn an
+    // honesty habit into a measured behaviour.
+    const signals = db.prepare("SELECT name FROM product_signals WHERE name LIKE ?")
+      .all("%retract%") as Array<{ name: string }>;
+    expect(signals).toHaveLength(0);
+  });
+});
 
 describe("privacy-safe API diagnostics", () => {
   it("collapses dynamic identifiers into bounded route labels", () => {
