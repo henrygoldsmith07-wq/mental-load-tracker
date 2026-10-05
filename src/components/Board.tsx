@@ -12,6 +12,7 @@ import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems, useResponsibilityCarries } from "@/lib/items";
 import { recaptureSuggestions as recaptureSuggestionsFor } from "@/lib/recapture.mjs";
 import ResponsibilityDrift from "./ResponsibilityDrift";
+import LongitudinalNoticeBalance from "./LongitudinalNoticeBalance";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -383,6 +384,12 @@ export default function Board({
         />
       ) : null}
 
+      {/* Counted, then compared, then offered — each tier labelled, so a couple
+          arguing about what the app is claiming can point at which kind of claim
+          it is. Goes below the drift panel because it is the longer view of the
+          same record and should not compete with the immediate observation. */}
+      {!loading ? <LongitudinalNoticeBalance items={confirmedItems} /> : null}
+
       <section aria-labelledby="board-reflection" className="flex flex-col gap-4">
         {/* The review card carries the visible "Weekly review" heading; this
             label exists for structure and screen-reader navigation only, so
@@ -407,7 +414,7 @@ export default function Board({
 
       <Disclosure
         title="Household and settings"
-        hint="Invite your partner, change your name, or leave this household"
+        hint="Invite your partner, take a copy of your record, change your name, or leave this household"
       >
         {membership.role === "owner" && (
           <InvitePanel
@@ -415,6 +422,41 @@ export default function Board({
             householdName={membership.household_name}
           />
         )}
+        {/* Taking the record away, for BOTH members. Deliberately outside the
+            owner-only block: leaving is something either person can do, and so
+            is taking your own data with you. */}
+        <section
+          aria-labelledby="household-export-title"
+          data-testid="household-export"
+          className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+        >
+          <h3 id="household-export-title" className="text-sm font-semibold">
+            Take a copy of this household
+          </h3>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Every capture you have written down, in a file you keep. No
+            passwords, no email addresses, and nothing belonging to anyone
+            else.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <a
+              href={`/api/households/${membership.household_id}/export?format=json`}
+              download
+              data-testid="export-json"
+              className="inline-flex min-h-11 items-center rounded-md border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            >
+              Download as JSON
+            </a>
+            <a
+              href={`/api/households/${membership.household_id}/export?format=csv`}
+              download
+              data-testid="export-csv"
+              className="inline-flex min-h-11 items-center rounded-md border border-zinc-300 px-3 py-2 text-sm font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+            >
+              Download as a spreadsheet
+            </a>
+          </div>
+        </section>
         <HouseholdSettings
           membership={membership}
           onHouseholdExit={onHouseholdExit}

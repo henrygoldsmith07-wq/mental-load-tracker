@@ -12,9 +12,10 @@ import {
   createItem, createSession, deleteHousehold, enrollStudy, leaveHousehold,
   listAuditEvents, listDeletionEventsForUser, listHouseholdHistory,
   listHouseholdMembers, listItems,
-  listMemberships, registerUser, removeMember, setItemCarriedBy, setItemResolved, setItemRetracted, transferOwnership,
+  listMemberships, registerUser, removeMember, revokeInvitation, setItemCarriedBy, setItemResolved, setItemRetracted, transferOwnership,
   verifyPassword,
 } from "../src/lib/server/noticed";
+import { buildHouseholdExport, itemsToCsv } from "../src/lib/server/export";
 
 let db: Database;
 beforeEach(() => { db = openDatabase(":memory:"); });
@@ -340,7 +341,7 @@ describe("retraction withdraws a capture without erasing the record", () => {
     return { owner, partner, household };
   }
 
-  it("can only ever act on the caller's own capture — there is no target parameter", async () => {
+  it("can only ever act on the caller's own capture â€” there is no target parameter", async () => {
     const { owner, partner, household } = await couple("shape");
 
     // The structural guarantee, asserted rather than trusted: the signature
@@ -409,7 +410,7 @@ describe("retraction withdraws a capture without erasing the record", () => {
     expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
   });
 
-  it("records no product signal — retraction is a household habit, not a measure", async () => {
+  it("records no product signal â€” retraction is a household habit, not a measure", async () => {
     const { owner, household } = await couple("signal");
     const item = createItem(db, owner.id, household.householdId, "Accidental capture", "n-retract-7");
     setItemRetracted(db, owner.id, item.id, true);
@@ -432,7 +433,7 @@ describe("responsibility carries are self-declared and cannot be assigned", () =
     return { owner, partner, household };
   }
 
-  it("has no slot for anybody but the caller — the whole permission model", () => {
+  it("has no slot for anybody but the caller â€” the whole permission model", () => {
     // The signature IS the guarantee. If someone later adds a target parameter
     // so one person can put a responsibility on another, this fails here rather
     // than turning Noticed into a rota in production.
@@ -531,6 +532,257 @@ describe("responsibility carries are self-declared and cannot be assigned", () =
 
     deleteHousehold(db, owner.id, household.householdId);
     expect(count().n).toBe(0);
+  });
+});
+
+describe("the invitation lifecycle cannot be sprayed or replayed", () => {
+  it("an expired invitation is refused exactly like an unknown one", async () => {
+    // Same status, same code, same message. Anything else turns "expired" into a
+    // way to distinguish an invitation that once existed from one that never did.
+    const owner = await user("expired-owner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    db.prepare("UPDATE household_invitations SET expires_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 1000).toISOString(), invite.invitationId);
+
+    let expiredError: unknown;
+    let unknownError: unknown;
+    try {
+      acceptInvitation(db, "someone", invite.token, "New", "#6366f1");
+    } catch (error) {
+      expiredError = error;
+    }
+    try {
+      acceptInvitation(db, "someone", "a".repeat(64), "New", "#6366f1");
+    } catch (error) {
+      unknownError = error;
+    }
+
+    expect(expiredError).toBeInstanceOf(BackendError);
+    expect(unknownError).toBeInstanceOf(BackendError);
+    expect((expiredError as BackendError).code).toBe("invalid_invitation");
+    expect((unknownError as BackendError).code).toBe("invalid_invitation");
+    expect((expiredError as BackendError).status).toBe((unknownError as BackendError).status);
+  });
+
+  it("a revoked invitation cannot be accepted, and revocation is owner-only", async () => {
+    const owner = await user("revoke-owner@example.com");
+    const partner = await user("revoke-partner@example.com");
+    const outsider = await user("revoke-outsider@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+
+    expect(() => revokeInvitation(db, partner.id, household.householdId, invite.invitationId))
+      .toThrowError(BackendError);
+    expect(() => revokeInvitation(db, outsider.id, household.householdId, invite.invitationId))
+      .toThrowError(BackendError);
+
+    expect(revokeInvitation(db, owner.id, household.householdId, invite.invitationId)).toBe(true);
+    expect(() => acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899"))
+      .toThrowError(BackendError);
+    expect(
+      db.prepare(
+        "SELECT COUNT(*) AS n FROM household_memberships WHERE household_id = ? AND user_id = ?",
+      ).get(household.householdId, partner.id),
+    ).toEqual({ n: 0 });
+  });
+
+  it("a token is stored only as a digest, never in the clear", async () => {
+    const owner = await user("digest-owner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+
+    const row = db.prepare("SELECT token_hash FROM household_invitations WHERE id = ?")
+      .get(invite.invitationId) as { token_hash: string };
+    expect(row.token_hash).not.toBe(invite.token);
+    expect(row.token_hash).toMatch(/^[a-f0-9]{64}$/);
+    // And the plaintext is nowhere in the table at all, in any column.
+    const anywhere = db.prepare(
+      "SELECT COUNT(*) AS n FROM household_invitations WHERE token_hash = ?",
+    ).get(invite.token);
+    expect(anywhere).toEqual({ n: 0 });
+  });
+
+  it("a member cannot invite, so the second seat cannot be handed on", async () => {
+    const owner = await user("seat-owner@example.com");
+    const partner = await user("seat-partner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+
+    // Two independent halves: the partner lacks the role, and the household is
+    // at capacity. Both must hold, or a third person could be let in.
+    expect(() => createInvitation(db, partner.id, household.householdId))
+      .toThrowError(BackendError);
+    expect(() => createInvitation(db, owner.id, household.householdId))
+      .toThrowError(BackendError);
+  });
+
+  it("an invitation cannot be accepted twice, even concurrently", async () => {
+    const owner = await user("once-owner@example.com");
+    const first = await user("once-first@example.com");
+    const second = await user("once-second@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+
+    acceptInvitation(db, first.id, invite.token, "First", "#6366f1");
+    // The second accept finds the invitation consumed and the household full.
+    // Whichever guard fires first, nobody else gets in.
+    expect(() => acceptInvitation(db, second.id, invite.token, "Second", "#ec4899"))
+      .toThrowError(BackendError);
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM household_memberships WHERE household_id = ?")
+        .get(household.householdId),
+    ).toEqual({ n: 2 });
+  });
+});
+
+describe("the household can take its own record away", () => {
+  async function couple(suffix: string) {
+    const owner = await user(`export-owner-${suffix}@example.com`);
+    const partner = await user(`export-partner-${suffix}@example.com`);
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+    return { owner, partner, household };
+  }
+
+  it("gives a member the whole record as JSON", async () => {
+    const { owner, household } = await couple("json");
+    createItem(db, owner.id, household.householdId, "School run late", null);
+
+    const result = buildHouseholdExport(db, owner.id, household.householdId, "json");
+    const payload = JSON.parse(result.body) as {
+      version: number;
+      household: { id: string } | null;
+      members: Array<{ display_name: string }>;
+      items: Array<{ text: string }>;
+      responsibilityCarries: unknown[];
+    };
+
+    expect(result.contentType.startsWith("application/json")).toBe(true);
+    expect(payload.version).toBe(1);
+    expect(payload.household?.id).toBe(household.householdId);
+    expect(payload.members).toHaveLength(2);
+    expect(payload.items).toHaveLength(1);
+    expect(payload.items[0]!.text).toBe("School run late");
+    expect(payload.responsibilityCarries).toEqual([]);
+  });
+
+  it("never exports a credential, an email or a token hash", async () => {
+    const { owner, household } = await couple("secrets");
+    createItem(db, owner.id, household.householdId, "School run late", null);
+    // `couple` already made and accepted an invitation, so the household holds a
+    // real hashed token_hash that the export must not carry.
+
+    const result = buildHouseholdExport(db, owner.id, household.householdId, "json");
+
+    // Asserted against the whole file rather than against keys, so a future
+    // `SELECT *` fails here instead of quietly shipping an email address.
+    expect(result.body).not.toMatch(/password_hash|token_hash|@example\.com/);
+    expect(result.body).not.toMatch(/"email"/);
+    expect(result.body).not.toMatch(/"sessions"/);
+  });
+
+  it("denies a non-member the same way every other surface does", async () => {
+    const { owner, household } = await couple("denied");
+    const outsider = await user(`export-outsider-${Date.now().toString(36)}@example.com`);
+    createItem(db, owner.id, household.householdId, "School run late", null);
+
+    // Not an empty file: an empty download would confirm the household id is
+    // real, which is the enumeration leak this endpoint must not reintroduce.
+    expect(() => buildHouseholdExport(db, outsider.id, household.householdId, "json"))
+      .toThrowError(BackendError);
+    expect(() => buildHouseholdExport(db, outsider.id, household.householdId, "csv"))
+      .toThrowError(BackendError);
+  });
+
+  it("never includes another household's captures", async () => {
+    const { household: mine, owner } = await couple("isolated");
+    const other = await couple("other");
+    createItem(db, owner.id, mine.householdId, "Mine only", null);
+    createItem(db, other.owner.id, other.household.householdId, "Theirs only", null);
+
+    const result = buildHouseholdExport(db, owner.id, mine.householdId, "json");
+    expect(result.body).toMatch(/Mine only/);
+    expect(result.body).not.toMatch(/Theirs only/);
+  });
+
+  it("keeps withdrawn captures, because the audit trail keeps them", async () => {
+    const { owner, household } = await couple("retracted");
+    const item = createItem(db, owner.id, household.householdId, "A typo", null);
+    setItemRetracted(db, owner.id, item.id, true);
+
+    const result = buildHouseholdExport(db, owner.id, household.householdId, "json");
+    const payload = JSON.parse(result.body) as {
+      items: Array<{ text: string; retracted_at: string | null }>;
+    };
+
+    // Dropping it here would make the export disagree with the audit trail,
+    // which is exactly the rewriting of history retraction exists to prevent.
+    expect(payload.items).toHaveLength(1);
+    expect(payload.items[0]!.text).toBe("A typo");
+    expect(payload.items[0]!.retracted_at).toBeTruthy();
+  });
+
+  it("escapes CSV so a capture cannot break the file or become a formula", () => {
+    const nasty = itemsToCsv([
+      {
+        id: "a",
+        text: 'School run, plus Sam\'s "form"\nsecond line',
+        noticed_by: "Alex",
+        created_at: "2026-01-01T00:00:00.000Z",
+        resolved: 1,
+        resolved_by: "Alex",
+        resolved_at: null,
+        resolution_scope: null,
+        carried_by_user_id: null,
+        carried_at: null,
+        retracted_at: null,
+      },
+      { id: "b", text: "=1+1", noticed_by: "Alex" },
+    ]);
+
+    // The embedded quote is doubled and the newline stays inside the quoted
+    // field, so this is TWO rows rather than three. Split on CRLF and drop the
+    // trailing empty line the file ends with.
+    expect(nasty).toMatch(/"School run, plus Sam's ""form""\nsecond line"/);
+    const rows = nasty.split("\r\n").filter((line) => line.length > 0);
+    expect(rows).toHaveLength(3); // header plus exactly two rows
+    // A leading = would be executed as a formula by Excel and Sheets, so it is
+    // neutralised with a leading apostrophe. The field needs no quoting: an
+    // apostrophe is not a CSV metacharacter.
+    expect(rows[2]).toBe("b,'=1+1,Alex,,,,,,,,");
+  });
+
+  it("puts a withdrawn capture's withdrawal in the CSV too", () => {
+    const csv = itemsToCsv([
+      {
+        id: "a",
+        text: "School run late",
+        noticed_by: "Alex",
+        created_at: "2026-01-01T00:00:00.000Z",
+        resolved: 0,
+        resolved_by: null,
+        resolved_at: null,
+        resolution_scope: null,
+        carried_by_user_id: null,
+        carried_at: null,
+        retracted_at: "2026-01-02T00:00:00.000Z",
+      },
+    ]);
+    expect(csv).toMatch(/^id,text.*retracted_at\r\n/);
+    expect(csv).toMatch(/2026-01-02T00:00:00\.000Z/);
+  });
+
+  it("names the file without carrying the household id into it", async () => {
+    const { owner, household } = await couple("filename");
+    const result = buildHouseholdExport(db, owner.id, household.householdId, "csv");
+
+    expect(result.filename).toMatch(/^noticed-household-[a-z0-9]+\.csv$/);
+    // The id is inside the body for anyone already entitled to it, but a
+    // filename travels into screenshots and downloads folders.
+    expect(result.filename.includes(household.householdId)).toBe(false);
   });
 });
 

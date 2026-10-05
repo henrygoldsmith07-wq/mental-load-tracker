@@ -134,6 +134,81 @@ tense**, and clears when the item is marked done. A responsibility carry is
 about a **recurring** thing, so it survives each occurrence and clears only
 when somebody deliberately puts it down.
 
+## The rule that governs claim tiers
+
+`src/lib/longitudinal.mjs` splits everything it says into three tiers, and the
+tier is structural rather than a matter of careful wording:
+
+| Tier | What it is | Example |
+| --- | --- | --- |
+| `measure` | a count of stored rows | "8 captures recorded" |
+| `observe` | a comparison **plus its method** | "share of the last 3 weeks vs the 3 before" |
+| `offer` | a possibility, always a question | "that may reflect… does it match?" |
+
+An `offer` carries `because`, the id of the observation under it, and cannot be
+constructed without one. The method string on an observation is printed in the
+UI, not hidden — a comparison you cannot check is indistinguishable from an
+opinion. Any new longitudinal claim follows the same shape.
+
+Two arithmetic rules that are easy to get wrong, and wrong in a dishonest
+direction:
+
+- **Pool counts across a window; never average weekly shares.** A week holding
+  one capture scores a perfect 1.0 for whoever wrote it, so averaging weekly
+  shares lets the quietest week swing the result as hard as the busiest — an
+  evenly-noticing household gets reported as concentrated by arithmetic alone.
+- **Key person tallies on `userId`, never on the display name.** Two same-named
+  partners are two people.
+
+`sharePhrase` exists because a percentage is a score. "Most of them" is
+checkable against memory; "71%" is a number nobody in the household has ever
+seen.
+
+## The rule that governs the closing question
+
+The weekly review ends with "What should we change next week?"
+(`buildNextWeekChange`). It is the only step that asks for a decision, and
+without it the review is a report card — which is what a couple stops opening.
+
+- **It asks; it never assigns.** No candidate has a person on it. Every one is
+  something a household could take on *themselves*, which is the only action
+  this product offers and also the only honest one: nobody can be made to agree
+  they do the bins.
+- **Every candidate carries its `because`** — the measured fact that produced
+  it. A list of things with no reasons would read as instructions, which is the
+  one voice this product does not have.
+- **Putting something DOWN is a candidate too.** Without it, "take on more" is
+  the only move the app ever offers, which quietly rewards whoever is behind.
+  You may only release a carry you asserted yourself.
+- **Silence is a valid ending.** A clear record returns no candidates and says
+  so. A weekly ritual that always finds something to complain about is one
+  people stop doing. The question is still printed on a quiet week, so the step
+  never becomes conditional on there being a complaint.
+
+## The rule that governs the data export
+
+`GET /api/households/:id/export?format=json|csv`. For a product whose pitch is
+"this is the record of our life together", not being able to leave with your own
+data is a real gap.
+
+- It is a **file download, not an API response** — deliberately not wrapped in
+  `okay()`, because a `{ data: … }` envelope around a CSV is a corrupt file.
+- **Membership is checked before any row is read**, and a non-member gets the
+  same denial as everywhere else rather than an empty file that would confirm
+  the household id exists.
+- **No credentials, ever.** No email, no `password_hash`, no `token_hash`, no
+  sessions. The users table is not joined at all. Assert on the whole file body,
+  not on keys, so a future `SELECT *` fails the test instead of shipping an
+  address.
+- **Retracted captures are included**, with `retracted_at` intact. Dropping them
+  would make the export disagree with the audit trail — the same rewriting of
+  history retraction exists to prevent.
+- The **filename carries a hash of the household id, not the id**. The id is in
+  the body for anyone already entitled to it; a filename travels into
+  screenshots and downloads folders.
+- The CSV writer neutralises leading `=`, `+`, `-` and `@` with an apostrophe:
+  a capture is free text, and a spreadsheet would otherwise execute it.
+
 ## The rule that governs retraction
 
 `retracted_at` exists because every other word for "this capture was wrong"
