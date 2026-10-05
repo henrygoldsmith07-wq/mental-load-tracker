@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase, type Database } from "../src/lib/server/db";
 import { BackendError } from "../src/lib/server/errors";
+import {
+  listResponsibilityCarries,
+  setResponsibilityCarried,
+} from "../src/lib/server/responsibilities";
 import { assertRateLimit, resetRateLimitsForTests } from "../src/lib/server/rateLimit";
 import { apiRouteLabel, formatApiDiagnostic } from "../src/lib/server/telemetry";
 import {
@@ -415,6 +419,118 @@ describe("retraction withdraws a capture without erasing the record", () => {
     const signals = db.prepare("SELECT name FROM product_signals WHERE name LIKE ?")
       .all("%retract%") as Array<{ name: string }>;
     expect(signals).toHaveLength(0);
+  });
+});
+
+describe("responsibility carries are self-declared and cannot be assigned", () => {
+  async function couple(suffix: string) {
+    const owner = await user(`resp-owner-${suffix}@example.com`);
+    const partner = await user(`resp-partner-${suffix}@example.com`);
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+    return { owner, partner, household };
+  }
+
+  it("has no slot for anybody but the caller — the whole permission model", () => {
+    // The signature IS the guarantee. If someone later adds a target parameter
+    // so one person can put a responsibility on another, this fails here rather
+    // than turning Noticed into a rota in production.
+    expect(setResponsibilityCarried.length).toBe(5);
+  });
+
+  it("records that the caller has it, and never that somebody else does", async () => {
+    const { owner, household } = await couple("self");
+    const carry = setResponsibilityCarried(
+      db,
+      owner.id,
+      household.householdId,
+      "Household supplies",
+      true,
+    );
+
+    expect(carry?.carried_by_user_id).toBe(owner.id);
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(1);
+  });
+
+  it("one person cannot take a responsibility off somebody else", async () => {
+    const { owner, partner, household } = await couple("contested");
+    setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+
+    // The partner may see it, but cannot clear it and cannot re-assert it as
+    // theirs. There is no route in this product by which one member ends up
+    // with a responsibility the other did not pick up.
+    expect(() => setResponsibilityCarried(db, partner.id, household.householdId, "Groceries", false))
+      .toThrowError(BackendError);
+    expect(() => setResponsibilityCarried(db, partner.id, household.householdId, "Groceries", true))
+      .toThrowError(BackendError);
+
+    const stored = listResponsibilityCarries(db, owner.id, household.householdId);
+    expect(stored).toHaveLength(1);
+    expect(stored[0].carried_by_user_id).toBe(owner.id);
+  });
+
+  it("is reversible by the person carrying it, and by nobody else", async () => {
+    const { owner, partner, household } = await couple("release");
+    setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+    expect(setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", false)).toBeNull();
+
+    setResponsibilityCarried(db, partner.id, household.householdId, "School letters", true);
+    expect(() => setResponsibilityCarried(db, owner.id, household.householdId, "School letters", false))
+      .toThrowError(BackendError);
+    expect(listResponsibilityCarries(db, partner.id, household.householdId)).toHaveLength(1);
+  });
+
+  it("gives a non-member the same denial as any other surface, not an empty list", async () => {
+    const { owner, household } = await couple("scope");
+    const outsider = await user(`resp-outsider-${"x"}@example.com`);
+    setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+
+    // Returning [] to a stranger would confirm the household id exists, which
+    // is the enumeration leak this whole area has to avoid.
+    expect(() => listResponsibilityCarries(db, outsider.id, household.householdId))
+      .toThrowError(BackendError);
+    expect(() => setResponsibilityCarried(db, outsider.id, household.householdId, "Groceries", true))
+      .toThrowError(BackendError);
+  });
+
+  it("refuses a label that could not name a responsibility", async () => {
+    const { owner, household } = await couple("label");
+    for (const bad of ["", "   ", "!!!", "the", 42, null, undefined, {}]) {
+      expect(() => setResponsibilityCarried(db, owner.id, household.householdId, bad, true))
+        .toThrowError(BackendError);
+    }
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(0);
+  });
+
+  it("refuses anything that is not an explicit boolean", async () => {
+    const { owner, household } = await couple("shape");
+    for (const bad of ["u-someone", "true", 1, null, {}, []]) {
+      expect(() => setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", bad))
+        .toThrowError(BackendError);
+    }
+  });
+
+  it("records a bare signal, never a per-person count", async () => {
+    const { owner, household } = await couple("signal");
+    setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+
+    const signals = db.prepare("SELECT name, member_seat FROM product_signals WHERE name = ?")
+      .all("responsibility_carried") as Array<{ name: string; member_seat: number | null }>;
+    expect(signals).toHaveLength(1);
+    expect(signals[0].member_seat).toBe(0);
+  });
+
+  it("deletes carries when the household is deleted", async () => {
+    const { owner, household } = await couple("cascade");
+    setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+    const count = () => db
+      .prepare("SELECT COUNT(*) AS n FROM responsibility_carries WHERE household_id = ?")
+      .get(household.householdId) as { n: number };
+    expect(count().n).toBe(1);
+
+    deleteHousehold(db, owner.id, household.householdId);
+    expect(count().n).toBe(0);
   });
 });
 

@@ -1,0 +1,125 @@
+"use client";
+
+import { useMemo } from "react";
+import type { Item, Membership } from "@/lib/types";
+import { describeDrift, detectDrift } from "@/lib/responsibilities.mjs";
+import { useClock } from "@/lib/useClock";
+import type { DriftObservation } from "@/lib/responsibilities.mjs";
+
+export type Props = {
+  items: Item[];
+  membership: Membership | null;
+  /** The standing responsibilities somebody has said is on them. */
+  carries: Array<{ label: string; carried_by_user_id: string }>;
+  /** The partner's id, derived from the record as the board already derives it. */
+  partnerId: string | null;
+  /** Declared by the caller, which is the ONLY way to say "this is on me". */
+  onCarry: (label: string, carrying: boolean) => void;
+  busyLabels: Set<string>;
+};
+
+/**
+ * The one thing a load tracker cannot see by counting.
+ *
+ * Every other panel measures how much, or how often. This one names a shape:
+ * a standing responsibility that keeps coming back, that one person keeps
+ * bringing up, and that nobody has ever said is on them. Those three facts
+ * together are the specific thing that makes a load invisible, because until
+ * somebody says a thing is theirs, there is no moment at which either person
+ * could notice that they are the only one noticing it.
+ *
+ * What it deliberately does not do:
+ *
+ *   * Compare the two partners overall. It looks at one responsibility at a
+ *     time, which is narrower than a fairness claim and much harder to
+ *     misread as one.
+ *   * Say whose problem it is. The record cannot know that, and guessing is how
+ *     an observation becomes an accusation.
+ *   * Offer to hand it to anybody. There is no target parameter anywhere in
+ *     this product, so the only action here is putting it on yourself. The
+ *     household moves a load by talking, and the app's whole job is to make
+ *     the thing worth talking about visible.
+ */
+export default function ResponsibilityDrift({
+  items,
+  membership,
+  carries,
+  partnerId,
+  onCarry,
+  busyLabels,
+}: Props) {
+  // One clock for this screen, so the "over N weeks" wording cannot disagree
+  // with itself across a week boundary mid-render.
+  const now = useClock();
+
+  const observations = useMemo(
+    () =>
+      detectDrift(items, carries, {
+        now,
+        // A household needs two real people before "all of this noticing is
+        // on one of you" means anything. The partner id is derived from the
+        // record rather than assumed, so this stays correct for a solo
+        // household — it simply never fires.
+        members:
+          membership && partnerId ? [membership, { user_id: partnerId }] : [],
+      }).observations as DriftObservation[],
+    [carries, items, membership, now, partnerId],
+  );
+
+  const viewerId = membership?.user_id ?? null;
+
+  if (observations.length === 0) return null;
+
+  return (
+    <section
+      aria-labelledby="responsibility-drift-title"
+      data-testid="responsibility-drift"
+      className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+    >
+      <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+        Nobody has said who has it
+      </p>
+      <h2 id="responsibility-drift-title" className="mt-1 text-lg font-semibold">
+        Things that keep coming back
+      </h2>
+      <p className="mt-1 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
+        A standing job nobody has put their name to. Read from what has been
+        noticed, not from what has been done.
+      </p>
+
+      <ul className="mt-4 space-y-4">
+        {observations.map((observation) => {
+          const busy = busyLabels.has(observation.label);
+          // The sentence comes from `describeDrift`, which is the only place in
+          // the codebase allowed to put this sentence together. The only
+          // change here is the name — "you" reads better than your own name in
+          // a sentence addressed to you, and everything else stays identical
+          // so this panel cannot disagree with the wording the tests police.
+          const mine = observation.noticedMostlyBy.userId === viewerId;
+          const spoken = mine
+            ? { ...observation, noticedMostlyBy: { ...observation.noticedMostlyBy, name: "you" } }
+            : observation;
+          return (
+            <li key={observation.id} data-testid="drift-observation">
+              <p className="text-sm">{describeDrift(spoken)}</p>
+              {observation.alsoNoticedBy.length > 0 ? (
+                <p className="mt-1 text-xs text-zinc-500">
+                  Also noticed by {observation.alsoNoticedBy.join(", ")}.
+                </p>
+              ) : null}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onCarry(observation.label, true)}
+                data-testid={`drift-carry-${observation.id}`}
+                className="mt-2 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+              >
+                {busy ? "Saving…" : "I have got this"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

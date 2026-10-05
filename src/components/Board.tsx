@@ -9,8 +9,9 @@ import ItemsFeed from "@/components/ItemsFeed";
 import StudyPanel from "@/components/StudyPanel";
 import WeeklyReview from "@/components/WeeklyReview";
 import { markedDoneByOtherThisWeek } from "@/lib/memory";
-import { useHouseholdItems } from "@/lib/items";
+import { useHouseholdItems, useResponsibilityCarries } from "@/lib/items";
 import { recaptureSuggestions as recaptureSuggestionsFor } from "@/lib/recapture.mjs";
+import ResponsibilityDrift from "./ResponsibilityDrift";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -57,6 +58,15 @@ export default function Board({
     setRetracted,
   } = useHouseholdItems(membership);
 
+  // Standing responsibilities somebody has said is on them. Kept in their own
+  // hook and their own state so a failed carry can never blank the board, which
+  // is the failure mode that matters most on this screen.
+  const {
+    carries: responsibilityCarries,
+    busyLabels: carryBusyLabels,
+    setCarried: setResponsibilityCarried,
+  } = useResponsibilityCarries(membership);
+
   // Opt-in study mode: assignment is fetched from the household-
   // authoritative local backend (consent flag required), so every partner/device
   // in the household shares one immutable arm; each partner keeps a personal
@@ -102,16 +112,21 @@ export default function Board({
   // user wrote it, so the newest such row is the freshest label — the same
   // reason the rhythm engine prefers the most recent phrasing. Falls back to
   // null when the partner has not appeared in the record yet.
-  const partnerName = useMemo(() => {
+  const partner = useMemo(() => {
     // A holder object rather than a narrowed local: assignments made inside the
     // helper closure are not tracked by control-flow analysis, so a plain
     // `let` would be inferred as `never` at the read below.
-    const best: { name: string | null; at: string } = { name: null, at: "" };
+    const best: { name: string | null; at: string; userId: string | null } = {
+      name: null,
+      at: "",
+      userId: null,
+    };
     const consider = (userId: string | null, name: string | null, at: string) => {
       if (!userId || !name || userId === membership.user_id) return;
       if (best.name === null || at.localeCompare(best.at ?? "") > 0) {
         best.name = name;
         best.at = at;
+        best.userId = userId;
       }
     };
     for (const item of confirmedItems) {
@@ -122,8 +137,14 @@ export default function Board({
         item.resolved_at ?? item.created_at ?? "",
       );
     }
-    return best.name;
+    return best;
   }, [confirmedItems, membership.user_id]);
+
+  const partnerName = partner.name;
+  // The same derivation yields the partner's id, which is what the drift panel
+  // needs in order to know this household has two people at all. Derived from
+  // the record rather than assumed, so a solo household can never reach it.
+  const partnerId = partner.userId;
 
   const hiddenItemIds = useMemo(
     () =>
@@ -346,6 +367,21 @@ export default function Board({
           />
         )}
       </section>
+
+      {/* Standing responsibilities with nobody on them. Placed with the other
+          observation panels rather than inside the review: this is a property of
+          the whole record so far, not of any one week, and the review has its
+          own weekly framing to stay internally consistent with. */}
+      {!loading ? (
+        <ResponsibilityDrift
+          items={confirmedItems}
+          membership={membership}
+          carries={responsibilityCarries}
+          partnerId={partnerId}
+          onCarry={setResponsibilityCarried}
+          busyLabels={carryBusyLabels}
+        />
+      ) : null}
 
       <section aria-labelledby="board-reflection" className="flex flex-col gap-4">
         {/* The review card carries the visible "Weekly review" heading; this

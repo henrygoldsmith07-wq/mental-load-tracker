@@ -11,6 +11,13 @@ import {
 import { api, json, type ApiError } from "./api";
 import type { Item, Membership } from "./types";
 
+export type ResponsibilityCarryState = {
+  id: string;
+  label: string;
+  carried_by_user_id: string;
+  carried_at: string;
+};
+
 const POLL_INTERVAL_MS = 20_000;
 const diagnostics = createDiagnostics();
 
@@ -29,6 +36,90 @@ type PendingWrite = {
   noticedBy: string;
   color: string;
 };
+
+/**
+ * Standing responsibilities somebody has said is on them.
+ *
+ * Separate from `useHouseholdItems` on purpose: carries are one boolean per
+ * responsibility and never change what a row says, so they do not belong in the
+ * same state as the items they annotate. Keeping them apart means a failed
+ * carry can never blank the board.
+ */
+export function useResponsibilityCarries(membership: Membership | null) {
+  const [carries, setCarries] = useState<ResponsibilityCarryState[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyLabels, setBusyLabels] = useState<Set<string>>(() => new Set());
+  const householdId = membership?.household_id ?? null;
+
+  const refresh = useCallback(async () => {
+    if (!householdId) {
+      setCarries([]);
+      return;
+    }
+    try {
+      setCarries(await api<ResponsibilityCarryState[]>(
+        `/api/households/${householdId}/responsibilities`,
+      ));
+    } catch (requestError) {
+      const typed = requestError as ApiError;
+      diagnostics.record({
+        class: "api-query-failure",
+        context: "responsibilities:refresh",
+        outcome: "error",
+        code: typed.code,
+      });
+      // Left empty rather than cached: a stale carry would tell someone they
+      // have a responsibility they have put down.
+      setCarries([]);
+    }
+  }, [householdId]);
+
+  useEffect(() => {
+    // Loading a separate resource necessarily happens after hydration; the
+    // fetch is the point of the effect and it is guarded by `refresh`, so it
+    // cannot cascade.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refresh();
+  }, [refresh]);
+
+  /**
+   * Say a standing responsibility is on you, or put it down. The endpoint has
+   * no notion of a target, so this can only ever be the caller's own
+   * declaration — see the carrying rule in AGENTS.md.
+   */
+  const setCarried = useCallback(
+    async (label: string, carrying: boolean) => {
+      if (!householdId || busyLabels.has(label)) return;
+      setActionError(null);
+      setBusyLabels((previous) => new Set(previous).add(label));
+      try {
+        await api(
+          `/api/households/${householdId}/responsibilities/${encodeURIComponent(label)}/carrying`,
+          json("PATCH", { carrying }),
+        );
+        await refresh();
+      } catch (requestError) {
+        const typed = requestError as ApiError;
+        diagnostics.record({
+          class: "write-failure",
+          context: "responsibilities:carry",
+          outcome: "error",
+          code: typed.code,
+        });
+        setActionError(typed.message);
+      } finally {
+        setBusyLabels((previous) => {
+          const next = new Set(previous);
+          next.delete(label);
+          return next;
+        });
+      }
+    },
+    [busyLabels, householdId, refresh],
+  );
+
+  return { carries, actionError, busyLabels, refresh, setCarried };
+}
 
 export function useHouseholdItems(membership: Membership | null) {
   const [serverItems, setServerItems] = useState<Item[]>([]);
