@@ -38,6 +38,10 @@ import {
   transferOwnership,
 } from "@/lib/server/noticed";
 import { requestPasswordRecovery, recoveryEnabled } from "@/lib/server/recovery";
+import {
+  listResponsibilityCarries,
+  setResponsibilityCarried,
+} from "@/lib/server/responsibilities";
 import { requirePassword } from "@/lib/server/validation";
 
 export const runtime = "nodejs";
@@ -331,6 +335,13 @@ async function dispatch(request: NextRequest, context: Context) {
       const input = await body(request);
       return okay(createItem(db, user.id, householdId, input.text, input.clientNonce), 201);
     }
+    // Standing responsibilities this household has said somebody has. Read-only
+    // and membership-scoped, so a guessed household id is denied by
+    // `requireMember` inside the service rather than answered with an empty
+    // list that would confirm the id exists.
+    if (segments[2] === "responsibilities" && method === "GET") {
+      return okay(listResponsibilityCarries(db, user.id, householdId));
+    }
   }
   if (segments[0] === "items" && segments[1] && segments[2] === "resolved" && method === "PATCH") {
     const input = await body(request);
@@ -374,6 +385,32 @@ async function dispatch(request: NextRequest, context: Context) {
     const input = await body(request);
     assertRateLimit(rateLimitKey("item-retraction", user.id), 60, 60_000);
     return okay(setItemRetracted(db, user.id, segments[1], input.retracted));
+  }
+
+  // Carrying a whole RESPONSIBILITY — "groceries are on me" — rather than one
+  // item. This is the standing thing, so it survives the next "buy milk" and
+  // gives a household the continuity they never had.
+  //
+  // The same guarantee as the two routes above, and it is the load-bearing part:
+  // the body is one boolean, the carrier is always the signed-in member, and
+  // there is no target anywhere. Nothing in this API can put a responsibility on
+  // somebody else. A shared load moves because the person holding it puts it
+  // down and the other person picks it up — never because one of them assigned
+  // it. Adding a `userId` here would turn Noticed into a rota, which is the one
+  // thing this product must not become.
+  if (
+    segments[0] === "households" &&
+    segments[1] &&
+    segments[2] === "responsibilities" &&
+    segments[3] &&
+    segments[4] === "carrying" &&
+    method === "PATCH"
+  ) {
+    const input = await body(request);
+    assertRateLimit(rateLimitKey("responsibility-carrying", user.id), 120, 60_000);
+    return okay(
+      setResponsibilityCarried(db, user.id, segments[1], segments[3], input.carrying),
+    );
   }
 
   throw new BackendError(404, "not_found", "Route not found");

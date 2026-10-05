@@ -82,6 +82,58 @@ convention:
 `tests/backend.integration.test.ts` enforce this. Any new surface that reads
 this column needs the same kind of assertion.
 
+## The rule that governs responsibility carries
+
+`carried_by_user_id` above answers "am I holding this thing". It cannot answer
+"do I have groceries", because groceries are not a thing — they are a standing
+responsibility that arrives as a new row every week, each one with nobody on
+it. So a household that had genuinely agreed "the bins are mine" looked, in
+this product, exactly like a household that had agreed nothing.
+
+`responsibility_carries` is that missing continuity. It carries the same
+self-declared, reversible, no-target guarantee, for the same reasons:
+
+- `setResponsibilityCarried(db, userId, householdId, label, carrying)` is the
+  only writer. Its arity is asserted in
+  `tests/backend.integration.test.ts`, so adding a target parameter fails the
+  suite rather than quietly turning this into a rota.
+- The label is the rhythm engine's `representativeLabel`, and lookups go
+  through `sameResponsibility`. Comparing strings directly would split one
+  responsibility into two and make an agreement look like it had lapsed.
+- One person cannot take a responsibility off somebody else, and cannot
+  re-assert one that is already theirs — they can only add their own.
+- **Never a per-person count.** The product will deliberately not measure the
+  unevenness it exists to make visible. `responsibility_carried` is a bare
+  signal, for the same reason `item_carried` is.
+
+## The rule that governs drift observations
+
+`src/lib/responsibilities.mjs` names one shape: a standing responsibility that
+keeps coming back, whose noticing consistently lands on one person, and that
+nobody has ever said is on them.
+
+All three must hold, and each condition is doing real work:
+
+- **A household with two people.** Passed in as an argument, never inferred
+  from the noticing. A person living alone is not imbalanced, and there must
+  be no path by which one reaches this by accident.
+- **One-sided noticing across at least three distinct weeks.** One week is
+  noise. Two could be a bad week. Below this bar the product says nothing,
+  because a false pattern here reads as an accusation.
+- **Nobody has said they have it.** A standing agreement settles it, however
+  lopsided the noticing, because that is a decision the household already made.
+
+Deliberately not in the output: any comparison of who does more overall, any
+sentence about whose problem it is, and any advice. The observation states what
+is true about the record and stops there.
+`tests/responsibilities.test.mjs` asserts the wording carries no verdict and no
+instruction.
+
+The distinction from item carrying: item carrying is about the **present
+tense**, and clears when the item is marked done. A responsibility carry is
+about a **recurring** thing, so it survives each occurrence and clears only
+when somebody deliberately puts it down.
+
 ## The rule that governs retraction
 
 `retracted_at` exists because every other word for "this capture was wrong"

@@ -37,6 +37,7 @@ const REQUIRED_TABLES = [
   "household_memberships",
   "household_invitations",
   "items",
+  "responsibility_carries",
   "sessions",
   "household_audit_events",
   "product_signals",
@@ -101,6 +102,21 @@ if (!path) {
         if (!itemColumns.has(column)) {
           fail(`items is missing column "${column}" — this backup predates that migration`);
         }
+      }
+
+      // Table-level check for migration 010. The same reasoning as the columns
+      // above: a restored server missing this table answers every responsibility
+      // carry with "no such table", so a household would silently lose every
+      // standing agreement they had made. Losing it is invisible — nobody looks
+      // for an absent thing they never knew was recorded.
+      const carryTables = new Set(
+        db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .all()
+          .map((row) => String(row.name)),
+      );
+      if (!carryTables.has("responsibility_carries")) {
+        fail("missing table: responsibility_carries — this backup predates migration 010");
       }
 
       if (process.exitCode !== 1) {

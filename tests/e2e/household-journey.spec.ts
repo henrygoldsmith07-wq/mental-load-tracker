@@ -191,6 +191,110 @@ test("a thing can be taken on by one person and put back down, and never by the 
   await contextB.close();
 });
 
+test("a responsibility stays with whoever claimed it, and the partner cannot take it", async ({ browser }) => {
+  const suffix = testSuffix();
+
+  const contextA = await isolatedContext(browser);
+  const pageA = await contextA.newPage();
+
+  // The board's own traffic is the only place the household id is exposed, so
+  // watch for it rather than reaching into application state.
+  let householdId: string | null = null;
+  pageA.on("request", (request) => {
+    const match = /\/api\/households\/([A-Za-z0-9_-]+)\//.exec(request.url());
+    if (match) householdId = match[1]!;
+  });
+
+  await createOwner(pageA, "Nimble");
+
+  const inviteLink = await createInviteLink(pageA);
+  const contextB = await isolatedContext(browser);
+  const pageB = await contextB.newPage();
+  await pageB.goto(inviteLink);
+  await createAccount(pageB, `resp-b-${suffix}@example.com`);
+  await pageB.getByLabel("Your name").fill("Partner");
+  await pageB.getByRole("button", { name: "Join household" }).click();
+  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+
+  // Declared over the API on purpose. This test is about who may hold a
+  // standing responsibility, and that question is settled by the endpoint, not
+  // by which button happens to be on screen — so it is asserted at the boundary
+  // where a third party could actually reach it.
+  expect(householdId).toBeTruthy();
+
+  const endpoint = `/api/households/${householdId}/responsibilities/${encodeURIComponent("Groceries")}/carrying`;
+
+  // Issued from inside the page so the session cookie travels with it. A bare
+  // APIRequestContext is not attached to the signed-in browser session, and an
+  // endpoint that answers 401 to its own user is not what this test is about.
+  const call = (page: typeof pageA, url: string, carrying: boolean | null, extra?: object) =>
+    page.evaluate(
+      async ({ target, value, additional }) => {
+        const response =
+          value === null
+            ? await fetch(target)
+            : await fetch(target, {
+                method: "PATCH",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ carrying: value, ...(additional ?? {}) }),
+              });
+        return { status: response.status, body: await response.text() };
+      },
+      { target: url, value: carrying, additional: extra ?? null },
+    );
+
+  const claimed = await call(pageA, endpoint, true);
+  expect(claimed.status, claimed.body).toBe(200);
+  // Every success response is wrapped in `data`, exactly as the client's own
+  // `api()` helper unwraps it.
+  const claimBody = (JSON.parse(claimed.body) as { data: { carried_by_user_id?: string } }).data;
+  expect(claimBody.carried_by_user_id).toBeTruthy();
+
+  // The partner sees it as a fact about the household.
+  const seenByPartner = await call(pageB, `/api/households/${householdId}/responsibilities`, null);
+  expect(seenByPartner.status).toBe(200);
+  const carries = (JSON.parse(seenByPartner.body) as { data: Array<{ label: string; carried_by_user_id: string }> })
+    .data;
+  expect(carries).toHaveLength(1);
+  expect(carries[0]!.label).toBe("Groceries");
+  expect(carries[0]!.carried_by_user_id).toBe(claimBody.carried_by_user_id);
+
+  // The partner cannot clear it, cannot re-assert it as theirs, and cannot
+  // name the first person at all. This is the whole product guarantee, and it
+  // has to hold at the boundary a third party could actually reach. The two
+  // refusals are deliberately different: taking a responsibility OFF somebody
+  // is forbidden (403), while claiming one that already exists is a conflict
+  // (409) rather than a permission failure.
+  expect((await call(pageB, endpoint, false)).status).toBe(403);
+  expect((await call(pageB, endpoint, true)).status).toBe(409);
+  // A request that tries to name somebody carries no field the endpoint knows,
+  // so the carrier is always whoever is signed in — and the conflict stands.
+  const withTarget = await call(pageB, endpoint, true, {
+    carried_by_user_id: claimBody.carried_by_user_id,
+  });
+  expect(withTarget.status).toBe(409);
+
+  const unchanged = (
+    JSON.parse((await call(pageA, `/api/households/${householdId}/responsibilities`, null)).body) as {
+      data: Array<{ carried_by_user_id: string }>;
+    }
+  ).data;
+  expect(unchanged[0]!.carried_by_user_id).toBe(claimBody.carried_by_user_id);
+
+  // The holder can always put it down themselves — a change of mind is not a
+  // judgement and must not need a second correction.
+  expect((await call(pageA, endpoint, false)).status).toBe(200);
+  const afterRelease = (
+    JSON.parse((await call(pageA, `/api/households/${householdId}/responsibilities`, null)).body) as {
+      data: unknown[];
+    }
+  ).data;
+  expect(afterRelease).toHaveLength(0);
+
+  await contextA.close();
+  await contextB.close();
+});
+
 test("the weekly review says what is still open, and offers a swap only when one is possible", async ({ page }) => {
   const suffix = testSuffix();
   await createOwner(page, "Reviewer");

@@ -25,6 +25,10 @@ import type { Database } from "./db";
  *   item_carried             a member said they are carrying an open item.
  *                            Recorded as a bare event — never as a per-person
  *                            count, which would make it a fairness meter.
+ *   responsibility_carried    a member said a standing responsibility is on
+ *                            them. Same rule, same reason: the product will
+ *                            deliberately not measure the unevenness it exists
+ *                            to make visible.
  *   weekly_review_opened     a person deliberately started the weekly review
  *                            from its entry point — NOT the review card
  *                            rendering because someone opened the board.
@@ -55,6 +59,7 @@ export type ProductSignalName =
   | "capture_resolved"
   | "attribution_used"
   | "item_carried"
+  | "responsibility_carried"
   | "weekly_review_opened"
   | "weekly_review_completed"
   | "weekly_check_in_answered";
@@ -78,6 +83,7 @@ const SIGNAL_NAMES = new Set<string>([
   "capture_resolved",
   "attribution_used",
   "item_carried",
+  "responsibility_carried",
   "weekly_review_opened",
   "weekly_review_completed",
   "weekly_check_in_answered",
