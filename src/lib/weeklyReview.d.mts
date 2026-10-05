@@ -92,6 +92,7 @@ export type WeeklyReview = {
   nextUp: NextUpEntry[];
   conversation: ConversationPrompt;
   redistribution: Redistribution | null;
+  nextWeek: NextWeekChange;
   hasReflection: boolean;
 };
 
@@ -124,8 +125,44 @@ export function buildConversationPrompt(
   items: Array<Record<string, unknown>>,
   now?: Date,
 ): ConversationPrompt;
+
+/**
+ * A single suggested change for next week. Never carries anybody's name: every
+ * candidate is a thing somebody could take on THEMSELVES, because that is the
+ * only action this product offers.
+ */
+export type NextWeekCandidate = {
+  id: string;
+  kind: "responsibility" | "item" | "release";
+  label: string;
+  /** The measured fact that produced this candidate. Never optional. */
+  because: string;
+  action: "carry" | "release";
+};
+
+export type NextWeekChange = {
+  id: string;
+  question: string;
+  sentence: string;
+  candidates: NextWeekCandidate[];
+};
+
+export function buildNextWeekChange(
+  items: Array<Record<string, unknown>>,
+  carries?: Array<{ label: string; carried_by_user_id: string }>,
+  options?: {
+    now?: Date;
+    members?: Array<unknown>;
+    viewerId?: string | null;
+  },
+): NextWeekChange;
+
 export function buildWeeklyReview(
   items: Array<Record<string, unknown>>,
   now?: Date,
   members?: Array<{ user_id: string; display_name: string }> | null,
+  options?: {
+    carries?: Array<{ label: string; carried_by_user_id: string }>;
+    viewerId?: string | null;
+  },
 ): WeeklyReview;

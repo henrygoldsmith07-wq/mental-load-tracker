@@ -42,6 +42,7 @@ import {
   listResponsibilityCarries,
   setResponsibilityCarried,
 } from "@/lib/server/responsibilities";
+import { buildHouseholdExport } from "@/lib/server/export";
 import { requirePassword } from "@/lib/server/validation";
 
 export const runtime = "nodejs";
@@ -267,6 +268,15 @@ async function dispatch(request: NextRequest, context: Context) {
   }
   if (segments[0] === "households" && segments[1] === "accept" && method === "POST") {
     const input = await body(request);
+    // The only invitation route reachable with a token rather than an id, and
+    // therefore the only one an attacker can spray without holding anything.
+    // The token is 32 bytes so guessing it is hopeless, but every attempt
+    // still costs a SHA-256 and a database lookup, and nothing here used to
+    // bound how many attempts a session could make. Two limits, because they
+    // guard different things: per user stops one account looping, and per
+    // request fingerprint stops many accounts from one host sharing the budget.
+    assertRateLimit(rateLimitKey("invitation-accept", user.id), 20, 60_000);
+    assertRateLimit(`invitation-accept-fp:${requestFingerprint(request)}`, 60, 60_000);
     return okay(acceptInvitation(db, user.id, input.token, input.displayName, input.color));
   }
   if (segments[0] === "households" && segments[1] === "claim-legacy" && method === "POST") {
@@ -292,9 +302,15 @@ async function dispatch(request: NextRequest, context: Context) {
       return okay(listInvitations(db, user.id, householdId));
     }
     if (segments[2] === "invitations" && segments.length === 3 && method === "POST") {
+      // The service already bounds this per household with a 60-second cooldown
+      // and a cap of five live invitations. This is the layer above it, so a
+      // compromised owner session cannot turn the cooldown into a bulk token
+      // generator by walking a list of household ids.
+      assertRateLimit(rateLimitKey("invitation-create", user.id), 10, 60_000);
       return okay(createInvitation(db, user.id, householdId), 201);
     }
     if (segments[2] === "invitations" && segments[3] && method === "DELETE") {
+      assertRateLimit(rateLimitKey("invitation-revoke", user.id), 30, 60_000);
       return okay(revokeInvitation(db, user.id, householdId, segments[3]));
     }
     if (segments[2] === "members" && segments.length === 3 && method === "GET") {
@@ -341,6 +357,33 @@ async function dispatch(request: NextRequest, context: Context) {
     // list that would confirm the id exists.
     if (segments[2] === "responsibilities" && method === "GET") {
       return okay(listResponsibilityCarries(db, user.id, householdId));
+    }
+    // The household's whole record, in a form they keep. This is a file
+    // download rather than an API response, so it deliberately does NOT use
+    // `okay()` — a `{ data: ... }` envelope around a CSV would be a corrupt
+    // file, not a JSON body the client could unwrap.
+    //
+    // Membership is enforced inside the service, before any row is read, so a
+    // guessed household id gets the same denial as everywhere else rather than
+    // an empty download that confirms the id exists.
+    if (segments[2] === "export" && segments.length === 3 && method === "GET") {
+      const requested = request.nextUrl.searchParams.get("format") ?? "json";
+      // Anything unrecognised falls back to JSON rather than erroring: the
+      // export is a take-away, and a person clicking a link should never hit a
+      // failure page because of a hand-edited query string.
+      const format: "json" | "csv" = requested === "csv" ? "csv" : "json";
+      const result = buildHouseholdExport(db, user.id, householdId, format);
+      return new NextResponse(result.body, {
+        status: 200,
+        headers: {
+          "Content-Type": result.contentType,
+          "Content-Disposition": `attachment; filename="${result.filename}"`,
+          // A file download must not be cached by a proxy: it is the only
+          // endpoint on this route whose contents are a complete copy of the
+          // household, so a shared cache must never be able to hold it.
+          "Cache-Control": "no-store, private",
+        },
+      });
     }
   }
   if (segments[0] === "items" && segments[1] && segments[2] === "resolved" && method === "PATCH") {

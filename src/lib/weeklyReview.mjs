@@ -39,14 +39,18 @@ import { forecastUpcomingWork } from "./forecast.mjs";
 import {
   buildRedistributionPrompt,
   describeUnresolvedLoad,
+  openLooseEnds,
   unresolvedLoad,
 } from "./loadState.mjs";
 import { buildMonthlyReview } from "./patterns.mjs";
-import { buildRhythms, weekKeyOf, weekdayName } from "./rhythm.mjs";
+import { buildRhythms, sameResponsibility, weekKeyOf, weekdayName } from "./rhythm.mjs";
+import { detectDrift } from "./responsibilities.mjs";
 import { summarizeWeek } from "./weekly.mjs";
 
 /** How many recurrences the review will name at most. */
 export const COMING_BACK_LIMIT = 3;
+/** How many changes the closing step will suggest at most. */
+export const NEXT_WEEK_LIMIT = 3;
 /** A rhythm has to have been seen in this many separate weeks to be named. */
 export const COMING_BACK_MIN_WEEKS = 2;
 /** Look-ahead needs this much repetition before it is worth saying. */
@@ -233,13 +237,129 @@ export function buildRedistribution(items, now = new Date()) {
 }
 
 /**
- * The whole review as six steps, each of which may honestly be empty.
+ * Step 7 — what should we change next week?
+ *
+ * The review so far is descriptive: it names what happened, what is open, what
+ * keeps returning. That is the first half of noticing. The second half is a
+ * household deciding to do something different, and without a step that asks,
+ * the review is a report card — which is precisely the thing a couple stops
+ * opening because it has become a verdict.
+ *
+ * Three rules, and they are the whole design:
+ *
+ *   1. **It asks; it never assigns.** There is no candidate here with somebody's
+ *      name on it. Every candidate is a thing the household could take on
+ *      *themselves*, because that is the only action this product offers and
+ *      also the only one that is honest — nobody can be made to agree they do
+ *      the bins.
+ *   2. **Every candidate carries its evidence.** A candidate is never a bare
+ *      suggestion. It states the measured fact that produced it, so the
+ *      household can agree or disagree with the reasoning rather than with a
+ *      verdict. A list of things with no reasons would be an instruction.
+ *   3. **Silence is a valid ending.** When the record holds nothing worth
+ *      changing, this returns no candidates and the step says so. A weekly
+ *      ritual that always finds something to complain about is a ritual people
+ *      stop doing.
+ *
+ * The candidates come only from what the earlier steps already established:
+ * a responsibility nobody has ever said is on them, an open thing with nobody
+ * on it, or somebody carrying something that has stopped appearing. It never
+ * introduces a new finding of its own.
+ *
+ * @param {Array<object>} items confirmed captures
+ * @param {Array<{label: string, carried_by_user_id: string}>} [carries]
+ * @param {{now?: Date, members?: Array<unknown>, viewerId?: string|null}} [options]
+ * @returns {{id: string, question: string, sentence: string, candidates: Array<object>}}
+ */
+export function buildNextWeekChange(items, carries = [], options = {}) {
+  const now = options.now instanceof Date && !Number.isNaN(options.now.getTime()) ? options.now : new Date();
+  const list = Array.isArray(items) ? items : [];
+  const held = Array.isArray(carries) ? carries : [];
+  const candidates = [];
+
+  // A household of one has nobody to change anything WITH, and prompting one to
+  // plan a joint change would be inventing a second person.
+  const members = Array.isArray(options.members) ? options.members : [];
+
+  // 1. A standing responsibility nobody has claimed. The strongest candidate
+  //    available, because it is the one where the absence is unambiguous: the
+  //    household has seen this many times and has never once said whose it is.
+  for (const observation of detectDrift(list, held, { now, members }).observations) {
+    candidates.push({
+      id: `change:${observation.id}`,
+      kind: "responsibility",
+      label: observation.label,
+      // The evidence, as a fact, carried alongside so a surface never has to
+      // reconstruct the reasoning that produced this suggestion.
+      because: `Nobody has said who has it, and it has come back ${observation.weeksSeen} weeks running.`,
+      action: "carry",
+    });
+  }
+
+  // 2. The oldest open thing with nobody on it. Ordered oldest-first by
+  //    `openLooseEnds`, because the thing that has waited longest is the one
+  //    worth a look.
+  for (const row of openLooseEnds(list, now)) {
+    if (row.carriedByUserId) continue;
+    candidates.push({
+      id: `change:${row.id}`,
+      kind: "item",
+      label: row.text,
+      because: row.agePhrase
+        ? // `agePhrase` already reads "for 5 weeks" or "since yesterday", so
+          // prefixing it with "for" produced "open for for 5 weeks".
+          `Open, with nobody on it, ${row.agePhrase}.`
+        : "Open, with nobody on it.",
+      action: "carry",
+    });
+  }
+
+  // 3. Somebody carrying a standing responsibility that has not appeared lately.
+  //    This is the one candidate that is about putting something DOWN, and it
+  //    matters more than it looks: without it, "take on more" is the only move
+  //    the product ever offers, which quietly rewards whoever is already behind.
+  if (options.viewerId) {
+    for (const carry of held) {
+      if (carry.carried_by_user_id !== options.viewerId) continue;
+      const stillComing = list.some(
+        (item) => !item?.resolved && sameResponsibility(carry.label, String(item?.text ?? "")),
+      );
+      if (stillComing) continue;
+      candidates.push({
+        id: `change:release:${carry.label}`,
+        kind: "release",
+        label: carry.label,
+        because: "You have said you have it, and it has not come up in a while.",
+        action: "release",
+      });
+    }
+  }
+
+  const limited = candidates.slice(0, NEXT_WEEK_LIMIT);
+  const sentence =
+    limited.length === 0
+      ? "Nothing in the record looks worth changing this week. That is a real answer."
+      : limited.length === 1
+        ? "One thing looks worth a deliberate change next week."
+        : `${limited.length} things look worth a deliberate change next week.`;
+
+  return {
+    id: "next-week-change",
+    question: "What should we change next week?",
+    sentence,
+    candidates: limited,
+  };
+}
+
+/**
+ * The whole review, each step of which may honestly be empty.
  *
  * @param {Array<object>} items confirmed captures
  * @param {Date} [now]
  * @param {Array<{user_id: string, display_name: string}>} [members]
+ * @param {{carries?: Array<object>, viewerId?: string|null}} [options]
  */
-export function buildWeeklyReview(items, now = new Date(), members = null) {
+export function buildWeeklyReview(items, now = new Date(), members = null, options = {}) {
   const happened = buildWhatHappened(items, now);
   const stillOpen = buildWhatIsStillOpen(items, now);
   const invisible = buildWhatWasInvisible(items, members, now);
@@ -247,6 +367,14 @@ export function buildWeeklyReview(items, now = new Date(), members = null) {
   const nextUp = buildWhatMaySurfaceNext(items, now);
   const conversation = buildConversationPrompt(items, now);
   const redistribution = buildRedistribution(items, now);
+  // The closing step, and the only one that asks for a decision rather than
+  // reporting a finding. It needs the carries because a responsibility somebody
+  // has already said is on them is not a thing to change.
+  const nextWeek = buildNextWeekChange(items, options.carries ?? [], {
+    now,
+    members: members ?? [],
+    viewerId: options.viewerId ?? null,
+  });
 
   return {
     weekKey: weekKeyOf(now),
@@ -257,6 +385,7 @@ export function buildWeeklyReview(items, now = new Date(), members = null) {
     nextUp,
     conversation,
     redistribution,
+    nextWeek,
     // True when the review has anything at all to say beyond step 1. Used to
     // render a single quiet line instead of six empty sections.
     hasReflection:
@@ -264,6 +393,7 @@ export function buildWeeklyReview(items, now = new Date(), members = null) {
       comingBack.length > 0 ||
       nextUp.length > 0 ||
       stillOpen.hasAnything ||
-      redistribution !== null,
+      redistribution !== null ||
+      nextWeek.candidates.length > 0,
   };
 }

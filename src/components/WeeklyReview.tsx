@@ -15,12 +15,14 @@ import {
 } from "@/lib/patterns.mjs";
 import {
   buildConversationPrompt,
+  buildNextWeekChange,
   buildRedistribution,
   buildWhatComesBack,
   buildWhatHappened,
   buildWhatIsStillOpen,
   buildWhatMaySurfaceNext,
   buildWhatWasInvisible,
+  type NextWeekChange,
 } from "@/lib/weeklyReview.mjs";
 
 type Props = {
@@ -115,6 +117,18 @@ export default function WeeklyReview({
   const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems, now), [visibleItems, now]);
   const conversation = useMemo(() => buildConversationPrompt(visibleItems, now), [visibleItems, now]);
   const redistribution = useMemo(() => buildRedistribution(visibleItems, now), [visibleItems, now]);
+  // The closing step. It needs `members` for the same reason step 3 does: the
+  // candidates it draws from drift are comparative, and a comparative claim
+  // about a household of one would be inventing a second person.
+  const nextWeek = useMemo(
+    () =>
+      buildNextWeekChange(visibleItems, [], {
+        now,
+        members: members ?? [],
+        viewerId: currentUserId,
+      }) as NextWeekChange,
+    [currentUserId, members, now, visibleItems],
+  );
   // `members` was previously omitted here. Without it `createDoerResolver(null)`
 // // yields no partner id, so `canComparePeople` could never become true: the
 // // monthly panel silently dropped its `attributed-doing` insight and the
@@ -337,6 +351,42 @@ export default function WeeklyReview({
             {redistribution.sentence}
           </p>
         )}
+      </div>
+
+      {/* The closing step. Everything above this point is descriptive; this is
+          the only part of the review that asks for a decision, which is what
+          turns a report card into a ritual. It sits after the conversation
+          prompt and before the end-of-review control, because the natural place
+          to answer it is while the conversation is still fresh. */}
+      <div className="flex flex-col gap-2" data-testid="next-week-change">
+        <StepHeading number={7}>What should we change next week?</StepHeading>
+        <p className="text-base leading-7 text-zinc-800 dark:text-zinc-200">
+          {nextWeek.sentence}
+        </p>
+        {nextWeek.candidates.length > 0 ? (
+          <ul className="mt-1 flex flex-col gap-2">
+            {nextWeek.candidates.map((candidate) => (
+              <li
+                key={candidate.id}
+                data-testid="next-week-candidate"
+                className="rounded-lg border border-zinc-200 px-3 py-2.5 dark:border-zinc-800"
+              >
+                <p className="text-sm font-medium">{candidate.label}</p>
+                {/* The evidence travels with the suggestion. A bare list of
+                    things to do would read as instructions, which is the one
+                    voice this product does not have. */}
+                <p className="mt-0.5 text-sm text-zinc-600 dark:text-zinc-400">
+                  {candidate.because}
+                </p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  {candidate.action === "release"
+                    ? "If it has genuinely stopped, you can put it down."
+                    : "If you want it, say so. Nobody else can put it on you."}
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
 
       <ReviewPulse

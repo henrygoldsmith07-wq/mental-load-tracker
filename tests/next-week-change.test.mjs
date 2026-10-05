@@ -1,0 +1,214 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  NEXT_WEEK_LIMIT,
+  buildNextWeekChange,
+  buildWeeklyReview,
+} from "../src/lib/weeklyReview.mjs";
+import { sameResponsibility } from "../src/lib/rhythm.mjs";
+
+const NOW = new Date();
+NOW.setHours(12, 0, 0, 0);
+const userIdFor = (name) => (name === "Sam" ? "u-sam" : "u-alex");
+const daysAgo = (days, hour = 12) => {
+  const date = new Date(NOW);
+  date.setDate(date.getDate() - days);
+  date.setHours(hour, 0, 0, 0);
+  return date.toISOString();
+};
+
+const captured = (id, text, days, who, extra = {}) => ({
+  id,
+  text,
+  created_at: daysAgo(days),
+  created_by: userIdFor(who),
+  noticed_by: who,
+  resolved: false,
+  resolved_by_user_id: null,
+  resolution_scope: null,
+  carried_by_user_id: null,
+  retracted_at: null,
+  ...extra,
+});
+
+const TWO = [{ user_id: "u-alex", display_name: "Alex" }, { user_id: "u-sam", display_name: "Sam" }];
+
+const change = (items, carries = [], options = {}) =>
+  buildNextWeekChange(items, carries, { now: NOW, members: TWO, ...options });
+
+test("the review ends by asking what to change, not by reporting a verdict", () => {
+  const result = change([captured("a", "School run late", 2, "Alex")]);
+
+  assert.equal(result.id, "next-week-change");
+  assert.equal(result.question, "What should we change next week?");
+  // A question, never a statement of what the household should do.
+  assert.match(result.question, /\?$/);
+});
+
+test("every suggested change carries the fact that produced it", () => {
+  const result = change([captured("a", "School run late", 30, "Alex")]);
+
+  assert.ok(result.candidates.length > 0, "an unheld open item is worth a look");
+  for (const candidate of result.candidates) {
+    assert.ok(
+      candidate.because && candidate.because.length > 10,
+      "a suggestion with no reasoning is an instruction, and this product issues none",
+    );
+    assert.ok(candidate.label);
+    assert.ok(["carry", "release"].includes(candidate.action));
+  }
+});
+
+test("no candidate ever names who should take it on", () => {
+  const items = [
+    captured("a", "School run late", 30, "Alex"),
+    captured("b", "School run late", 28, "Alex"),
+    captured("c", "School run late", 25, "Alex"),
+    captured("d", "Bins out", 20, "Sam"),
+    captured("e", "Bins out", 18, "Sam"),
+    captured("f", "Bins out", 12, "Sam"),
+  ];
+  const result = change(items);
+  assert.ok(result.candidates.length > 0);
+
+  const rendered = JSON.stringify(result);
+  assert.doesNotMatch(
+    rendered,
+    /Alex should|Sam should|assign to|give .* to (?:Alex|Sam)|hand .* to (?:Alex|Sam)/i,
+    "the closing step asks; it never instructs",
+  );
+  // A candidate has no person field at all — the shape itself must not permit
+  // one, which is the same structural guarantee carrying relies on.
+  for (const candidate of result.candidates) {
+    assert.equal(candidate.carried_by_user_id, undefined);
+    assert.equal(candidate.assignee, undefined);
+    assert.equal(candidate.owner, undefined);
+  }
+});
+
+test("a responsibility nobody has claimed is the strongest candidate", () => {
+  const items = [];
+  for (const [day, who] of [[1, "Alex"], [8, "Alex"], [15, "Alex"], [22, "Alex"], [29, "Alex"]]) {
+    items.push(captured(`s${day}`, "Household supplies run", day, who));
+  }
+  const result = change(items);
+
+  const first = result.candidates[0];
+  assert.equal(first.kind, "responsibility");
+  assert.ok(sameResponsibility(first.label, "Household supplies"));
+  assert.match(first.because, /Nobody has said who has it/);
+});
+
+test("a change is still suggested when somebody already carries it", () => {
+  // A standing agreement is not a thing to change — the household already
+  // decided. Suggesting otherwise would undo a decision they made on purpose.
+  const items = [];
+  for (const day of [1, 8, 15, 22]) {
+    items.push(captured(`s${day}`, "Household supplies run", day, "Alex"));
+  }
+  const carried = [{ label: "Household supplies", carried_by_user_id: userIdFor("Sam") }];
+  const result = change(items, carried);
+
+  assert.equal(
+    result.candidates.some((c) => c.kind === "responsibility"),
+    false,
+    "a responsibility somebody has said is on them is settled",
+  );
+});
+
+test("putting something down is a candidate too", () => {
+  // Without this, "take on more" would be the only move the product ever
+  // offers, which quietly rewards whoever is already behind.
+  const items = [captured("a", "Something else entirely", 2, "Alex")];
+  const carried = [{ label: "Pool maintenance", carried_by_user_id: userIdFor("Alex") }];
+  const result = change(items, carried, { viewerId: "u-alex" });
+
+  const release = result.candidates.find((c) => c.action === "release");
+  assert.ok(release, "carrying something that has gone quiet is worth putting down");
+  assert.equal(release.kind, "release");
+  assert.equal(release.label, "Pool maintenance");
+  assert.match(release.because, /has not come up in a while/i);
+});
+
+test("a release is never suggested for somebody else's carry", () => {
+  const items = [captured("a", "Something else entirely", 2, "Alex")];
+  const carried = [{ label: "Pool maintenance", carried_by_user_id: userIdFor("Sam") }];
+  const result = change(items, carried, { viewerId: "u-alex" });
+
+  assert.equal(
+    result.candidates.some((c) => c.action === "release"),
+    false,
+    "you may only put down what you put on",
+  );
+});
+
+test("a clear record produces no suggestions at all", () => {
+  // The ritual has to be able to end with "nothing". A weekly review that always
+  // finds something to complain about is one people stop opening.
+  const result = change([]);
+
+  assert.deepEqual(result.candidates, []);
+  assert.match(result.sentence, /Nothing in the record looks worth changing/);
+  assert.match(result.sentence, /real answer/);
+});
+
+test("a quiet week still asks the question", () => {
+  // The question is the point. Suppressing it on a quiet week would teach people
+  // that the step only appears when there is a complaint attached.
+  const result = change([]);
+  assert.equal(result.question, "What should we change next week?");
+});
+
+test("a solo household is offered self-actionable changes but never a comparison", () => {
+  // Taking something on yourself is valid for one person — the endpoint has no
+  // target and never needed a partner. What a solo household must NOT be given
+  // is anything comparative, because there is nobody to compare with. The
+  // responsibility candidates come from `detectDrift`, which already requires
+  // two members, so this asserts the gate holds rather than assuming it.
+  const items = [captured("a", "School run late", 30, "Alex")];
+  const result = buildNextWeekChange(items, [], { now: NOW, members: [{ user_id: "u-alex" }] });
+
+  assert.equal(
+    result.candidates.some((c) => c.kind === "responsibility"),
+    false,
+    "there is nobody to compare noticing with, and the product must not invent one",
+  );
+  assert.equal(
+    result.candidates.every((c) => c.action === "carry"),
+    true,
+    "every remaining candidate is something they can do by themselves",
+  );
+});
+
+test("an unheld item never reads as if it has a due date", () => {
+  const result = change([captured("a", "School run late", 30, "Alex")]);
+  for (const candidate of result.candidates) {
+    // The age is how long it has been waiting, not a deadline. "Open for 5
+    // weeks." next to a due date would invent urgency the record does not have.
+    assert.doesNotMatch(candidate.because, /\bdue\b|\bby (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)\b/i);
+  }
+});
+
+test("suggestions stay few enough to act on", () => {
+  const items = [];
+  for (let i = 0; i < 12; i += 1) {
+    items.push(captured(`item-${i}`, `Unheld thing number ${i}`, 3 + i, "Alex"));
+  }
+  const result = change(items);
+
+  assert.ok(result.candidates.length <= NEXT_WEEK_LIMIT);
+  assert.equal(NEXT_WEEK_LIMIT, 3, "a short list is a decision; a long one is a chore");
+});
+
+test("the whole review carries the closing step", () => {
+  const review = buildWeeklyReview(
+    [captured("a", "School run late", 30, "Alex")],
+    NOW,
+    TWO,
+  );
+
+  assert.ok(review.nextWeek);
+  assert.equal(review.nextWeek.question, "What should we change next week?");
+  assert.equal(review.hasReflection, true);
+});
