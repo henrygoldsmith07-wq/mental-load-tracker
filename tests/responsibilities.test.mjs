@@ -58,6 +58,46 @@ const supplies = (id, days, who) => ({
   created_at: daysAgoLocal(days),
 });
 
+test("drift fires for the household that needs it most: one person noticing, one silent", () => {
+  // The case this feature was written for, and the case it used to be blind to.
+  //
+  // Alex notices the bins five weeks running. Sam has joined the household and
+  // has not captured or closed anything — which is EXACTLY what drift measures.
+  // But the product derived "who exists in this household" by scanning the item
+  // record, where Sam appears in no row, so the household read as a household
+  // of one and `detectDrift` refused to speak. The quieter partner's silence
+  // was the evidence, and the derivation read that silence as absence.
+  const bins = [0, 7, 14, 21, 28].map((d, i) => ({
+    id: `b${i}`,
+    created_by: "u-alex",
+    noticed_by: "Alex",
+    text: "Bins need putting out",
+    created_at: daysAgoLocal(d),
+  }));
+
+  const fromRecord = [{ user_id: "u-alex" }];
+  const fromRoster = [{ user_id: "u-alex" }, { user_id: "u-sam" }];
+
+  assert.equal(
+    detectDrift(bins, [], { now: NOW, members: fromRecord }).observations.length,
+    0,
+    "reading the count off the item record silences drift — the bug",
+  );
+  assert.equal(
+    detectDrift(bins, [], { now: NOW, members: fromRoster }).observations.length,
+    1,
+    "reading it off the membership table speaks — the fix",
+  );
+
+  // And a genuinely solo household must still stay silent. The fix widens the
+  // gate to the truth, not to everyone; this is the assertion that proves it.
+  assert.equal(
+    detectDrift(bins, [], { now: NOW, members: [{ user_id: "u-alex" }] }).observations.length,
+    0,
+    "a person living alone is still not imbalanced",
+  );
+});
+
 test("a responsibility is a thing that keeps coming back, not a single capture", () => {
   const items = [
     supplies("s1", 1, "Alex"),

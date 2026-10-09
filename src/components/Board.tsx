@@ -15,6 +15,7 @@ import ResponsibilityDrift from "./ResponsibilityDrift";
 import { withResponsibilityCarries } from "@/lib/responsibilities.mjs";
 import LongitudinalNoticeBalance from "./LongitudinalNoticeBalance";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
+import { useHouseholdMembers } from "@/lib/members";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -153,10 +154,19 @@ export default function Board({
   }, [confirmedItems, membership.user_id]);
 
   const partnerName = partner.name;
-  // The same derivation yields the partner's id, which is what the drift panel
-  // needs in order to know this household has two people at all. Derived from
-  // the record rather than assumed, so a solo household can never reach it.
+  // The same derivation yields the partner's id. Kept for the drift panel's
+  // own display, but it is no longer what decides whether this household has
+  // TWO people — see `roster` below, and the note on `membersFromItems` in
+  // WeeklyReview. Reading the count off the item record was the bug: a partner
+  // who has joined and not yet captured anything appears in no row, so the
+  // household looked like a household of one and the drift observation — the
+  // product's headline insight — could never fire for exactly the households
+  // it was written for.
   const partnerId = partner.userId;
+
+  // Who actually belongs to this household, from the membership table. The
+  // item record cannot answer that: its silence is the evidence, not absence.
+  const roster = useHouseholdMembers(membership);
 
   const hiddenItemIds = useMemo(
     () =>
@@ -406,6 +416,7 @@ export default function Board({
           membership={membership}
           carries={responsibilityCarries}
           partnerId={partnerId}
+          members={roster.members}
           onCarry={setResponsibilityCarried}
           busyLabels={carryBusyLabels}
         />
@@ -439,6 +450,7 @@ export default function Board({
           carries={responsibilityCarries}
           onReleaseCarry={handleReleaseResponsibility}
           carryBusyLabels={carryBusyLabels}
+          roster={roster.members}
         />
       </section>
 

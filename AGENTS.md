@@ -141,6 +141,35 @@ Direct row carries still win and still show the ordinary control.
 `carries` defaults to `[]` everywhere, so no call site breaks and the load
 engine has no opinion until a surface can supply carries.
 
+### The household roster decides how many people there are
+
+`detectDrift` refuses to speak unless it is handed two members, and that gate
+is deliberate: "most of this noticing landed on one of you" is an accusation
+when there is nobody to be imbalanced towards.
+
+The trap is **where that count comes from.** Deriving it from the item record —
+scanning `created_by` and `resolved_by_user_id` — reads a partner who has
+joined and not yet captured anything as **absent**, so a two-person household
+looks like a household of one and drift never fires. That silences the
+product's headline insight for exactly the households it was written for: the
+ones where one person does all the noticing. The quieter partner's silence
+*is* the evidence, and a record-derived count reads that silence as absence.
+
+So:
+
+- **The count comes from the membership table**, via `useHouseholdMembers`
+  (`src/lib/members.ts`, `GET /households/:id/members`). Authoritative about
+  who exists.
+- **The item record only supplies names.** `membersFromItems` is still the
+  right source for a *spelling* — `noticed_by` is what a person wrote for
+  themselves — and `resolveMembers` merges the two. It must never decide the
+  count, and must never invent a second person.
+- **A genuinely solo household still stays silent.** The roster widens the gate
+  to the truth, not to everyone.
+
+`tests/responsibilities.test.mjs` locks this in with a fixture in which one
+partner never appears in the record at all.
+
 ## The rule that governs drift observations
 
 `src/lib/responsibilities.mjs` names one shape: a standing responsibility that
