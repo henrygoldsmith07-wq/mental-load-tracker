@@ -324,7 +324,11 @@ test("the weekly review says what is still open, and offers a swap only when one
   });
 
   await page.reload();
-  await page.getByRole("button", { name: "Review this week" }).click();
+  // Finishing the review is remembered across a reload. Before this, a week you
+  // had already worked through looked identical to one you had never started,
+  // which made "Done with this week" decorative.
+  await expect(page.getByTestId("review-finished")).toBeVisible({ timeout: 25_000 });
+  await page.getByRole("button", { name: "Open it again" }).click();
   await expect(page.getByText(/All of them have someone on them right now\./)).toBeVisible({
     timeout: 25_000,
   });
