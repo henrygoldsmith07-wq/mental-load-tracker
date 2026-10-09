@@ -54,6 +54,18 @@ type Props = {
   /** Carries can be released from here, not only from the board panel. */
   onReleaseCarry?: (label: string) => void;
   carryBusyLabels?: ReadonlySet<string>;
+  /**
+   * Who belongs to this household, from the membership table.
+   *
+   * Optional only so older call sites keep working; the board always passes it.
+   * It decides HOW MANY people there are. `membersFromItems` below cannot: it
+   * scans the item record, so a partner who joined and has not captured
+   * anything appears in no row, and a two-person household reads as one. That
+   * silently switched off every comparative insight — including drift, which
+   * is deliberately gated on a household of two — for exactly the households
+   * where one person does all the noticing.
+   */
+  roster?: Member[];
 };
 
 type Member = { user_id: string; display_name: string };
@@ -62,6 +74,13 @@ type Member = { user_id: string; display_name: string };
  * Who the record says exists in this household: the partner is not an
  * assignment target here, just the other stable user id, so attribution
  * resolution keys on ids and same-name partners stay two people.
+ *
+ * NOTE ON WHAT THIS CAN AND CANNOT ANSWER. It reads the item record, so it
+ * knows the people who have captured or closed something — and nothing about a
+ * partner who has joined and not yet done either. It is therefore the right
+ * source for NAMES (a `noticed_by` is the spelling a person chose for
+ * themselves) and the wrong source for the COUNT. Anything gated on "does this
+ * household have two people" must use the roster instead; see `resolveMembers`.
  */
 function membersFromItems(items: Item[], currentUserId: string, currentName: string): Member[] {
   const byId = new Map<string, string>([[currentUserId, currentName]]);
@@ -74,6 +93,47 @@ function membersFromItems(items: Item[], currentUserId: string, currentName: str
     }
   }
   return [...byId].map(([user_id, display_name]) => ({ user_id, display_name }));
+}
+
+/**
+ * The household's people, for anything that gates on how many there are.
+ *
+ * The roster (membership table) decides who exists; the item record only
+ * improves the spelling of names it has actually seen. Without this split the
+ * product's comparative insights were switched off by the very asymmetry they
+ * exist to surface: one person noticing everything means the other appears in
+ * no row, which read as "household of one", which is precisely the case
+ * `detectDrift` refuses to speak about.
+ *
+ * Falls back to the item-record derivation when no roster has loaded yet, so
+ * the review degrades to its previous behaviour rather than to silence — but
+ * never invents a second person.
+ */
+function resolveMembers(
+  roster: Member[] | undefined,
+  items: Item[],
+  currentUserId: string,
+  currentName: string,
+): Member[] {
+  const derived = membersFromItems(items, currentUserId, currentName);
+  if (!roster || roster.length === 0) return derived;
+
+  const byId = new Map<string, Member>();
+  for (const person of roster) {
+    if (person?.user_id) byId.set(person.user_id, { ...person });
+  }
+  // The viewer is always present, whatever the roster says.
+  if (!byId.has(currentUserId)) {
+    byId.set(currentUserId, { user_id: currentUserId, display_name: currentName });
+  }
+  // Fill in spellings the roster lacks, but never add people it does not have.
+  for (const person of derived) {
+    const existing = byId.get(person.user_id);
+    if (existing && !existing.display_name && person.display_name) {
+      existing.display_name = person.display_name;
+    }
+  }
+  return [...byId.values()];
 }
 
 function StepHeading({ number, children }: { number: number; children: React.ReactNode }) {
@@ -117,10 +177,11 @@ export default function WeeklyReview({
   carries,
   onReleaseCarry,
   carryBusyLabels,
+  roster,
 }: Props) {
   const members = useMemo(
-    () => membersFromItems(items, currentUserId, currentName),
-    [currentName, currentUserId, items],
+    () => resolveMembers(roster, items, currentUserId, currentName),
+    [currentName, currentUserId, items, roster],
   );
   // One clock for every step on this screen, so two steps cannot disagree about
   // the same history when they cross a week or month boundary — and never a
@@ -150,13 +211,13 @@ export default function WeeklyReview({
       }) as NextWeekChange,
     [carries, currentUserId, members, now, visibleItems],
   );
-  // `members` was previously omitted here. Without it `createDoerResolver(null)`
-// // yields no partner id, so `canComparePeople` could never become true: the
-// // monthly panel silently dropped its `attributed-doing` insight and the
-// // `attributed-doer` awareness probe could never fire — while step 3 on this
-// // same screen, which did receive members, printed the attribution sentence.
-// // One screen, two verdicts about the same household. Thread it through, and
-// // let both steps derive from the same clock.
+  // `members` must reach the monthly review too. Without it
+  // `createDoerResolver(null)` yields no partner id, so `canComparePeople` can
+  // never become true: the monthly panel silently drops its `attributed-doing`
+  // insight and the awareness probe never fires — while step 3 on this same
+  // screen, which does receive members, prints the attribution sentence. One
+  // screen, two verdicts about one household. Both now derive from the same
+  // roster and the same clock.
   const review = useMemo(
     () => buildMonthlyReview(visibleItems, now, members),
     [members, visibleItems, now],

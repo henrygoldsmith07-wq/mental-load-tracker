@@ -13,6 +13,17 @@ export type Props = {
   carries: Array<{ label: string; carried_by_user_id: string }>;
   /** The partner's id, derived from the record as the board already derives it. */
   partnerId: string | null;
+  /**
+   * Who belongs to this household, from the membership table.
+   *
+   * `partnerId` used to be the only gate, and it is read off the item record —
+   * so a partner who joined and has not captured anything yet appears in no
+   * row, the household reads as a household of one, and this panel goes silent
+   * for precisely the households it was built for. The roster is the real
+   * answer to "how many people"; `partnerId` remains as a fallback for when it
+   * has not loaded.
+   */
+  members?: Array<{ user_id: string; display_name?: string }>;
   /** Declared by the caller, which is the ONLY way to say "this is on me". */
   onCarry: (label: string, carrying: boolean) => void;
   busyLabels: Set<string>;
@@ -45,6 +56,7 @@ export default function ResponsibilityDrift({
   membership,
   carries,
   partnerId,
+  members,
   onCarry,
   busyLabels,
 }: Props) {
@@ -52,18 +64,21 @@ export default function ResponsibilityDrift({
   // with itself across a week boundary mid-render.
   const now = useClock();
 
+  // A household needs two real people before "all of this noticing is on one of
+  // you" means anything. That count comes from the ROSTER, not from the item
+  // record: silence in the record is the evidence for this panel, not the
+  // absence of a partner. Falling back to `partnerId` keeps the old behaviour
+  // when the roster has not loaded, and still never invents a second person.
+  const gate = useMemo(() => {
+    if (members && members.length > 0) return members;
+    if (membership && partnerId) return [membership, { user_id: partnerId }];
+    return [];
+  }, [members, membership, partnerId]);
+
   const observations = useMemo(
     () =>
-      detectDrift(items, carries, {
-        now,
-        // A household needs two real people before "all of this noticing is
-        // on one of you" means anything. The partner id is derived from the
-        // record rather than assumed, so this stays correct for a solo
-        // household — it simply never fires.
-        members:
-          membership && partnerId ? [membership, { user_id: partnerId }] : [],
-      }).observations as DriftObservation[],
-    [carries, items, membership, now, partnerId],
+      detectDrift(items, carries, { now, members: gate }).observations as DriftObservation[],
+    [carries, gate, items, now],
   );
 
   const viewerId = membership?.user_id ?? null;

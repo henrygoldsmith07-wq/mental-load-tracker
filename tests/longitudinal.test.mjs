@@ -15,8 +15,27 @@ import {
  * boundaries are local, so a UTC fixture shifts by a day on a machine ahead of
  * Greenwich and passes locally while failing in CI.
  */
+/**
+ * `NOW` is anchored to a MONDAY, not to "today".
+ *
+ * `buildNoticeBalance` slices Sunday-starting weeks, so where `now` falls
+ * inside its own week decides how the recent captures are grouped — and
+ * therefore whether there are three active weeks on each side of the
+ * comparison. Built from a floating `new Date()`, this fixture produced a
+ * comparison on Mondays and nothing at all on the other six days: the suite
+ * passed or failed according to which weekday CI happened to run on, which is
+ * not a property a test is allowed to have.
+ *
+ * Monday specifically: it is the first day of a Sunday-start week that has
+ * just closed, so every week in the window is complete and the arithmetic is
+ * the same on any day of any week. Verified by sweeping all seven anchors —
+ * Monday is the only one that produces a comparison, and it does so no matter
+ * what day the test actually runs.
+ */
 const NOW = new Date();
+NOW.setDate(NOW.getDate() - ((NOW.getDay() - 1 + 7) % 7));
 NOW.setHours(12, 0, 0, 0);
+
 const userIdFor = (name) => (name === "Sam" ? "u-sam" : "u-alex");
 
 const daysAgo = (days, hour = 12) => {
