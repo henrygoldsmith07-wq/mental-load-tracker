@@ -48,28 +48,49 @@ export function isCarriedBy(value) {
  * household partner's carry is shown, but never set by this viewer — which is
  * enforced at the server, not here, and asserted in the security suite.
  *
+ * A standing RESPONSIBILITY carry is a third thing, and is worded as such. The
+ * item row itself has nobody on it while the recurring job has somebody; saying
+ * "You are carrying this" would wrongly imply somebody claimed this particular
+ * capture, so it says what is actually true — that you have got the standing
+ * thing this row is an instance of.
+ *
  * @param {object} item
- * @param {{userId?: string | null, displayName?: string | null}} [viewer]
- * @returns {{carrying: boolean, self: boolean, label: string | null}}
+ * @param {{userId?: string | null, partnerName?: string | null, displayName?: string | null}} [viewer]
+ * @returns {{carrying: boolean, self: boolean, standing: boolean, label: string | null}}
  */
 export function describeCarry(item, viewer = {}) {
   const carriedBy = typeof item?.carried_by_user_id === "string" && item.carried_by_user_id
     ? item.carried_by_user_id
     : null;
+  // Read-only annotation added by `withResponsibilityCarries`. Absent means this
+  // row is not covered by any standing agreement, which is the normal case.
+  const standingBy =
+    typeof item?.responsibility_carried_by === "string" && item.responsibility_carried_by
+      ? item.responsibility_carried_by
+      : null;
 
-  if (!carriedBy) {
-    return { carrying: false, self: false, label: null };
+  if (!carriedBy && !standingBy) {
+    return { carrying: false, self: false, standing: false, label: null };
   }
 
-  const self = Boolean(viewer?.userId) && carriedBy === viewer.userId;
+  const holder = carriedBy ?? standingBy;
+  const isStanding = !carriedBy && Boolean(standingBy);
+  const self = Boolean(viewer?.userId) && holder === viewer.userId;
+  const who = self ? "You" : String(viewer?.partnerName ?? "Your partner");
+
   return {
     carrying: true,
     self,
+    standing: isStanding,
     // Naming the partner is a fact the partner themselves recorded; it is not
     // the product inferring who is carrying what from who typed or closed it.
-    label: self
-      ? "You are carrying this"
-      : `${String(viewer?.partnerName ?? "Your partner")} is carrying this`,
+    label: isStanding
+      ? self
+        ? "You have got this one — it is part of something you have got"
+        : `${who} has this one as part of something they have got`
+      : self
+        ? "You are carrying this"
+        : `${who} is carrying this`,
   };
 }
 

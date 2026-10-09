@@ -217,8 +217,8 @@ export function buildConversationPrompt(items, now = new Date()) {
  * Silence is the default. An empty or near-empty board says nothing rather
  * than something reassuring.
  */
-export function buildWhatIsStillOpen(items, now = new Date()) {
-  const load = unresolvedLoad(items, now);
+export function buildWhatIsStillOpen(items, now = new Date(), carries = []) {
+  const load = unresolvedLoad(items, now, carries);
   return {
     ...load,
     sentence: describeUnresolvedLoad(load),
@@ -232,8 +232,8 @@ export function buildWhatIsStillOpen(items, now = new Date()) {
  * named thing, not a list of jobs handed out — and it never assigns it to
  * anyone. See `buildRedistributionPrompt`.
  */
-export function buildRedistribution(items, now = new Date()) {
-  return buildRedistributionPrompt(items, now);
+export function buildRedistribution(items, now = new Date(), carries = []) {
+  return buildRedistributionPrompt(items, now, carries);
 }
 
 /**
@@ -277,8 +277,11 @@ export function buildNextWeekChange(items, carries = [], options = {}) {
   const held = Array.isArray(carries) ? carries : [];
   const candidates = [];
 
-  // A household of one has nobody to change anything WITH, and prompting one to
-  // plan a joint change would be inventing a second person.
+  // Read here, and passed only to `detectDrift`, which refuses outright for a
+  // household of one. That is the correct split: the drift candidates are
+  // COMPARATIVE and need two people to compare, while the other two kinds are
+  // actions a single person can already take alone — so gating all three on
+  // member count would silence the part of this feature that still works solo.
   const members = Array.isArray(options.members) ? options.members : [];
 
   // 1. A standing responsibility nobody has claimed. The strongest candidate
@@ -291,7 +294,13 @@ export function buildNextWeekChange(items, carries = [], options = {}) {
       label: observation.label,
       // The evidence, as a fact, carried alongside so a surface never has to
       // reconstruct the reasoning that produced this suggestion.
-      because: `Nobody has said who has it, and it has come back ${observation.weeksSeen} weeks running.`,
+      //
+      // "over N weeks", matching `describeDrift` and matching what `weeksSeen`
+      // actually counts: DISTINCT weeks, not consecutive ones. "weeks running"
+      // was the stronger and wrong claim — it would assert a streak the record
+      // cannot support, on the one sentence a household is most likely to argue
+      // with.
+      because: `Nobody has said who has it, and it has come up over ${observation.weeksSeen} weeks.`,
       action: "carry",
     });
   }
@@ -301,6 +310,13 @@ export function buildNextWeekChange(items, carries = [], options = {}) {
   //    worth a look.
   for (const row of openLooseEnds(list, now)) {
     if (row.carriedByUserId) continue;
+    // A responsibility carry is BROADER than one row. If the household has
+    // said "household supplies are mine", then this particular supply run is
+    // not an unclaimed thing waiting for somebody — it is the agreed shape of
+    // a standing job. Skipping it here is what stops the review telling a
+    // household that has genuinely agreed something to renegotiate it every
+    // single week.
+    if (held.some((carry) => sameResponsibility(carry.label, String(row.text ?? "")))) continue;
     candidates.push({
       id: `change:${row.id}`,
       kind: "item",
@@ -360,17 +376,18 @@ export function buildNextWeekChange(items, carries = [], options = {}) {
  * @param {{carries?: Array<object>, viewerId?: string|null}} [options]
  */
 export function buildWeeklyReview(items, now = new Date(), members = null, options = {}) {
+  const carries = options.carries ?? [];
   const happened = buildWhatHappened(items, now);
-  const stillOpen = buildWhatIsStillOpen(items, now);
+  const stillOpen = buildWhatIsStillOpen(items, now, carries);
   const invisible = buildWhatWasInvisible(items, members, now);
   const comingBack = buildWhatComesBack(items, now);
   const nextUp = buildWhatMaySurfaceNext(items, now);
   const conversation = buildConversationPrompt(items, now);
-  const redistribution = buildRedistribution(items, now);
+  const redistribution = buildRedistribution(items, now, carries);
   // The closing step, and the only one that asks for a decision rather than
   // reporting a finding. It needs the carries because a responsibility somebody
   // has already said is on them is not a thing to change.
-  const nextWeek = buildNextWeekChange(items, options.carries ?? [], {
+  const nextWeek = buildNextWeekChange(items, carries, {
     now,
     members: members ?? [],
     viewerId: options.viewerId ?? null,

@@ -30,7 +30,7 @@
  * Free of I/O and React so `node --test` can exercise it with a fixed clock.
  */
 
-import { weekKeyOf } from "./rhythm.mjs";
+import { sameResponsibility, weekKeyOf } from "./rhythm.mjs";
 
 /** Open for at least this long and it is reported as "been open a while". */
 export const STALE_OPEN_WEEKS = 2;
@@ -123,14 +123,35 @@ export function openAgePhrase(item, now = new Date()) {
  *
  * @param {Array<object>} items
  * @param {Date} [now]
+ * @param {Array<{label: string, carried_by_user_id: string}>} [carries]
+ *   Standing responsibilities somebody has said are on them. An item whose
+ *   responsibility is claimed counts as HELD even when this particular row has
+ *   no carrier of its own — "supplies are mine" covers this week's supply run,
+ *   and treating that row as unheld would tell a household that has genuinely
+ *   agreed something that nothing has been agreed. Defaulted to empty so every
+ *   existing call site keeps working, and so the module still has no opinion
+ *   until a surface can supply carries.
  */
-export function openLooseEnds(items, now = new Date()) {
+export function openLooseEnds(items, now = new Date(), carries = []) {
   const weekKey = weekKeyOf(now);
+  const claimed = (Array.isArray(carries) ? carries : []).filter(
+    (carry) => carry && typeof carry.label === "string" && carry.carried_by_user_id,
+  );
   const rows = [];
   for (const item of Array.isArray(items) ? items : []) {
     if (!item || item.pending || item.resolved) continue;
     if (daysOpen(item, now) === null) continue;
     const weeks = weeksOpen(item, now);
+    // Direct first: a per-row carry is a more specific statement about this
+    // capture than a standing agreement is about the recurring thing.
+    const direct =
+      typeof item.carried_by_user_id === "string" && item.carried_by_user_id
+        ? item.carried_by_user_id
+        : null;
+    const standing = direct
+      ? null
+      : (claimed.find((carry) => sameResponsibility(carry.label, String(item.text ?? "")))
+          ?.carried_by_user_id ?? null);
     rows.push({
       id: item.id,
       text: item.text,
@@ -139,10 +160,10 @@ export function openLooseEnds(items, now = new Date()) {
       agePhrase: openAgePhrase(item, now),
       stale: weeks !== null && weeks >= STALE_OPEN_WEEKS,
       capturedThisWeek: weekKeyOf(item.created_at) === weekKey,
-      carriedByUserId:
-        typeof item.carried_by_user_id === "string" && item.carried_by_user_id
-          ? item.carried_by_user_id
-          : null,
+      carriedByUserId: direct ?? standing,
+      // Kept separate from `carriedByUserId` so a surface can say "you have got
+      // this as a standing thing" instead of implying somebody claimed THIS row.
+      carriedAsStanding: Boolean(standing),
     });
   }
   return rows.sort(
@@ -166,9 +187,10 @@ export function openLooseEnds(items, now = new Date()) {
  *
  * @param {Array<object>} items
  * @param {Date} [now]
+ * @param {Array<{label: string, carried_by_user_id: string}>} [carries]
  */
-export function unresolvedLoad(items, now = new Date()) {
-  const open = openLooseEnds(items, now);
+export function unresolvedLoad(items, now = new Date(), carries = []) {
+  const open = openLooseEnds(items, now, carries);
   const stale = open.filter((row) => row.stale);
   const unheld = open.filter((row) => !row.carriedByUserId);
   // Counted from the SAME rows as everything else. This previously read
@@ -248,8 +270,8 @@ export function describeUnresolvedLoad(load) {
  *
  * @returns {{ id: string, text: string, agePhrase: string | null, sentence: string } | null}
  */
-export function buildRedistributionPrompt(items, now = new Date()) {
-  const open = openLooseEnds(items, now);
+export function buildRedistributionPrompt(items, now = new Date(), carries = []) {
+  const open = openLooseEnds(items, now, carries);
   if (open.length === 0) return null;
 
   const unheld = open.filter((row) => !row.carriedByUserId);

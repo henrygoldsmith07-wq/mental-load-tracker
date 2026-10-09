@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { describeCarry, isCarriedBy, splitOpenByCarry } from "../src/lib/carrying.mjs";
+import { withResponsibilityCarries } from "../src/lib/responsibilities.mjs";
 import {
   STALE_OPEN_WEEKS,
   buildRedistributionPrompt,
@@ -502,6 +503,125 @@ test("the still-open step reports who is on it, without comparing them", () => {
   assert.doesNotMatch(sentence, /\bAlex\b|\bSam\b/u);
   assert.doesNotMatch(sentence, /\beach\b|\bsplit\b|\bhalves\b/i);
   assert.doesNotMatch(sentence, /\bscore\b|\bpoints\b|\branking\b|\bwinner\b|\bfair(er|est)?\b/i);
+});
+
+test("a claimed standing responsibility covers the open rows underneath it", () => {
+  // The promise `responsibility_carries` was introduced to keep. A household
+  // that has genuinely said "supplies are mine" must not go on looking, on the
+  // load panel and in the review, as though this week's supply run is unclaimed
+  // — which is exactly what it looked like, because the carry lives on the
+  // standing thing and each occurrence is a separate row with nobody on it.
+  const supplies = [
+    item({ id: "s1", text: "Household supplies run", created_at: daysAgo(1) }),
+    item({ id: "s2", text: "Household supplies run", created_at: daysAgo(8) }),
+  ];
+  const carries = [{ label: "Household supplies run", carried_by_user_id: "u-alex" }];
+
+  assert.equal(unresolvedLoad(supplies, NOW).unheldCount, 2, "unheld without the carry");
+
+  const claimed = unresolvedLoad(supplies, NOW, carries);
+  assert.equal(claimed.unheldCount, 0, "a standing agreement is not an unclaimed thing");
+  assert.equal(claimed.carriedCount, 2);
+  assert.equal(claimed.openCount, 2, "still open — agreeing who does it is not doing it");
+
+  // And the row knows WHY it is held, so a surface can say "you have got this"
+  // rather than implying somebody claimed this specific capture.
+  const rows = openLooseEnds(supplies, NOW, carries);
+  assert.ok(rows.every((row) => row.carriedAsStanding));
+  assert.ok(rows.every((row) => row.carriedByUserId === "u-alex"));
+});
+
+test("a per-row carry still wins over a standing one", () => {
+  // The narrower statement should not be overwritten by the broader one.
+  const supplies = [item({ id: "s1", text: "Household supplies run" })];
+  const rows = openLooseEnds(
+    supplies,
+    NOW,
+    [{ label: "Household supplies run", carried_by_user_id: "u-alex" }],
+  );
+  assert.equal(rows[0].carriedAsStanding, true);
+
+  const direct = openLooseEnds([item({ id: "s1", text: "Household supplies run", carried_by_user_id: "u-sam" })], NOW, [
+    { label: "Household supplies run", carried_by_user_id: "u-alex" },
+  ]);
+  assert.equal(direct[0].carriedByUserId, "u-sam");
+  assert.equal(direct[0].carriedAsStanding, false);
+});
+
+test("a responsibility that was never claimed leaves the row honestly unheld", () => {
+  // The guard against overreach: this must not become a way for ANY carry to
+  // silently cover the whole open pile.
+  const mixed = [
+    item({ id: "s1", text: "Household supplies run" }),
+    item({ id: "other", text: "Something nobody agreed on" }),
+  ];
+  const load = unresolvedLoad(mixed, NOW, [
+    { label: "Household supplies run", carried_by_user_id: "u-alex" },
+  ]);
+  assert.equal(load.carriedCount, 1);
+  assert.equal(load.unheldCount, 1, "an unrelated thing is still unheld");
+});
+
+test("a row and the load panel never contradict each other about one arrangement", () => {
+  // The contradiction this prevents, stated as one assertion: before, the feed
+  // said "nobody has said they have it" on an open supply run while the panel
+  // above said Alex had got supplies, and the load step counted it as unheld.
+  // Three surfaces, one arrangement, three different answers.
+  const supplies = [item({ id: "s1", text: "Household supplies run" })];
+  const carries = [{ label: "Household supplies run", carried_by_user_id: "u-alex" }];
+
+  const row = describeCarry(withResponsibilityCarries(supplies, carries)[0], {
+    userId: "u-alex",
+    partnerName: "Sam",
+  });
+  const load = unresolvedLoad(supplies, NOW, carries);
+
+  assert.equal(row.carrying, true, "the row must not say nobody has it");
+  assert.equal(row.standing, true, "and must be honest that this is the standing job");
+  assert.equal(load.unheldCount, 0, "and the load step must not count it as unheld");
+
+  // The wording has to say which one it is. "You are carrying this" would claim
+  // somebody asserted this capture, which nobody did.
+  assert.match(row.label ?? "", /part of something/i);
+  assert.doesNotMatch(row.label ?? "", /^\s*You are carrying this\s*$/);
+});
+
+test("a covered row offers no control to un-claim the standing thing", () => {
+  // The toggle writes `carried_by_user_id` on THIS row, which is a different
+  // fact from the standing claim. Showing it would let someone flip a row carry
+  // while the label talks about the recurring job.
+  const supplies = [item({ id: "s1", text: "Household supplies run" })];
+  const annotated = withResponsibilityCarries(supplies, [
+    { label: "Household supplies run", carried_by_user_id: "u-alex" },
+  ]);
+  const row = describeCarry(annotated[0], { userId: "u-alex" });
+
+  // Mirrors the render condition in ItemsFeed: label only, no button.
+  assert.equal(row.carrying && (!row.self || row.standing), true);
+});
+
+test("a direct row carry is still reported as a row carry, not as standing", () => {
+  const annotated = withResponsibilityCarries(
+    [item({ id: "s1", text: "Household supplies run", carried_by_user_id: "u-sam" })],
+    [{ label: "Household supplies run", carried_by_user_id: "u-alex" }],
+  );
+  const row = describeCarry(annotated[0], { userId: "u-sam", partnerName: "Alex" });
+
+  assert.equal(row.standing, false);
+  assert.equal(row.label, "You are carrying this");
+  // And the row carry wins over the standing one when the viewer's own toggle
+  // is available, which is what `self && !standing` means.
+  assert.equal(row.carrying && (!row.self || row.standing), false);
+});
+
+test("an uncovered row is unaffected and still offers the ordinary toggle", () => {
+  const annotated = withResponsibilityCarries([item({ id: "s1", text: "Something else" })], [
+    { label: "Household supplies run", carried_by_user_id: "u-alex" },
+  ]);
+  const row = describeCarry(annotated[0], { userId: "u-alex" });
+
+  assert.equal(row.carrying, false);
+  assert.equal(row.carrying && (!row.self || row.standing), false);
 });
 
 test("the two vocabularies never collide: carrying is now, attribution is after", () => {

@@ -11,11 +11,20 @@ export function isCarriedBy(value: unknown): value is true;
 export type CarryDescription = {
   carrying: boolean;
   self: boolean;
+  /** True when this comes from a standing responsibility, not this row. */
+  standing: boolean;
   label: string | null;
 };
 
 export function describeCarry(
-  item: { carried_by_user_id?: string | null } | null | undefined,
+  item:
+    | {
+        carried_by_user_id?: string | null;
+        /** Read-only; added by `withResponsibilityCarries`. */
+        responsibility_carried_by?: string | null;
+      }
+    | null
+    | undefined,
   viewer?: { userId?: string | null; displayName?: string | null; partnerName?: string | null },
 ): CarryDescription;
 

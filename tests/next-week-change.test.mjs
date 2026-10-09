@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   NEXT_WEEK_LIMIT,
@@ -160,12 +161,121 @@ test("a quiet week still asks the question", () => {
   assert.equal(result.question, "What should we change next week?");
 });
 
-test("a solo household is offered self-actionable changes but never a comparison", () => {
+test("the review component is actually given the carries, not an empty list", () => {
+  // This shipped broken. `WeeklyReview.tsx` called `buildNextWeekChange(items,
+  // [], …)`, which silently deleted two whole behaviours:
+  //
+  //   1. The release candidates, which are drawn ONLY from the viewer's own
+  //      carries — so "put this down", the one move that stops the product from
+  //      only ever asking people to take on more, could never appear.
+  //   2. The exclusion of already-claimed responsibilities. A household that
+  //      had genuinely agreed "the bins are mine" was still being told to
+  //      renegotiate it, every week, forever.
+  //
+  // A hardcoded `[]` satisfies every behavioural test in this file, because the
+  // module is correct — only the caller was not. So this asserts on the source.
+  const source = readFileSync(
+    new URL("../src/components/WeeklyReview.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    source,
+    /buildNextWeekChange\(\s*\w+\s*,\s*\[\]\s*,/,
+    "the review must pass the household's real carries, not a literal empty list",
+  );
+  assert.match(
+    source,
+    /buildNextWeekChange\(\s*\w+\s*,\s*carries\s*,/,
+    "the carries prop must reach buildNextWeekChange",
+  );
+  // And the prop has to exist on the type, or `carries` is undefined at runtime.
+  assert.match(source, /carries:\s*ResponsibilityCarryState\[\]/);
+  assert.match(source, /^\s*carries,$/m, "carries must be destructured from props");
+});
+
+test("an already-claimed responsibility is never proposed for renegotiation", () => {
+  // The other half of the same defect: carries must SUBTRACT candidates, not
+  // only add them.
+  const items = [
+    captured("a", "Household supplies run", 3, "Alex"),
+    captured("b", "Household supplies run", 10, "Alex"),
+    captured("c", "Household supplies run", 17, "Alex"),
+  ];
+  const withoutCarries = buildNextWeekChange(items, [], {
+    now: NOW,
+    members: [
+      { user_id: "u-alex", display_name: "Alex" },
+      { user_id: "u-sam", display_name: "Sam" },
+    ],
+  });
+  assert.ok(
+    withoutCarries.candidates.length > 0,
+    "the fixture must drift before the carry is applied, or this proves nothing",
+  );
+
+  const claimed = buildNextWeekChange(
+    items,
+    [{ label: "Household supplies run", carried_by_user_id: "u-alex" }],
+    {
+      now: NOW,
+      members: [
+        { user_id: "u-alex", display_name: "Alex" },
+        { user_id: "u-sam", display_name: "Sam" },
+      ],
+    },
+  );
+  assert.deepEqual(
+    claimed.candidates.filter((c) => c.label === "Household supplies run"),
+    [],
+    "a settled agreement is not an open question, however lopsided the noticing",
+  );
+});
+
+test("a candidate never claims more than the record supports", () => {
+  const items = [
+    captured("a", "Household supplies run", 3, "Alex"),
+    captured("b", "Household supplies run", 10, "Alex"),
+    captured("c", "Household supplies run", 17, "Alex"),
+  ];
+  const result = buildNextWeekChange(items, [], {
+    now: NOW,
+    members: [
+      { user_id: "u-alex", display_name: "Alex" },
+      { user_id: "u-sam", display_name: "Sam" },
+    ],
+  });
+  for (const candidate of result.candidates) {
+    // `weeksSeen` counts DISTINCT weeks, not consecutive ones. "weeks running"
+    // asserted a streak the record cannot support, on the one sentence a
+    // household is most likely to argue with.
+    assert.doesNotMatch(candidate.because, /weeks? running|consecutive|in a row/i);
+    // And nobody is named: this product asks, it never instructs.
+    assert.doesNotMatch(candidate.because, /\bAlex\b|\bSam\b/);
+  }
+});
+
+test("the closing step asks for a change and never assigns one", () => {
+  const items = [captured("a", "School run late", 30, "Alex")];
+  const result = buildNextWeekChange(items, [], {
+    now: NOW,
+    members: [{ user_id: "u-alex", display_name: "Alex" }],
+  });
+  for (const candidate of result.candidates) {
+    assert.ok(
+      candidate.action === "carry" || candidate.action === "release",
+      `unexpected action ${candidate.action}`,
+    );
+    assert.equal(candidate.kind === "release" ? "release" : candidate.kind !== "person", true);
+    assert.ok(candidate.because.length > 0, "a candidate without evidence is an instruction");
+  }
+});
   // Taking something on yourself is valid for one person — the endpoint has no
   // target and never needed a partner. What a solo household must NOT be given
   // is anything comparative, because there is nobody to compare with. The
   // responsibility candidates come from `detectDrift`, which already requires
   // two members, so this asserts the gate holds rather than assuming it.
+test("a solo household is offered self-actionable changes but never a comparison", () => {
   const items = [captured("a", "School run late", 30, "Alex")];
   const result = buildNextWeekChange(items, [], { now: NOW, members: [{ user_id: "u-alex" }] });
 

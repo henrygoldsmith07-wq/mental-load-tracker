@@ -103,10 +103,12 @@ export function buildWhatHappened(
 export function buildWhatIsStillOpen(
   items: Array<Record<string, unknown>>,
   now?: Date,
+  carries?: ResponsibilityCarryLike[],
 ): WhatIsStillOpen;
 export function buildRedistribution(
   items: Array<Record<string, unknown>>,
   now?: Date,
+  carries?: ResponsibilityCarryLike[],
 ): Redistribution | null;
 export function buildWhatWasInvisible(
   items: Array<Record<string, unknown>>,
@@ -139,6 +141,8 @@ export type NextWeekCandidate = {
   because: string;
   action: "carry" | "release";
 };
+
+import type { ResponsibilityCarryLike } from "./loadState.mjs";
 
 export type NextWeekChange = {
   id: string;
