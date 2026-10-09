@@ -12,6 +12,7 @@ import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems, useResponsibilityCarries } from "@/lib/items";
 import { recaptureSuggestions as recaptureSuggestionsFor } from "@/lib/recapture.mjs";
 import ResponsibilityDrift from "./ResponsibilityDrift";
+import { withResponsibilityCarries } from "@/lib/responsibilities.mjs";
 import LongitudinalNoticeBalance from "./LongitudinalNoticeBalance";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import type { Membership } from "@/lib/types";
@@ -67,6 +68,16 @@ export default function Board({
     busyLabels: carryBusyLabels,
     setCarried: setResponsibilityCarried,
   } = useResponsibilityCarries(membership);
+
+  // The review's "put this down" action is the same self-declared writer the
+  // board uses, with the same guarantee: it names no other person, because the
+  // server refuses to clear a carry that is not yours. Wrapped rather than
+  // passed straight through so the intent at the call site is the visible one —
+  // this is releasing something *you* said you had, not reassigning it.
+  const handleReleaseResponsibility = useCallback(
+    (label: string) => setResponsibilityCarried(label, false),
+    [setResponsibilityCarried],
+  );
 
   // Opt-in study mode: assignment is fetched from the household-
   // authoritative local backend (consent flag required), so every partner/device
@@ -160,6 +171,22 @@ export default function Board({
         ? items
         : items.filter((item) => !hiddenItemIds.includes(item.id)),
     [hiddenItemIds, items],
+  );
+  // The feed's own list, annotated with whatever standing responsibility covers
+  // each row. Without this the feed showed "nobody has said they have it" on an
+  // open supply run while the panel directly above said Alex had got supplies —
+  // two contradictory things about one arrangement on one screen.
+  //
+  // `withResponsibilityCarries` only ADDS `responsibility_carried_by`. It never
+  // writes into `carried_by_user_id`, because those answer different questions
+  // and "who has this row" is not "who has groceries".
+  //
+  // Derived FROM `visibleItems` rather than from `confirmedItems` so the set of
+  // rows shown is unchanged: this list still includes pending and retracted
+  // rows, which the feed renders as queued or withdrawn on purpose.
+  const visibleItemsWithCarries = useMemo(
+    () => withResponsibilityCarries(visibleItems, responsibilityCarries),
+    [responsibilityCarries, visibleItems],
   );
   // Everything the weekly review may reason about: confirmed rows only, minus
   // anything still behind the memory check, so nothing is inferred from a
@@ -354,7 +381,7 @@ export default function Board({
           </p>
         ) : (
           <ItemsFeed
-            items={visibleItems}
+            items={visibleItemsWithCarries}
             hiddenCount={hiddenItemIds.length}
             onResolve={resolveItem}
             onReopen={reopenItem}
@@ -409,6 +436,9 @@ export default function Board({
           insightsAllowed={showInsightSurfaces}
           onPulsePendingChange={setReviewPulsePending}
           onReviewChange={handleMemoryChange}
+          carries={responsibilityCarries}
+          onReleaseCarry={handleReleaseResponsibility}
+          carryBusyLabels={carryBusyLabels}
         />
       </section>
 

@@ -130,7 +130,12 @@ function CarryButton({
   disabled: boolean;
 }) {
   const self = describeCarry(item, { userId: currentUserId, partnerName });
-  if (self.carrying && !self.self) {
+  // Partner's carry, OR the viewer's own STANDING carry. Both show the sentence
+  // and no control, for one reason: the toggle writes `carried_by_user_id` on
+  // this row, which is a different fact from "you have got this recurring job".
+  // Offering it here would let a row claim be flipped while the label talks
+  // about something else entirely.
+  if (self.carrying && (!self.self || self.standing)) {
     // The partner put themselves on this. State the fact; offer no control.
     return (
       <p

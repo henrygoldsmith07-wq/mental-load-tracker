@@ -18,6 +18,8 @@ export type OpenLooseEnd = {
   stale: boolean;
   capturedThisWeek: boolean;
   carriedByUserId: string | null;
+  /** True when that carrier came from a standing responsibility, not this row. */
+  carriedAsStanding: boolean;
 };
 
 export type UnheldPreview = {
@@ -51,12 +53,27 @@ export function openAgePhrase(
   item: { created_at?: string } | null | undefined,
   now?: Date,
 ): string | null;
-export function openLooseEnds(items: Array<object> | null | undefined, now?: Date): OpenLooseEnd[];
-export function unresolvedLoad(items: Array<object> | null | undefined, now?: Date): UnresolvedLoad;
+export function openLooseEnds(
+  items: Array<object> | null | undefined,
+  now?: Date,
+  carries?: ResponsibilityCarryLike[],
+): OpenLooseEnd[];
+export function unresolvedLoad(
+  items: Array<object> | null | undefined,
+  now?: Date,
+  carries?: ResponsibilityCarryLike[],
+): UnresolvedLoad;
 export function describeUnresolvedLoad(
   load: UnresolvedLoad | null | undefined,
 ): string | null;
 export function buildRedistributionPrompt(
   items: Array<object> | null | undefined,
   now?: Date,
+  carries?: ResponsibilityCarryLike[],
 ): RedistributionPrompt | null;
+
+/** The shape `loadState` needs from a standing responsibility carry. */
+export type ResponsibilityCarryLike = {
+  label: string;
+  carried_by_user_id: string;
+};

@@ -341,7 +341,7 @@ describe("retraction withdraws a capture without erasing the record", () => {
     return { owner, partner, household };
   }
 
-  it("can only ever act on the caller's own capture â€” there is no target parameter", async () => {
+  it("can only ever act on the caller's own capture — there is no target parameter", async () => {
     const { owner, partner, household } = await couple("shape");
 
     // The structural guarantee, asserted rather than trusted: the signature
@@ -410,7 +410,7 @@ describe("retraction withdraws a capture without erasing the record", () => {
     expect(listItems(db, owner.id, household.householdId)[0].retracted_at).toBeNull();
   });
 
-  it("records no product signal â€” retraction is a household habit, not a measure", async () => {
+  it("records no product signal — retraction is a household habit, not a measure", async () => {
     const { owner, household } = await couple("signal");
     const item = createItem(db, owner.id, household.householdId, "Accidental capture", "n-retract-7");
     setItemRetracted(db, owner.id, item.id, true);
@@ -433,7 +433,7 @@ describe("responsibility carries are self-declared and cannot be assigned", () =
     return { owner, partner, household };
   }
 
-  it("has no slot for anybody but the caller â€” the whole permission model", () => {
+  it("has no slot for anybody but the caller — the whole permission model", () => {
     // The signature IS the guarantee. If someone later adds a target parameter
     // so one person can put a responsibility on another, this fails here rather
     // than turning Noticed into a rota in production.

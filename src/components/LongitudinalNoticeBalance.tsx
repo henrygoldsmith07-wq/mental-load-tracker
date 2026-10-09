@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import type { Item } from "@/lib/types";
-import { buildNoticeBalance, sharePhrase } from "@/lib/longitudinal.mjs";
+import { buildNoticeBalance } from "@/lib/longitudinal.mjs";
 import { useClock } from "@/lib/useClock";
 import type { NoticeBalance } from "@/lib/longitudinal.mjs";
 
@@ -111,5 +111,3 @@ function FactRow({ fact }: { fact: NoticeBalance["facts"][number] }) {
     </div>
   );
 }
-
-export { sharePhrase };

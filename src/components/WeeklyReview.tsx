@@ -9,6 +9,7 @@ import MonthlyPatterns from "@/components/MonthlyPatterns";
 import ReviewPulse, { type AwarenessQuiz } from "@/components/ReviewPulse";
 import { recordReviewSignal } from "@/lib/signals";
 import type { Item } from "@/lib/types";
+import type { ResponsibilityCarryState } from "@/lib/items";
 import {
   buildMonthlyReview,
   makeAwarenessQuestion,
@@ -40,6 +41,19 @@ type Props = {
   insightsAllowed?: boolean;
   onPulsePendingChange?: (pending: boolean) => void;
   onReviewChange?: (revealed: boolean) => void;
+  /**
+   * Standing responsibilities somebody has said are on them.
+   *
+   * Not optional in practice. Without these the closing step would suggest
+   * changing a responsibility that a household had *already agreed about* —
+   * asking two people to renegotiate something they settled, which is worse
+   * than saying nothing. They also enable the one candidate about putting
+   * something down, so an empty list quietly deletes half the feature.
+   */
+  carries: ResponsibilityCarryState[];
+  /** Carries can be released from here, not only from the board panel. */
+  onReleaseCarry?: (label: string) => void;
+  carryBusyLabels?: ReadonlySet<string>;
 };
 
 type Member = { user_id: string; display_name: string };
@@ -100,6 +114,9 @@ export default function WeeklyReview({
   insightsAllowed = true,
   onPulsePendingChange,
   onReviewChange,
+  carries,
+  onReleaseCarry,
+  carryBusyLabels,
 }: Props) {
   const members = useMemo(
     () => membersFromItems(items, currentUserId, currentName),
@@ -111,23 +128,27 @@ export default function WeeklyReview({
   // get dropped as clock-skewed. See `useClock`.
   const now = useClock();
   const happened = useMemo(() => buildWhatHappened(items, now), [items, now]);
-  const stillOpen = useMemo(() => buildWhatIsStillOpen(visibleItems, now), [visibleItems, now]);
+  const stillOpen = useMemo(() => buildWhatIsStillOpen(visibleItems, now, carries), [carries, now, visibleItems]);
   const invisible = useMemo(() => buildWhatWasInvisible(visibleItems, members, now), [members, visibleItems, now]);
   const comingBack = useMemo(() => buildWhatComesBack(visibleItems, now), [visibleItems, now]);
   const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems, now), [visibleItems, now]);
   const conversation = useMemo(() => buildConversationPrompt(visibleItems, now), [visibleItems, now]);
-  const redistribution = useMemo(() => buildRedistribution(visibleItems, now), [visibleItems, now]);
-  // The closing step. It needs `members` for the same reason step 3 does: the
-  // candidates it draws from drift are comparative, and a comparative claim
+  const redistribution = useMemo(() => buildRedistribution(visibleItems, now, carries), [carries, now, visibleItems]);
+  // The closing step. It needs `carries` for two reasons, both of which were
+  // broken while this passed `[]`: a responsibility somebody has already said
+  // is on them is settled and must not be proposed for change, and the one
+  // candidate about *putting something down* is drawn entirely from the
+  // viewer's own carries. It needs `members` for the same reason step 3 does:
+  // the candidates drawn from drift are comparative, and a comparative claim
   // about a household of one would be inventing a second person.
   const nextWeek = useMemo(
     () =>
-      buildNextWeekChange(visibleItems, [], {
+      buildNextWeekChange(visibleItems, carries, {
         now,
         members: members ?? [],
         viewerId: currentUserId,
       }) as NextWeekChange,
-    [currentUserId, members, now, visibleItems],
+    [carries, currentUserId, members, now, visibleItems],
   );
   // `members` was previously omitted here. Without it `createDoerResolver(null)`
 // // yields no partner id, so `canComparePeople` could never become true: the
@@ -378,11 +399,31 @@ export default function WeeklyReview({
                 <p className="mt-0.5 text-sm text-zinc-600 dark:text-zinc-400">
                   {candidate.because}
                 </p>
-                <p className="mt-1 text-xs text-zinc-500">
-                  {candidate.action === "release"
-                    ? "If it has genuinely stopped, you can put it down."
-                    : "If you want it, say so. Nobody else can put it on you."}
-                </p>
+                {/* Only a release candidate is actionable here. The carry
+                    candidates point at something nobody has claimed, and
+                    claiming it is a per-item or per-responsibility decision made
+                    where that thing lives — the board and the drift panel. A
+                    button on the item row that is not the item's own row would
+                    be a second, conflicting place to do the same thing. */}
+                {candidate.action === "release" && onReleaseCarry ? (
+                  <button
+                    type="button"
+                    data-testid="next-week-release"
+                    disabled={carryBusyLabels?.has(candidate.label)}
+                    onClick={() => onReleaseCarry(candidate.label)}
+                    className="mt-2 min-h-11 rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium disabled:opacity-50 dark:border-zinc-700"
+                  >
+                    {carryBusyLabels?.has(candidate.label)
+                      ? "Putting it down…"
+                      : "Put this down"}
+                  </button>
+                ) : (
+                  <p className="mt-1 text-xs text-zinc-500">
+                    {candidate.action === "release"
+                      ? "If it has genuinely stopped, you can put it down."
+                      : "If you want it, say so. Nobody else can put it on you."}
+                  </p>
+                )}
               </li>
             ))}
           </ul>

@@ -106,6 +106,41 @@ self-declared, reversible, no-target guarantee, for the same reasons:
   unevenness it exists to make visible. `responsibility_carried` is a bare
   signal, for the same reason `item_carried` is.
 
+### A responsibility carry covers the rows underneath it
+
+This is the part that is easy to get wrong, and getting it wrong quietly
+undoes the whole table.
+
+A carry lives on the **standing thing**. Each occurrence is a separate item
+row with nobody on it. So a household that has genuinely said "the bins are
+mine" still had an open, unheld, unclaimed bin row underneath — and the feed
+said "nobody has said they have it" while the panel directly above said
+otherwise. One arrangement, two contradictory answers, one screen.
+
+Three surfaces must agree, and they agree because they read one resolution:
+
+- `openLooseEnds(items, now, carries)` resolves an item's carrier from a
+  direct `carried_by_user_id` **first**, then from a matching claimed
+  responsibility. Everything downstream — `unresolvedLoad`,
+  `buildWhatIsStillOpen`, `buildRedistributionPrompt`, `buildNextWeekChange`
+  — inherits it, so the fix belongs there and nowhere else.
+- `withResponsibilityCarries` annotates feed rows with a read-only
+  `responsibility_carried_by`. It **never** writes into
+  `carried_by_user_id`; those answer different questions, and "who has this
+  capture" is not "who has the bins".
+- `describeCarry` reports `standing: true`, and the wording says so. A row
+  covered by a standing claim reads *"part of something you have got"*, **not**
+  *"you are carrying this"* — the first is true, the second would assert that
+  somebody claimed this specific capture, which nobody did.
+
+A covered row also offers **no carry toggle**. That toggle writes the row
+carry, a different fact from the standing claim, so letting someone flip it
+while the label talks about the recurring job is worse than offering nothing.
+Direct row carries still win and still show the ordinary control.
+
+`carries` defaults to `[]` everywhere, so no call site breaks and the load
+engine has no opinion until a surface can supply carries.
+
 ## The rule that governs drift observations
 
 `src/lib/responsibilities.mjs` names one shape: a standing responsibility that
