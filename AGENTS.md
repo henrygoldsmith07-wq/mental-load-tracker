@@ -249,6 +249,33 @@ without it the review is a report card — which is what a couple stops opening.
   people stop doing. The question is still printed on a quiet week, so the step
   never becomes conditional on there being a complaint.
 
+## The rule that governs review progress
+
+Whether this week's review has been opened and finished lives in
+`src/lib/reviewProgress.mjs`, keyed on **local Sunday** and scoped per
+household **and** per person.
+
+It exists because the review is a ritual, and the ritual's state used to be one
+`useState`: a reload mid-review dropped you back at the entry button with your
+place lost, and a week you had already worked through looked identical to one
+you had never started. A ritual that forgets you finished it is one you stop
+doing — which made "Done with this week" decorative.
+
+- **Local-only, never synced.** This is about this device's experience of the
+  review, not a fact about the household. No answer, decision or capture text
+  is stored — only a week key and two timestamps.
+- **Derived, not stored, expiry.** Nothing runs at the week boundary: the week
+  key changes, so last week's "finished" simply stops matching. Do not add a
+  timer or an effect to clear it.
+- **One partner finishing must not finish it for the other.** The storage key
+  carries the user id for exactly this reason; there is a test for it.
+- **Re-opening a finished week clears the finish**, or "Open it again" is a
+  button that visibly does nothing.
+- **A corrupt record degrades to "not started", never to a crash**, and a
+  hostile storage leaves the review fully usable — just forgetful.
+- The record is pruned to a year, because it is "where was I", not history.
+  The long-run record that matters is the pulse.
+
 ## The rule that governs the data export
 
 `GET /api/households/:id/export?format=json|csv`. For a product whose pitch is
