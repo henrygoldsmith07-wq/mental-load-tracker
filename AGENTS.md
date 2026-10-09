@@ -310,6 +310,15 @@ colouring one panel but not another.
   know. No I/O, no React.
 - `src/lib/carrying.mjs` — who has a thing right now. Deliberately the
   smallest vocabulary in the product: one optional fact, one boolean.
+- `src/lib/members.ts` — who BELONGS to the household, from the membership
+  table. The authority on how many people there are; the item record is only
+  ever a source of names. See the roster rule above.
+- `src/components/WaitingForPartner.tsx` — the activation nudge. Almost every
+  comparative insight needs a second person, so a solo household used to get a
+  fraction of the product with nothing saying why, and the only invite control
+  was inside the bottom settings disclosure. Shown above the capture box until
+  a second member exists or the person declines; gated on the **roster**, never
+  on the item record. `tests/activation-nudge.test.mjs` holds its shape.
 - `src/lib/loadState.mjs` — the unresolved-load engine. Counts the whole open
   pile, not just this week, orders it oldest-first, and splits it by whether
   anyone has declared themselves on it. `buildRedistributionPrompt` lives here

@@ -8,6 +8,7 @@ import InvitePanel from "@/components/InvitePanel";
 import ItemsFeed from "@/components/ItemsFeed";
 import StudyPanel from "@/components/StudyPanel";
 import WeeklyReview from "@/components/WeeklyReview";
+import WaitingForPartner from "@/components/WaitingForPartner";
 import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems, useResponsibilityCarries } from "@/lib/items";
 import { recaptureSuggestions as recaptureSuggestionsFor } from "@/lib/recapture.mjs";
@@ -371,6 +372,20 @@ export default function Board({
         folded into one disclosure at the bottom instead: nothing is removed,
         and the order now matches what the product is for.
       */}
+      {/* The one action that unlocks the rest of the product, placed above the
+          capture box rather than in the settings disclosure at the bottom.
+          Almost every comparative insight — drift, redistribution, the noticing
+          balance — needs a second person, so a household of one was getting a
+          fraction of Noticed with nothing anywhere saying why. Shown until a
+          second member exists, or until the person says "not now"; never again
+          after that, and never as a count or a verdict. */}
+      {!roster.loading && !roster.hasTwoPeople && (
+        <WaitingForPartner
+          householdId={membership.household_id}
+          waiting={!roster.hasTwoPeople}
+        />
+      )}
+
       <section aria-labelledby="board-capture" className="flex flex-col gap-3">
         <h2
           id="board-capture"
