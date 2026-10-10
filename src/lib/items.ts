@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { convergeItems, isRetryableWriteError } from "./connection.mjs";
+import { convergeItems, isRetryableWriteError, nextBackoffMs } from "./connection.mjs";
 import { createDiagnostics } from "./diagnostics.mjs";
 import {
   loadPendingWrites,
@@ -19,6 +19,15 @@ export type ResponsibilityCarryState = {
 };
 
 const POLL_INTERVAL_MS = 20_000;
+/**
+ * Ceiling for the failure backoff. Deliberately modest: this is a household's
+ * own board, not a public API, so the worst case we want is "the copy is a
+ * couple of minutes stale while the server recovers", not "stop trying". The
+ * `online`/`visibilitychange` handlers below cut straight back to the normal
+ * cadence the moment the connection is back, so a long backoff never outlives
+ * the outage it is responding to.
+ */
+const MAX_BACKOFF_MS = 120_000;
 const diagnostics = createDiagnostics();
 
 function browserStorage(): Storage | null {
@@ -170,16 +179,22 @@ export function useHouseholdItems(membership: Membership | null) {
     [serverItems, pendingWrites, confirmedNonces],
   );
 
+  /**
+   * Reload the board. Returns whether the load succeeded so the poll loop can
+   * back off on a down or offline server instead of retrying on a fixed timer
+   * (see the polling effect below).
+   */
   const refresh = useCallback(async () => {
     if (!householdId) {
       setServerItems([]);
       setLoading(false);
-      return;
+      return true;
     }
     try {
       setServerItems(await api<Item[]>(`/api/households/${householdId}/items`));
       setError(null);
       setOffline(false);
+      return true;
     } catch (requestError) {
       const typed = requestError as ApiError;
       diagnostics.record({ class: "api-query-failure", context: "items:refresh", outcome: "error", code: typed.code });
@@ -190,6 +205,7 @@ export function useHouseholdItems(membership: Membership | null) {
         setOffline(true);
       }
       setError(typed.message);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -260,11 +276,56 @@ export function useHouseholdItems(membership: Membership | null) {
   useEffect(() => {
     if (!householdId) return;
 
-    const sync = () => {
-      void refresh();
-      if (pendingRef.current.length) void flushPendingWrites();
+    let timer = 0;
+    let attempt = 0;
+    let stopped = false;
+
+    // Self-scheduling rather than setInterval on purpose: a fixed interval
+    // cannot back off. When the server is down or the device is offline, a
+    // 20s interval retries forever and hammers an endpoint that is already
+    // struggling; a self-scheduled timeout can widen the gap after each
+    // failure (full-jitter backoff) and collapse straight back to the normal
+    // cadence the moment a poll succeeds.
+    const schedule = (delay: number) => {
+      if (stopped) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tick, delay);
     };
-    const interval = window.setInterval(sync, POLL_INTERVAL_MS);
+
+    const tick = async () => {
+      if (stopped) return;
+      // Nobody is reading a backgrounded tab. Polling it drains a phone's
+      // battery and mobile data for a copy of the board that goes unseen — and
+      // this app lives on phones. The visibilitychange handler below refreshes
+      // the instant the tab is looked at again, so nothing is missed.
+      if (document.visibilityState === "hidden") {
+        schedule(POLL_INTERVAL_MS);
+        return;
+      }
+      const ok = await refresh();
+      if (pendingRef.current.length) void flushPendingWrites();
+      attempt = ok ? 0 : attempt + 1;
+      // Full-jitter backoff widens the gap after each failure, but its lower
+      // bound is zero — a locally-refused connection rejects in under a
+      // millisecond, so a bare nextBackoffMs(1, …) can fire an immediate
+      // re-poll. Floor the failure delay at POLL_INTERVAL_MS so a failed poll
+      // is never faster than a normal one, and cap it so the gap stops growing.
+      schedule(
+        ok
+          ? POLL_INTERVAL_MS
+          : Math.min(
+              MAX_BACKOFF_MS,
+              POLL_INTERVAL_MS + nextBackoffMs(attempt, POLL_INTERVAL_MS, MAX_BACKOFF_MS - POLL_INTERVAL_MS),
+            ),
+      );
+    };
+
+    // A deliberate reason to look now (back online, tab shown): pull at once
+    // and restart the cadence from a clean slate.
+    const sync = () => {
+      attempt = 0;
+      void tick();
+    };
     const onOnline = () => {
       setOffline(false);
       sync();
@@ -275,8 +336,10 @@ export function useHouseholdItems(membership: Membership | null) {
 
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
+    schedule(POLL_INTERVAL_MS);
     return () => {
-      window.clearInterval(interval);
+      stopped = true;
+      window.clearTimeout(timer);
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
     };

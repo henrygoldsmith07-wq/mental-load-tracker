@@ -132,6 +132,16 @@ test("membership and item state converge through authenticated polling", async (
   assert.match(memberships, /setInterval/);
   assert.match(items, /POLL_INTERVAL_MS/);
   assert.match(items, /visibilitychange/);
+  // A failing or offline server must widen the gap between polls instead of
+  // retrying on a fixed 20s timer forever; back off on failure, snap back on
+  // success, and never poll a backgrounded tab.
+  assert.match(items, /nextBackoffMs\(attempt, POLL_INTERVAL_MS/);
+  assert.match(items, /MAX_BACKOFF_MS/);
+  // Full jitter's lower bound is zero, so a bare nextBackoffMs could schedule
+  // an immediate re-poll on a fast-failing fetch. The failure delay is floored
+  // at POLL_INTERVAL_MS (never faster than a normal poll) and capped.
+  assert.match(items, /POLL_INTERVAL_MS \+ nextBackoffMs\(attempt, POLL_INTERVAL_MS/);
+  assert.match(items, /document\.visibilityState === "hidden"/);
   assert.doesNotMatch(`${memberships}\n${items}`, /channel\(|postgres_changes|supabase/iu);
 });
 
