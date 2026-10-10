@@ -45,6 +45,8 @@ export {
   accountDeletionRequirements,
   findMembershipForUser,
   requireSingleHouseholdMembership,
+  updateMembershipProfile,
+  renameHousehold,
 } from "./households";
 
 export {

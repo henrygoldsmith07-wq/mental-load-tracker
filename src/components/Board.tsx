@@ -1,11 +1,21 @@
 "use client";
 
+import BoardFilterBar, {
+  filterBoardItems,
+  isBoardFilterActive,
+  type BoardFilter,
+} from "@/components/BoardFilter";
 import CaptureBar from "@/components/CaptureBar";
+import DeleteAccountPanel from "@/components/DeleteAccountPanel";
 import Disclosure from "@/components/Disclosure";
+import DisplayPanel from "@/components/DisplayPanel";
 import HouseholdBar from "@/components/HouseholdBar";
+import HouseholdNamePanel from "@/components/HouseholdNamePanel";
 import HouseholdSettings from "@/components/HouseholdSettings";
 import InvitePanel from "@/components/InvitePanel";
 import ItemsFeed from "@/components/ItemsFeed";
+import PasswordPanel from "@/components/PasswordPanel";
+import ProfilePanel from "@/components/ProfilePanel";
 import StudyPanel from "@/components/StudyPanel";
 import WeeklyReview from "@/components/WeeklyReview";
 import WaitingForPartner from "@/components/WaitingForPartner";
@@ -342,6 +352,20 @@ export default function Board({
     [confirmedItems],
   );
 
+  // Finding one capture in a long board is a reading problem, not a household
+  // fact, so search and filters stay local: no request, no stored state.
+  const [boardQuery, setBoardQuery] = useState("");
+  const [boardFilter, setBoardFilter] = useState<BoardFilter>("all");
+  const boardFilterActive = isBoardFilterActive(boardQuery, boardFilter);
+  const clearBoardFilter = useCallback(() => {
+    setBoardQuery("");
+    setBoardFilter("all");
+  }, []);
+  const filteredBoardItems = useMemo(
+    () => filterBoardItems(visibleItemsWithCarries, boardQuery, boardFilter, membership.user_id),
+    [visibleItemsWithCarries, boardQuery, boardFilter, membership.user_id],
+  );
+
   return (
     <div className="flex w-full max-w-2xl flex-col gap-6">
       <HouseholdBar
@@ -405,8 +429,25 @@ export default function Board({
             Loading board…
           </p>
         ) : (
-          <ItemsFeed
-            items={visibleItemsWithCarries}
+          <>
+            <ItemsFeed
+              items={filteredBoardItems}
+              filterBar={
+                <BoardFilterBar
+                  query={boardQuery}
+                  onQueryChange={setBoardQuery}
+                  filter={boardFilter}
+                  onFilterChange={setBoardFilter}
+                  resultCount={filteredBoardItems.length}
+                  onClear={clearBoardFilter}
+                />
+              }
+              filterActive={boardFilterActive}
+              onClearFilter={clearBoardFilter}
+              // "Done" is a filter over the very rows the feed collapses by
+              // default, so asking for them has to win over that collapse or
+              // the filter could only ever report no matches.
+              expandDone={boardFilter === "done"}
             hiddenCount={hiddenItemIds.length}
             onResolve={resolveItem}
             onReopen={reopenItem}
@@ -417,7 +458,8 @@ export default function Board({
             currentUserId={membership.user_id}
             partnerName={partnerName ?? undefined}
             mutatingItemIds={mutatingItemIds}
-          />
+            />
+          </>
         )}
       </section>
 
@@ -471,8 +513,10 @@ export default function Board({
 
       <Disclosure
         title="Household and settings"
-        hint="Invite your partner, take a copy of your record, change your name, or leave this household"
+        hint="Invite your partner, take a copy of your record, change names, or manage your account"
       >
+        <HouseholdNamePanel membership={membership} onRenamed={onMembershipChanged} />
+        <ProfilePanel membership={membership} onMembershipChanged={onMembershipChanged} />
         {membership.role === "owner" && (
           <InvitePanel
             householdId={membership.household_id}
@@ -519,6 +563,9 @@ export default function Board({
           onHouseholdExit={onHouseholdExit}
           onMembershipChanged={onMembershipChanged}
         />
+        <PasswordPanel />
+        <DisplayPanel />
+        <DeleteAccountPanel onAccountDeleted={onHouseholdExit} />
         <StudyPanel
           status={consentStatus}
           enrolled={studyIdentity != null}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { Item } from "@/lib/types";
 import { RESOLUTION_SCOPES, SCOPE_LABELS, isResolutionScope } from "@/lib/attribution.mjs";
 import { describeCarry } from "@/lib/carrying.mjs";
@@ -9,6 +10,22 @@ import { isSameDay, isSameWeek, relativeTime } from "@/lib/date";
 type Props = {
   items: Item[];
   hiddenCount?: number;
+  filterBar?: React.ReactNode;
+  /**
+   * True when the caller has a live search or filter applied. The empty state
+   * has to say something different when the board has rows and the FILTER has
+   * none: "Empty board — add what you noticed" is a fact about the household,
+   * and stating it after someone searched for a word is simply untrue.
+   */
+  filterActive?: boolean;
+  /** Clear the caller's search and filter, offered beside the empty result. */
+  onClearFilter?: () => void;
+  /**
+   * Finished rows are collapsed so a year of done items cannot bury the open
+   * work. A filter that asks for exactly those rows has to win: without this,
+   * "Done" would be a filter that always shows nothing.
+   */
+  expandDone?: boolean;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
   /** Optional, always skippable: who actually did the work. */
@@ -335,6 +352,10 @@ function ItemRow({
 export default function ItemsFeed({
   items,
   hiddenCount = 0,
+  filterBar = null,
+  filterActive = false,
+  onClearFilter,
+  expandDone = false,
   onResolve,
   onReopen,
   onAttribute,
@@ -345,6 +366,12 @@ export default function ItemsFeed({
   partnerName,
   mutatingItemIds = new Set<string>(),
 }: Props) {
+  // Declared before the empty-state return below, deliberately. Hooks must run
+  // in the same order on every render of a component instance, and this one
+  // returns early when the board is empty — a board that gains its first row
+  // would otherwise render with one more hook than the previous render and
+  // React would unmount the tree rather than show it.
+  const [showDone, setShowDone] = useState(false);
   const hiddenNotice = hiddenCount > 0 ? (
     <div className="rounded-xl border border-dashed border-emerald-300 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
       {/* Phrase kept on one line: it is asserted as a literal in the
@@ -359,23 +386,58 @@ export default function ItemsFeed({
         <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
           Inbox
         </h2>
-        <p className="w-full rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-          Empty board — add what you noticed this week.
-        </p>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          Anything you noticed that would otherwise rattle around in one
-          person&apos;s head belongs here — “School form needs signing”,
-          “We&apos;re nearly out of washing tablets”. Not jobs for anyone,
-          just things both of you can see.
-        </p>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          The board is just the inbox — the weekly review is the product.
-        </p>
+        {filterBar}
+        {/* Two genuinely different situations that look identical from inside
+            this component: nothing has ever been captured, versus nothing
+            matches what was just searched for. The second must not tell the
+            household its board is empty — it isn't — so it says what happened
+            and offers the way back. */}
+        {filterActive ? (
+          <p className="w-full rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+            Nothing on the board matches that.
+            {onClearFilter && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  onClick={onClearFilter}
+                  className="font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-200"
+                >
+                  Clear the search
+                </button>
+                .
+              </>
+            )}
+          </p>
+        ) : (
+          <p className="w-full rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+            Empty board — add what you noticed this week.
+          </p>
+        )}
+        {!filterActive && (
+          <>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Anything you noticed that would otherwise rattle around in one
+              person&apos;s head belongs here — “School form needs signing”,
+              “We&apos;re nearly out of washing tablets”. Not jobs for anyone,
+              just things both of you can see.
+            </p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              The board is just the inbox — the weekly review is the product.
+            </p>
+          </>
+        )}
       </section>
     );
   }
 
   const { today, thisWeek, earlier } = groupItems(items);
+  // Finished rows accumulate: a household that reviews for a year has hundreds
+  // of them, and they push the open work down the page. Collapse resolved rows
+  // per section behind one toggle — open stays visible, finished stays one tap
+  // away, and the count is honest about what is hidden. `showDone` itself is
+  // declared above the empty-state return; see the note there.
+  const doneExpanded = showDone || expandDone;
   // NOTE: an open count on the board was tried and removed. It read well in
   // isolation, but the weekly review already opens with the same sentence —
   // "1 thing is still open. None of them has anyone on it yet." — so the board
@@ -399,17 +461,35 @@ export default function ItemsFeed({
           The board is just the inbox — the weekly review is the product.
         </p>
       </div>
+      {filterBar}
       {hiddenNotice}
+      {(() => {
+        const doneTotal = items.filter((item) => item.resolved).length;
+        if (doneTotal === 0 || doneExpanded) return null;
+        return (
+          <button
+            type="button"
+            onClick={() => setShowDone(true)}
+            className="self-start text-xs font-medium text-zinc-600 underline underline-offset-2 dark:text-zinc-300"
+          >
+            Show {doneTotal} finished {doneTotal === 1 ? "row" : "rows"}
+          </button>
+        );
+      })()}
       <div className="flex w-full flex-col gap-6">
       {sections
         .filter(([, list]) => list.length > 0)
-        .map(([label, list]) => (
+        .map(([label, list]) => {
+          const openRows = list.filter((item) => !item.resolved);
+          const visible = doneExpanded ? list : openRows;
+          if (visible.length === 0) return null;
+          return (
           <div key={label} className="flex flex-col gap-2">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               {label}
             </h3>
             <ul className="flex flex-col gap-2">
-              {list.map((item) => (
+              {visible.map((item) => (
                 <ItemRow
                   key={item.id}
                   item={item}
@@ -426,8 +506,18 @@ export default function ItemsFeed({
               ))}
             </ul>
           </div>
-        ))}
+          );
+        })}
       </div>
+      {showDone && !expandDone && (
+        <button
+          type="button"
+          onClick={() => setShowDone(false)}
+          className="self-start text-xs font-medium text-zinc-600 underline underline-offset-2 dark:text-zinc-300"
+        >
+          Hide finished rows
+        </button>
+      )}
     </section>
   );
 }

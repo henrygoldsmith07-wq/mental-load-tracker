@@ -35,7 +35,9 @@ import {
   listHouseholdMembers,
   listMemberships,
   removeMember,
+  renameHousehold,
   transferOwnership,
+  updateMembershipProfile,
 } from "@/lib/server/noticed";
 import { requestPasswordRecovery, recoveryEnabled } from "@/lib/server/recovery";
 import {
@@ -250,13 +252,17 @@ async function dispatch(request: NextRequest, context: Context) {
     assertRateLimit(`account-delete:${fingerprint}`, 5, 60 * 60_000);
     assertRateLimit(rateLimitKey("account-delete-user", user.id), 3, 60 * 60_000);
     // Ownership constraints are enforced server-side in deleteAccount; the
-    // flag only expresses which of the two documented choices was made.
-    const result = deleteAccount(db, user.id, { deleteHouseholds: input.deleteHouseholds === true });
+    // flag only expresses which of the two documented choices was made. The
+    // response is deliberately empty — this endpoint's caller is about to be
+    // signed out, and there is nothing on the far side to show a summary to.
+    deleteAccount(db, user.id, { deleteHouseholds: input.deleteHouseholds === true });
     revokeSession(db, user.sessionId);
-    const response = new NextResponse(null, { status: 204 });
-    response.cookies.set({ ...sessionCookie("", new Date(0)), maxAge: 0 });
-    void result;
-    return response;
+    // Clear the cookie as well as the row: the row alone would still leave a
+    // stale token in the browser until it expires, on an account that no
+    // longer exists to be matched against.
+    const cleared = new NextResponse(null, { status: 204 });
+    cleared.cookies.set({ ...sessionCookie("", new Date(0)), maxAge: 0 });
+    return cleared;
   }
 
   if (segments[0] === "memberships" && method === "GET") {
@@ -324,6 +330,24 @@ async function dispatch(request: NextRequest, context: Context) {
       return okay(transferOwnership(db, user.id, householdId, String(input.userId || "")));
     }
     if (segments[2] === "leave" && method === "POST") return okay(leaveHousehold(db, user.id, householdId));
+    if (segments[2] === "rename" && method === "PATCH") {
+      const input = await body(request);
+      assertRateLimit(rateLimitKey("household-rename", user.id), 30, 60_000);
+      return okay(renameHousehold(db, user.id, householdId, input.name));
+    }
+    if (segments[2] === "profile" && method === "PATCH") {
+      const input = await body(request);
+      assertRateLimit(rateLimitKey("household-profile", user.id), 60, 60_000);
+      const updated = updateMembershipProfile(db, user.id, householdId, input.displayName, input.color);
+      return okay({
+        household_id: updated.household_id,
+        household_name: updated.household_name,
+        user_id: updated.user_id,
+        role: updated.role,
+        display_name: updated.display_name,
+        color: updated.color,
+      });
+    }
     if (segments[2] === "audit" && method === "GET") return okay(listAuditEvents(db, user.id, householdId));
     if (segments[2] === "history" && method === "GET") return okay(listHouseholdHistory(db, user.id, householdId));
     if (segments[2] === "study" && method === "POST") return okay(enrollStudy(db, user.id, householdId));

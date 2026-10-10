@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  BOARD_FILTERS,
+  filterBoardItems,
+  isBoardFilterActive,
+} from "../src/lib/boardFilter.mjs";
+
+/** Minimal Item shape — the filter reads only these fields. */
+function item(overrides) {
+  return {
+    id: "i",
+    text: "",
+    created_by: null,
+    resolved: false,
+    carried_by_user_id: null,
+    ...overrides,
+  };
+}
+
+const SCHOOL = item({ id: "school", text: "School form needs signing", created_by: "u-sam" });
+const TABLETS = item({
+  id: "tablets",
+  text: "Nearly out of washing tablets",
+  created_by: "u-alex",
+  resolved: true,
+});
+const CARRIED = item({
+  id: "supplies",
+  text: "Buy bin bags",
+  created_by: "u-alex",
+  carried_by_user_id: "u-sam",
+});
+
+const BOARD = [SCHOOL, TABLETS, CARRIED];
+
+test("no filter and no search returns the board unchanged", () => {
+  assert.deepEqual(filterBoardItems(BOARD, "", "all", "u-sam"), BOARD);
+});
+
+test("search matches the capture's own words, ignoring case and surrounding space", () => {
+  assert.deepEqual(filterBoardItems(BOARD, "  WASHING  ", "all", "u-sam").map((i) => i.id), [
+    "tablets",
+  ]);
+});
+
+test("a search that matches nothing returns an empty list rather than the board", () => {
+  // This is the case the empty state has to distinguish from a genuinely empty
+  // board; a filter that silently fell back to "everything" would make the
+  // board unsearchable without appearing to be.
+  assert.deepEqual(filterBoardItems(BOARD, "dentist", "all", "u-sam"), []);
+});
+
+test("open and done are complements over the same board", () => {
+  const open = filterBoardItems(BOARD, "", "open", "u-sam").map((i) => i.id);
+  const done = filterBoardItems(BOARD, "", "done", "u-sam").map((i) => i.id);
+  assert.deepEqual(open, ["school", "supplies"]);
+  assert.deepEqual(done, ["tablets"]);
+  assert.equal(open.length + done.length, BOARD.length);
+});
+
+test("'noticed by me' is who captured it, not who did the work", () => {
+  // 'supplies' is carried BY sam but was captured by alex, so it must not
+  // appear under sam's "noticed by me": the two answer different questions and
+  // collapsing them is exactly the confusion the copy warns about.
+  assert.deepEqual(filterBoardItems(BOARD, "", "mine", "u-sam").map((i) => i.id), ["school"]);
+  assert.deepEqual(filterBoardItems(BOARD, "", "mine", "u-alex").map((i) => i.id), [
+    "tablets",
+    "supplies",
+  ]);
+});
+
+test("'noticed by me' with no signed-in user matches nothing, not everything", () => {
+  assert.deepEqual(filterBoardItems(BOARD, "", "mine", undefined), []);
+});
+
+test("'someone on it' means somebody has taken it on", () => {
+  assert.deepEqual(filterBoardItems(BOARD, "", "carried", "u-sam").map((i) => i.id), ["supplies"]);
+});
+
+test("search and filter combine rather than one overriding the other", () => {
+  assert.deepEqual(filterBoardItems(BOARD, "school", "done", "u-sam"), []);
+  assert.deepEqual(filterBoardItems(BOARD, "buy", "carried", "u-sam").map((i) => i.id), [
+    "supplies",
+  ]);
+});
+
+test("a capture with no text does not throw when searched", () => {
+  const blank = item({ id: "blank", text: undefined });
+  assert.deepEqual(filterBoardItems([blank], "school", "all", "u-sam"), []);
+  assert.deepEqual(filterBoardItems([blank], "", "all", "u-sam"), [blank]);
+});
+
+test("a whitespace-only search is not an active filter", () => {
+  // Otherwise the board would report "Nothing matches" on a search box that
+  // has only ever contained a stray space.
+  assert.equal(isBoardFilterActive("   ", "all"), false);
+  assert.equal(isBoardFilterActive("", "all"), false);
+  assert.equal(isBoardFilterActive("", "open"), true);
+  assert.equal(isBoardFilterActive("school", "all"), true);
+});
+
+test("every filter id has a distinct label and every id is handled", () => {
+  const labels = BOARD_FILTERS.map((f) => f.label);
+  assert.equal(new Set(labels).size, labels.length);
+  for (const { id } of BOARD_FILTERS) {
+    assert.doesNotThrow(() => filterBoardItems(BOARD, "", id, "u-sam"));
+  }
+});

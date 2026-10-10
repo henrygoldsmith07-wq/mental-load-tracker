@@ -38,6 +38,8 @@ const ACTION_LABELS: Record<string, string> = {
   ownership_transferred: "Ownership transferred",
   household_created: "Household created",
   household_deleted: "Household deleted",
+  household_renamed: "Household renamed",
+  account_password_changed: "Password changed",
 };
 
 export default function HouseholdSettings({

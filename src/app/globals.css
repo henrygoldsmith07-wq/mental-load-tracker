@@ -46,3 +46,73 @@ body {
   background: var(--bg);
   color: var(--ink);
 }
+
+/* ============================================================================
+   Reading comfort — the classes DisplayPanel toggles on <html>.
+
+   These exist because the three switches in the settings disclosure were
+   previously toggling class names that no stylesheet in this app defined, so
+   every one of them appeared to work, persisted to localStorage, and changed
+   nothing on screen. A preference control that cannot fail is worse than no
+   control: it teaches people that the setting panel is decorative.
+
+   Kept as plain custom properties and classes rather than Tailwind utilities
+   so they apply to the whole tree, including the le-studio components, and so
+   the "reduce motion" rule can override animation rather than restyle.
+   ========================================================================= */
+
+/* Larger text. Scaled from the browser's own default rather than a fixed rem
+   so it composes with an already-increased OS text size instead of cancelling
+   it out, and capped so a long household name cannot overflow its bar. */
+.large-text {
+  font-size: 112.5%;
+}
+
+.large-text .text-xs {
+  font-size: 0.8rem;
+}
+
+.large-text .text-sm {
+  font-size: 0.95rem;
+}
+
+/* Reduce motion. `prefers-reduced-motion` is honoured first for anyone whose
+   system already asks for this — they should not have to find this switch —
+   and the class then covers the person reading this on a device they do not
+   control, or who simply wants it quieter than their system default. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Higher contrast. Strengthens the two things a monochrome system is weakest
+   at: the thin separator lines that define a card's edge, and the secondary
+   text that carries most of the explanatory copy on this board. Token-driven
+   so both themes inherit it from the same rules. */
+.high-contrast {
+  --ink-3: #3f3f47;
+  --line: #8a8a94;
+}
+
+.high-contrast.dark,
+.high-contrast[data-theme="dark"],
+:root[data-theme="dark"] .high-contrast {
+  --ink-3: #cfcfd6;
+  --line: #6f6f79;
+}
+

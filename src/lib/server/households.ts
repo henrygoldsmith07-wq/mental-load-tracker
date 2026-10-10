@@ -246,4 +246,44 @@ export function requireSingleHouseholdMembership(db: Database, userId: string) {
   return householdId;
 }
 
+/**
+ * Change how the caller appears inside one household.
+ *
+ * Per-membership by design: the name and colour live on the membership row,
+ * not on the user, so a household rename of oneself never leaks anywhere
+ * else. Both members may do this at any time; it rewrites no history rows.
+ */
+export function updateMembershipProfile(
+  db: Database,
+  userId: string,
+  householdId: string,
+  displayName: unknown,
+  color: unknown,
+) {
+  const member = requireMember(db, householdId, userId);
+  const identity = requireIdentity(displayName, color);
+  db.prepare(
+    "UPDATE household_memberships SET display_name = ?, color = ?, updated_at = ? WHERE household_id = ? AND user_id = ?",
+  ).run(identity.displayName, identity.color, new Date().toISOString(), householdId, userId);
+  return { ...member, display_name: identity.displayName, color: identity.color };
+}
+
+/**
+ * Rename the household itself. Owner-only: the name is shared, so one member
+ * cannot rename it for both. Short, trimmed, never blank.
+ */
+export function renameHousehold(db: Database, userId: string, householdId: string, nameInput: unknown) {
+  requireOwner(db, householdId, userId);
+  assert(
+    typeof nameInput === "string" && nameInput.trim().length >= 1 && nameInput.trim().length <= 60,
+    400,
+    "invalid_household_name",
+    "Household name must be between 1 and 60 characters",
+  );
+  const name = nameInput.trim();
+  db.prepare("UPDATE households SET name = ? WHERE id = ?").run(name, householdId);
+  recordEvent(db, householdId, "household_renamed", userId, userId);
+  return { householdId, householdName: name };
+}
+
 export { countMembershipsForUser, BackendError };
