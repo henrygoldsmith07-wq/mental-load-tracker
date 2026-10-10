@@ -19,6 +19,7 @@ import ProfilePanel from "@/components/ProfilePanel";
 import StudyPanel from "@/components/StudyPanel";
 import WeeklyReview from "@/components/WeeklyReview";
 import WaitingForPartner from "@/components/WaitingForPartner";
+import UnpickedPanel from "@/components/UnpickedPanel";
 import { markedDoneByOtherThisWeek } from "@/lib/memory";
 import { useHouseholdItems, useResponsibilityCarries } from "@/lib/items";
 import { recaptureSuggestions as recaptureSuggestionsFor } from "@/lib/recapture.mjs";
@@ -476,6 +477,22 @@ export default function Board({
           members={roster.members}
           onCarry={setResponsibilityCarried}
           busyLabels={carryBusyLabels}
+        />
+      ) : null}
+
+      {/* Open captures nobody has claimed — the gap between noticing and doing
+          made visible. Sits directly after the standing-responsibility panel
+          because both are observations about the whole record rather than one
+          week, and before the longitudinal panel, which is the longer view of
+          the same data. */}
+      {!loading ? (
+        <UnpickedPanel
+          items={confirmedItems}
+          membership={membership}
+          partnerId={partnerId}
+          members={roster.members}
+          onCarry={setCarriedBy}
+          mutatingItemIds={mutatingItemIds}
         />
       ) : null}
 
