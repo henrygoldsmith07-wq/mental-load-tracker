@@ -4,7 +4,22 @@ import path from "node:path";
 
 export type Database = DatabaseSync;
 
-function applyMigrations(db: Database) {
+/** Where the append-only migration files live by default. */
+export function defaultMigrationsDirectory() {
+  return path.join(process.cwd(), "backend", "migrations");
+}
+
+/**
+ * Apply every migration that has not been applied yet, in filename order.
+ *
+ * Exported with an explicit directory so the upgrade path can be tested against
+ * a REAL older database rather than a fresh one. Every existing schema test
+ * opened `:memory:` and ran all migrations at once, which proves a new install
+ * works and says nothing about the case that actually breaks in production:
+ * a database that has been running for months, holding rows, being upgraded.
+ * A migration can pass the first test and corrupt the second.
+ */
+export function applyMigrations(db: Database, directory = defaultMigrationsDirectory()) {
   db.exec(`CREATE TABLE IF NOT EXISTS _migrations (
     name TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL
@@ -12,7 +27,6 @@ function applyMigrations(db: Database) {
   const applied = new Set(
     (db.prepare("SELECT name FROM _migrations").all() as Array<{ name: string }>).map((row) => row.name),
   );
-  const directory = path.join(process.cwd(), "backend", "migrations");
   for (const name of readdirSync(directory).filter((entry) => entry.endsWith(".sql")).sort()) {
     if (applied.has(name)) continue;
     db.exec("BEGIN IMMEDIATE");
@@ -30,11 +44,14 @@ function applyMigrations(db: Database) {
   }
 }
 
-export function openDatabase(databasePath: string): Database {
+export function openDatabase(
+  databasePath: string,
+  migrationsDirectory = defaultMigrationsDirectory(),
+): Database {
   if (databasePath !== ":memory:") mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
   const db = new DatabaseSync(databasePath);
   db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-  applyMigrations(db);
+  applyMigrations(db, migrationsDirectory);
   return db;
 }
 
