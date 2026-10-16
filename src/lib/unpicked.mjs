@@ -60,7 +60,12 @@ export function buildUnpicked(items, members, now = new Date()) {
   const unpicked = items.filter((item) => {
     if (!item) return false;
     if (item.resolved) return false; // done is done
-    if (item.retracted) return false; // withdrawn — it "wasn't right"
+    // Withdrawn — the capturer said it "wasn't right". It must never count
+    // anywhere, and `Board` filters these upstream; this is the module doing
+    // its own contract rather than trusting every caller to.
+    if (item.retracted_at) return false;
+    // Still queued locally: not yet a fact about the household.
+    if (item.pending) return false;
     if (item.carried_by_user_id) return false; // someone's already on it
     const created = new Date(item.created_at).getTime();
     if (!Number.isFinite(created)) return false;

@@ -9,7 +9,6 @@ import {
 } from "../src/lib/unpicked.mjs";
 
 const NOW = new Date("2026-10-04T12:00:00");
-const DAY = 86_400_000;
 
 function daysAgoLocal(days) {
   const date = new Date(NOW);
@@ -24,15 +23,26 @@ const TWO_PEOPLE = [
 ];
 const ALONE = [{ user_id: "u-alex", display_name: "Alex" }];
 
+// Mirrors `src/lib/types.ts`. The column names matter: an earlier version of
+// this fixture carried `retracted: false`, which is not a field on Item at all
+// (the real one is `retracted_at`), so the "retracted items are excluded" test
+// passed against a field the module never read. Both here.
 const item = (overrides) => ({
   id: "i",
+  household_id: "h1",
   text: "Something needing doing",
-  created_by: "u-sam",
   noticed_by: "Sam",
+  created_by: "u-sam",
   created_at: daysAgoLocal(5),
   resolved: false,
-  retracted: false,
+  resolved_by: null,
+  resolved_by_user_id: null,
+  resolved_at: null,
+  resolution_scope: null,
   carried_by_user_id: null,
+  carried_at: null,
+  retracted_at: null,
+  retracted_by_user_id: null,
   ...overrides,
 });
 
@@ -59,10 +69,33 @@ test("items inside the grace period are not yet worth mentioning", () => {
   assert.equal(buildUnpicked([boundary], TWO_PEOPLE, NOW)?.total, 1);
 });
 
-test("resolved, retracted, and carried items are all excluded", () => {
+test("resolved, retracted, pending, and carried items are all excluded", () => {
   assert.equal(buildUnpicked([item({ resolved: true })], TWO_PEOPLE, NOW), null);
-  assert.equal(buildUnpicked([item({ retracted: true })], TWO_PEOPLE, NOW), null);
+
+  // Withdrawn: the capturer said it "wasn't right". The row is kept on the
+  // server, so this is the module refusing it on its own contract rather than
+  // relying on `Board` having filtered upstream.
+  const retracted = item({ id: "r", retracted_at: daysAgoLocal(1) });
+  assert.equal(buildUnpicked([retracted], TWO_PEOPLE, NOW), null);
+
+  // Pending: still queued locally, not yet a fact about the household.
+  const pending = item({ id: "p", pending: true });
+  assert.equal(buildUnpicked([pending], TWO_PEOPLE, NOW), null);
+
   assert.equal(buildUnpicked([item({ carried_by_user_id: "u-alex" })], TWO_PEOPLE, NOW), null);
+});
+
+test("a retracted item must not inflate another person's count", () => {
+  // The version of this that mattered: a single withdrawn row counted on its own
+  // and then, worse, could dominate the "concentration" claim.
+  const kept = item({ id: "k", created_by: "u-sam", created_at: daysAgoLocal(6) });
+  const withdrawn = item({ id: "w", created_by: "u-alex", created_at: daysAgoLocal(7), retracted_at: daysAgoLocal(2) });
+
+  const result = buildUnpicked([kept, withdrawn], TWO_PEOPLE, NOW);
+  assert.equal(result.total, 1, "only the live row counts");
+  assert.equal(result.items[0].id, "k");
+  assert.equal(result.concentration?.userId, "u-sam");
+  assert.equal(buildUnpicked([withdrawn], TWO_PEOPLE, NOW), null);
 });
 
 test("an item with an unparseable date is ignored rather than throwing", () => {
@@ -187,6 +220,55 @@ test("the sentence names the majority noticer only when there is one", () => {
 test("the copy contains no HTML entity — it is rendered as plain text", () => {
   const described = describeUnpicked(buildUnpicked([item({})], TWO_PEOPLE, NOW));
   assert.doesNotMatch(described, /&[a-z]+;/);
+});
+
+test("the panel's copy carries no chore-rotation, score or deadline language", () => {
+  // The same guard `tests/household-load.test.mjs` applies to redistribution,
+  // applied to this panel's own sentence. The naming test in
+  // `tests/household-load.test.mjs` (the one that bans Assign/Owner/Due/
+  // Schedule/Priority) does not reach this module, so the guard is restated
+  // here rather than assumed to be covered.
+  const lopsided = buildUnpicked(
+    [
+      item({ id: "a", created_by: "u-sam", created_at: daysAgoLocal(9) }),
+      item({ id: "b", created_by: "u-sam", created_at: daysAgoLocal(8) }),
+      item({ id: "c", created_by: "u-alex", created_at: daysAgoLocal(7) }),
+    ],
+    TWO_PEOPLE,
+    NOW,
+  );
+  const sentence = describeUnpicked(lopsided) ?? "";
+
+  for (const banned of [
+    /\bassign\w*/i,
+    /\bowner\b/i,
+    /\bdue\b/i,
+    /\bschedul/i,
+    /\bpriority\b/i,
+    /\brota\b/i,
+    /\bchore\b/i,
+    /\bscore\b/i,
+    /\bpoints\b/i,
+    /\brank/i,
+    /\blagg/i,
+    /\bshould\b/i,
+    /\boverdue\b/i,
+  ]) {
+    assert.doesNotMatch(sentence, banned);
+  }
+});
+
+test("the panel never states who did the work — only who noticed it", () => {
+  // `noticed_by` / `created_by` mean "wrote it down". This sentence must not
+  // slide into claiming anybody actually did anything.
+  const result = buildUnpicked(
+    [item({ id: "a", created_by: "u-sam", created_at: daysAgoLocal(9) })],
+    TWO_PEOPLE,
+    NOW,
+  );
+  const sentence = describeUnpicked(result) ?? "";
+  assert.doesNotMatch(sentence, /\bdid\b|\bhandled\b|\btook care of\b/i, sentence);
+  assert.match(sentence, /noticed by Sam/i);
 });
 
 test("exports stay in step with the filtering they guard", () => {
