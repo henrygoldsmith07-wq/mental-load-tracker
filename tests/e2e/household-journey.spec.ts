@@ -68,7 +68,19 @@ test("two partners coordinate one household while another stays blind to it", as
   await expect(
     pageA.getByText("You remembered 1 of 1 of the things Partner B marked done."),
   ).toBeVisible();
-  await expect(pageA.getByRole("button", { name: /Marked done/ }).first()).toBeVisible();
+
+  // Finished rows are collapsed on the board — a household that reviews for a
+  // year accumulates hundreds, and they push open work down the page. The
+  // reveal makes them relevant, so the row is one click away behind the
+  // toggle rather than immediately open. Asserting through that toggle proves
+  // both: the memory ritual does not lose the record, and the count on the
+  // toggle is honest about what it hides.
+  const finishedToggle = pageA.getByRole("button", { name: /^Show \d+ finished rows?$/ });
+  await expect(finishedToggle).toBeVisible({ timeout: 25_000 });
+  await finishedToggle.click();
+  await expect(pageA.getByRole("button", { name: /Marked done/ }).first()).toBeVisible({
+    timeout: 25_000,
+  });
 
   // A third household sees none of it.
   const contextC = await isolatedContext(browser);

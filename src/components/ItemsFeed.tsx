@@ -372,6 +372,25 @@ export default function ItemsFeed({
   // would otherwise render with one more hook than the previous render and
   // React would unmount the tree rather than show it.
   const [showDone, setShowDone] = useState(false);
+  // Rows this viewer just marked done, in this session.
+  //
+  // Collapsing finished rows is right for accumulated history — a household
+  // that has reviewed for a year has hundreds, and they push open work down the
+  // page. But the row you have JUST finished is not history: it is the immediate
+  // result of the thing you clicked. Vanishing the moment it resolves gives no
+  // confirmation, hides the "who did it?" chips that only render on a resolved
+  // row, and makes reaching "mark as not done" require a click through a toggle
+  // first. So these stay until the session ends or the page is reloaded.
+  const [justResolved, setJustResolved] = useState<ReadonlySet<string>>(() => new Set());
+
+  const handleResolve = (id: string) => {
+    setJustResolved((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    onResolve(id);
+  };
   const hiddenNotice = hiddenCount > 0 ? (
     <div className="rounded-xl border border-dashed border-emerald-300 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
       {/* Phrase kept on one line: it is asserted as a literal in the
@@ -464,7 +483,12 @@ export default function ItemsFeed({
       {filterBar}
       {hiddenNotice}
       {(() => {
-        const doneTotal = items.filter((item) => item.resolved).length;
+        // Counts what is actually hidden, so a row shown because it was just
+        // finished does not get advertised inside a toggle that will not reveal
+        // anything new.
+        const doneTotal = items.filter(
+          (item) => item.resolved && !justResolved.has(item.id),
+        ).length;
         if (doneTotal === 0 || doneExpanded) return null;
         return (
           <button
@@ -480,8 +504,11 @@ export default function ItemsFeed({
       {sections
         .filter(([, list]) => list.length > 0)
         .map(([label, list]) => {
-          const openRows = list.filter((item) => !item.resolved);
-          const visible = doneExpanded ? list : openRows;
+          // Open rows, plus anything just finished in this session — see the
+          // note on `justResolved`.
+          const visible = doneExpanded
+            ? list
+            : list.filter((item) => !item.resolved || justResolved.has(item.id));
           if (visible.length === 0) return null;
           return (
           <div key={label} className="flex flex-col gap-2">
@@ -493,7 +520,7 @@ export default function ItemsFeed({
                 <ItemRow
                   key={item.id}
                   item={item}
-                  onResolve={onResolve}
+                  onResolve={handleResolve}
                   onReopen={onReopen}
                   onAttribute={onAttribute ?? (() => {})}
                   onCarry={onCarry}

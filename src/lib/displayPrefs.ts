@@ -32,6 +32,10 @@ export function useDisplayPrefs() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    // Preferences live in localStorage, which is only readable in the browser;
+    // reading it after hydration is the point of this effect. The same pattern
+    // `useCurrentMembership` and `useReviewProgress` use, for the same reason.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPrefs(read());
     setReady(true);
   }, []);
