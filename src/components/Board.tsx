@@ -445,10 +445,12 @@ export default function Board({
               }
               filterActive={boardFilterActive}
               onClearFilter={clearBoardFilter}
-              // "Done" is a filter over the very rows the feed collapses by
-              // default, so asking for them has to win over that collapse or
-              // the filter could only ever report no matches.
-              expandDone={boardFilter === "done"}
+              // A filter or a search that can match a RESOLVED row has to win
+              // over the collapse, because those are exactly the rows the feed
+              // hides. "Noticed by me" and "Someone on it" match finished rows
+              // too, and a search for any finished text does — so without this
+              // the feed reports matches it then refuses to show.
+              expandDone={boardFilterActive}
             hiddenCount={hiddenItemIds.length}
             onResolve={resolveItem}
             onReopen={reopenItem}
