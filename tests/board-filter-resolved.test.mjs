@@ -65,11 +65,6 @@ test("each filter that can match a resolved row must expand the collapse", () =>
 test("Board's expand rule is exactly the filters that must show finished rows", () => {
   // `expandDone={boardFilterActive}` must be true for every filter that can
   // match a resolved row — and "all"/no-search must stay collapsed.
-  const mustExpand = (query, filter, userId) =>
-    isBoardFilterActive(query, filter) &&
-    (filterBoardItems(items, query, filter, userId).length === 0 ||
-      filterBoardItems(items, query, filter, userId).some((i) => i.resolved));
-
   // Empty board + a filter: nothing to expand, and the filter is active, so
   // expanding is harmless and avoids an inconsistency.
   assert.equal(isBoardFilterActive("", "mine"), true);
