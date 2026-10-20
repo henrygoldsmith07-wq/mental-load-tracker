@@ -46,7 +46,7 @@ export default function ProfilePanel({ membership, onMembershipChanged }: Props)
 
   return (
     <section className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950">
-      <button type="button" onClick={toggle} aria-expanded={open} aria-controls={panelId} className="flex w-full items-center justify-between text-left text-sm font-medium">
+      <button type="button" onClick={toggle} aria-expanded={open} aria-controls={panelId} className="flex min-h-11 w-full items-center justify-between text-left text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100">
         <span>Your profile in this household</span>
         <span className="text-zinc-500 dark:text-zinc-400" aria-hidden="true">{open ? "−" : "+"}</span>
       </button>
@@ -60,7 +60,7 @@ export default function ProfilePanel({ membership, onMembershipChanged }: Props)
             <legend>Your colour</legend>
             <div className="mt-1 flex gap-2">
               {IDENTITY_COLORS.map(({ hex, name: colorName }) => (
-                <button key={hex} type="button" onClick={() => setColor(hex)} aria-label={`Choose ${colorName}`} aria-pressed={color === hex} style={{ backgroundColor: hex }} className="h-9 w-9 rounded-full" />
+                <button key={hex} type="button" onClick={() => setColor(hex)} aria-label={`Choose ${colorName}`} aria-pressed={color === hex} style={{ backgroundColor: hex }} className="h-11 w-11 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100" />
               ))}
             </div>
           </fieldset>

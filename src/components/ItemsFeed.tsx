@@ -97,7 +97,7 @@ function AttributionChips({
               disabled={disabled}
               aria-pressed={selected}
               onClick={() => onAttribute(item.id, selected ? null : scope)}
-              className={`min-h-9 rounded-full border px-2.5 py-1 font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:focus-visible:outline-zinc-100 ${
+              className={`min-h-11 rounded-full border px-2.5 py-1 font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:focus-visible:outline-zinc-100 ${
                 selected
                   ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
                   : "border-zinc-300 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
@@ -156,7 +156,7 @@ function CarryButton({
     // The partner put themselves on this. State the fact; offer no control.
     return (
       <p
-        className="mt-1.5 text-xs text-zinc-500 dark:text-zinc-400"
+        className="text-xs text-zinc-500 dark:text-zinc-400"
         data-testid={`carried-${item.id}`}
       >
         {self.label}
@@ -165,13 +165,13 @@ function CarryButton({
   }
 
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid={`carry-${item.id}`}>
+    <div className="flex flex-wrap items-center gap-1.5" data-testid={`carry-${item.id}`}>
       <button
         type="button"
         disabled={disabled}
         aria-pressed={self.self}
         onClick={() => onCarry(item.id, !self.self)}
-        className={`min-h-9 rounded-full border px-2.5 py-1 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:focus-visible:outline-zinc-100 ${
+        className={`min-h-11 rounded-full border px-2.5 py-1 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:focus-visible:outline-zinc-100 ${
           self.self
             ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
             : "border-zinc-300 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
@@ -261,6 +261,13 @@ function ItemRow({
             : "border-zinc-200 dark:border-zinc-800"
       }`}
     >
+      {/* The most-used control on the board, and it was a 32px circle. On a
+          phone that is a mis-tap away from marking something done that is not,
+          and it is the one control every capture passes through. The visible
+          circle stays exactly 32px so the row keeps its density — the tappable
+          area around it is 44px, the same standard the capture box already
+          meets. The negative margins put the circle back on the text's
+          baseline, so nothing on the row shifts. */}
       <button
         type="button"
         onClick={() => !pending && (item.resolved ? onReopen(item.id) : onResolve(item.id))}
@@ -268,18 +275,20 @@ function ItemRow({
         aria-label={stateLabel}
         aria-pressed={resolved}
         aria-busy={saving}
-        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
-          resolved
-            ? "bg-zinc-900 dark:bg-zinc-100"
-            : "border-2 border-zinc-300 dark:border-zinc-700"
-        }`}
+        className="-mt-1 -ml-1.5 -mr-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
       >
         <span
           aria-hidden="true"
-          className={`block h-5 w-5 rounded-full border-2 ${
-            resolved ? "border-white dark:border-black" : ""
+          className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+            resolved ? "bg-zinc-900 dark:bg-zinc-100" : "border-2 border-zinc-300 dark:border-zinc-700"
           }`}
-        />
+        >
+          <span
+            className={`block h-5 w-5 rounded-full border-2 ${
+              resolved ? "border-white dark:border-black" : ""
+            }`}
+          />
+        </span>
       </button>
       <div className="min-w-0 flex-1">
         <p
@@ -318,31 +327,44 @@ function ItemRow({
             </span>
           )}
         </p>
-        {!resolved && !pending && onCarry && (
-          <CarryButton
-            item={item}
-            onCarry={onCarry}
-            currentUserId={currentUserId}
-            partnerName={partnerName}
-            disabled={saving}
-          />
-        )}
         {resolved && onAttribute && (
           <AttributionChips item={item} onAttribute={onAttribute} disabled={saving} />
         )}
-        {/* Retracting is offered only on your own still-open capture. The
+        {/* The row's own actions, on one line rather than stacked.
+
+            Retracting is offered only on your own still-open capture. The
             server enforces the same rule, so this is presentation, not the
             guarantee — a hidden control here is not what keeps the partner's
-            record safe from being quietly altered. */}
-        {!resolved && !pending && onRetract && item.created_by === currentUserId && (
-          <button
-            type="button"
-            onClick={() => onRetract(item.id, !item.retracted_at)}
-            disabled={saving}
-            className="mt-1 text-xs text-zinc-400 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:text-zinc-500 dark:focus-visible:outline-zinc-100"
-          >
-            {item.retracted_at ? "Put this back" : "That wasn't right"}
-          </button>
+            record safe from being quietly altered.
+
+            It was a 16px text link, and it is the one control on this row
+            whose mis-tap takes something away rather than adding it: a
+            withdrawn capture disappears from every derived surface until
+            somebody puts it back. It now meets the same 44px as the rest of
+            the board, and sits beside the carry control rather than below it,
+            so making it reachable did not cost the row any height. */}
+        {!resolved && !pending && (onCarry || (onRetract && item.created_by === currentUserId)) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            {onCarry && (
+              <CarryButton
+                item={item}
+                onCarry={onCarry}
+                currentUserId={currentUserId}
+                partnerName={partnerName}
+                disabled={saving}
+              />
+            )}
+            {onRetract && item.created_by === currentUserId && (
+              <button
+                type="button"
+                onClick={() => onRetract(item.id, !item.retracted_at)}
+                disabled={saving}
+                className="min-h-11 px-1 text-xs text-zinc-400 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:text-zinc-500 dark:focus-visible:outline-zinc-100"
+              >
+                {item.retracted_at ? "Put this back" : "That wasn't right"}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </li>
