@@ -178,7 +178,7 @@ export default function HouseholdSettings({
         onClick={toggleOpen}
         aria-expanded={open}
         aria-controls={panelId}
-        className="flex w-full items-center justify-between text-left text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
+        className="flex min-h-11 w-full items-center justify-between text-left text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
       >
         <span>Household settings</span>
         <span className="text-zinc-500 dark:text-zinc-400" aria-hidden="true">
