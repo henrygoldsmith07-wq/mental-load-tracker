@@ -249,7 +249,15 @@ html { -webkit-text-size-adjust: 100%; }
 button { -webkit-tap-highlight-color: transparent; }
 .btn:active, button:active { transform: scale(0.985); }
 .btn, button { transition: transform 0.06s ease-out; }
-:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 4px; }
+/* The focus ring, for every focusable thing in the product.
+
+   It deliberately does NOT set `border-radius`. It used to, which forced a
+   4px radius onto the focused element and quietly squared off the round
+   chips — the carry control, the attribution chips, the filter chips —
+   precisely at the moment a keyboard user focused them. The outline already
+   follows the element's own radius, so the radius belongs to the control and
+   not to the ring. */
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 :focus:not(:focus-visible) { outline: none; }
 
 @media (prefers-reduced-motion: reduce) {
