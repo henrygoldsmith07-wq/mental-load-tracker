@@ -23,8 +23,14 @@
  * and offers one action.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createHouseholdInvitation } from "@/lib/household";
+import {
+  dismissNudge,
+  isNudgeDismissed,
+  nudgeDismissalStorageKey,
+  readNudgeDismissal,
+} from "@/lib/nudge.mjs";
 
 type Props = {
   householdId: string;
@@ -38,9 +44,38 @@ export default function WaitingForPartner({ householdId, waiting }: Props) {
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(false);
   const mounted = useRef(true);
   const loadingRef = useRef(false);
+
+  /**
+   * Whether this person has already said "not now".
+   *
+   * It used to be a `useState` and nothing else, so the promise lasted exactly
+   * as long as the page: the panel was back on the next reload, which is the
+   * same as never having offered the choice at all. Now it is remembered, per
+   * household, and read before the panel is first drawn — so a household that
+   * has said no does not watch the panel appear and disappear.
+   *
+   * This is a client-only read. The panel is only ever rendered once the
+   * roster has loaded, which happens in the browser, so there is nothing to
+   * disagree with on the server.
+   */
+  const storageKey = useMemo(() => nudgeDismissalStorageKey(householdId), [householdId]);
+  const [dismissed, setDismissed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return isNudgeDismissed(readNudgeDismissal(window.localStorage, storageKey));
+  });
+
+  function handleDismiss() {
+    setDismissed(true);
+    try {
+      dismissNudge(window.localStorage, storageKey);
+    } catch {
+      // The panel is gone for now either way; if the browser will not keep the
+      // record, it comes back on the next visit and the invitation is still in
+      // "Household and settings".
+    }
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -117,7 +152,8 @@ export default function WaitingForPartner({ householdId, waiting }: Props) {
           </button>
           <button
             type="button"
-            onClick={() => setDismissed(true)}
+            onClick={handleDismiss}
+            data-testid="waiting-dismiss"
             className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-sm font-medium text-zinc-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:focus-visible:outline-zinc-100"
           >
             Not now

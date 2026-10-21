@@ -107,6 +107,23 @@ export default function Board({
     setAnnouncement((previous) => ({ text, seq: (previous?.seq ?? 0) + 1 }));
   }, []);
 
+  /**
+   * The capture box, and a way to put the caret in it.
+   *
+   * The weekly review stands down on a clear board, and the way back in is
+   * this box — so the stand-down offers a control rather than only a
+   * sentence. The box is brought into view as well as focused, because on a
+   * phone the capture box is a long way from the bottom of the page and a
+   * caret in a box you cannot see is no help at all.
+   */
+  const captureBoxRef = useRef<HTMLTextAreaElement>(null);
+  const focusCaptureBox = useCallback(() => {
+    const box = captureBoxRef.current;
+    if (!box) return;
+    box.scrollIntoView({ block: "center" });
+    box.focus();
+  }, []);
+
   /** The answer to a capture: what was captured, or how many things. */
   const handleCaptured = useCallback(
     (entries: string[]) => {
@@ -538,7 +555,12 @@ export default function Board({
         >
           Capture
         </h2>
-        <CaptureBar onCapture={addItem} onCaptured={handleCaptured} suggestions={recaptureSuggestions} />
+        <CaptureBar
+          ref={captureBoxRef}
+          onCapture={addItem}
+          onCaptured={handleCaptured}
+          suggestions={recaptureSuggestions}
+        />
       </section>
 
       <section aria-labelledby="board-noticed" className="flex flex-col gap-4">
@@ -643,6 +665,8 @@ export default function Board({
           insightsAllowed={showInsightSurfaces}
           onPulsePendingChange={setReviewPulsePending}
           onReviewChange={handleMemoryChange}
+          onAnnounce={announce}
+          onFocusCapture={focusCaptureBox}
           carries={responsibilityCarries}
           onReleaseCarry={handleReleaseResponsibility}
           carryBusyLabels={carryBusyLabels}

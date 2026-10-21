@@ -18,9 +18,23 @@ type Props = {
    * retyping a string the app already holds.
    */
   suggestions?: { id: string; label: string }[];
+  /**
+   * The capture box itself.
+   *
+   * The weekly review stands down on a clear board, and its way back in is
+   * this box, so something else on the screen has to be able to put the caret
+   * in it. React passes `ref` as an ordinary prop, so the box can be handed
+   * out without a wrapper component around it.
+   */
+  ref?: React.Ref<HTMLTextAreaElement>;
 };
 
-export default function CaptureBar({ onCapture, onCaptured, suggestions = [] }: Props) {
+export default function CaptureBar({
+  onCapture,
+  onCaptured,
+  suggestions = [],
+  ref,
+}: Props) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   // Text that failed to save, kept where it actually is rather than merged
@@ -85,6 +99,7 @@ export default function CaptureBar({ onCapture, onCaptured, suggestions = [] }: 
             the single-capture case, which is the overwhelmingly common one,
             still looks like a one-line box. */}
         <textarea
+          ref={ref}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
