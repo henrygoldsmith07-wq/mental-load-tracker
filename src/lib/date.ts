@@ -32,11 +32,15 @@ export function isSameWeek(a: Date, b: Date): boolean {
  * `toLocaleDateString()` past a week, which left the row reading
  * "Sam noticed · this exists · 14/03/2025" — a dangling separator and a date
  * with no relation word in front of it.
+ *
+ * The clock is passed in so the row and the review cannot disagree about how
+ * long ago something happened. It defaults to the system clock for callers
+ * outside a screen that has one.
  */
-export function relativeTime(iso: string): string {
+export function relativeTime(iso: string, now: Date = new Date()): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return "";
-  const diffMs = Date.now() - then;
+  const diffMs = now.getTime() - then;
   const minutes = Math.floor(diffMs / 60000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes}m ago`;

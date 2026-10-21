@@ -75,12 +75,10 @@ Every GitHub Actions `verify` run fails in 2–3 s at the account level. Until f
    - `src/lib/displayPrefs.ts` — writes prefs to `localStorage` on every `prefs` change. I verified the hydration write is gated on `ready` so it re-writes the value it *read* (no cross-tab clobber), but check the class-toggling on `<html>` against `globals.css` and `le-studio.css`.
    - Audit `src/lib/unpicked.mjs` (my own #16) the same way — I fixed the `retracted` field, but does it apply the same contract as `openLooseEnds`?
 
-### 3. Mobile / responsive layout — **the clearest real gap**
+### 3. Mobile / responsive layout — **partly done; measure before you build**
 **There is not a single responsive breakpoint in the product.** `grep "@media"` across `src/app/globals.css` and `src/app/le-studio.css` returns only two `prefers-reduced-motion` blocks — **no width queries at all**. The entire board is one `max-w-2xl` column (`src/components/Board.tsx:371`). Every panel stacks vertically at every width.
 
-The product is explicitly built for phones ("this app lives on phones", `src/lib/items.ts`), the capture box is a `flex items-end` row with a textarea and a button, and the layout is `max-w-2xl` with `gap-6`. On a 360 px phone the capture row is cramped and the review — **seven steps** (`src/components/WeeklyReview.tsx`) — is a long single column with no orientation. `src/app/layout.tsx` *does* set a proper `viewport` export with `width: "device-width"`, so the foundation is there; the layout above it is not.
-
-Do this properly: introduce a real breakpoint strategy using the project's existing Tailwind setup, and make the **board and review** genuinely usable at 360–430 px. Prefer a two-column board on wide screens where it helps, but **the priority is small-screen correctness** — the capture row, the filter bar, the review step headings, and the carry/attribution controls on each row. Verify at real widths, not by eyeballing classes. Preserve the existing design language; this is a structural fix, not a restyle.
+**Update (PR #19):** before adding breakpoints, measure. At 390 px and 1440 px there is **no horizontal overflow** — the single column is a deliberate reading measure, not a bug, and a two-column board would push the product toward the productivity dashboard the rules forbid. What was actually wrong was that the project's own 44 px touch-target standard had been applied **only** to the capture box: the resolve toggle was 32 px, the retraction control 16 px, six settings disclosures 20 px, and the reading-comfort checkboxes 20 px. All are now 44 px, with `tests/e2e/touch-targets.spec.ts` holding it. The breakpoints question is still open, but it is a *reading-comfort* question, not a *broken* question — check it against real widths before assuming either way.
 
 ### 4. Onboarding and time-to-first-value
 The first-run path is: `/` → `AuthForm` (email + password) → `OnboardingForm` (name + color + create household) → `/board`. That is already lean, and the landing copy is honest about what the product is not (`src/app/page.tsx:137-143`).
@@ -91,7 +89,9 @@ The real gap: **a brand-new household cannot capture anything until it has regis
 `tests/e2e/security.spec.ts:45` asserts labels exist; **nothing exercises a screen reader through the carry toggle, the retraction control, or the seven review steps.** The Playwright accessibility snapshot in `test-results/` is a good starting point. Add keyboard-only coverage for the retract/carry flows. `tests/e2e/household-journey.spec.ts` is the model to follow.
 
 ### 6. Performance and reliability
-`src/lib/items.ts` polls every 20 s with jittered backoff. Check what happens on a long-lived tab: unbounded list growth, unnecessary re-renders, and the cost of the 20 s poll on a metered mobile connection. `useClock` is used correctly (current, not frozen) — confirm no screen regressed to a frozen clock.
+`src/lib/items.ts` polls every 20 s with jittered backoff. Check what happens on a long-lived tab: unbounded list growth, unnecessary re-renders, and the cost of the 20 s poll on a metered mobile connection.
+
+**Correction (after PR #20):** an earlier version of this handover said "`useClock` is used correctly (current, not frozen)". That was wrong — it was read off the function's own comment, not tested. `useMemo(() => new Date(), [])` never invalidates, so the clock was frozen at mount for the life of the screen, and a capture made more than five minutes after opening the board was treated as future-dated and dropped from the load panel. It is now a ticking context provider (`src/lib/ClockProvider.tsx`) with a guard in `tests/e2e/screen-clock.spec.ts`. **Do not take any claim in this document on trust — check it.**
 
 ---
 

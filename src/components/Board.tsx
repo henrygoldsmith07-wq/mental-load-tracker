@@ -28,6 +28,7 @@ import { withResponsibilityCarries } from "@/lib/responsibilities.mjs";
 import LongitudinalNoticeBalance from "./LongitudinalNoticeBalance";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import { useHouseholdMembers } from "@/lib/members";
+import { ClockProvider } from "@/lib/ClockProvider";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -368,7 +369,8 @@ export default function Board({
   );
 
   return (
-    <div className="flex w-full max-w-2xl flex-col gap-6">
+    <ClockProvider>
+      <div className="flex w-full max-w-2xl flex-col gap-6">
       <HouseholdBar
         membership={membership}
         onSignOut={onSignOut}
@@ -592,6 +594,7 @@ export default function Board({
           onWithdrawn={handleStudyWithdrawn}
         />
       </Disclosure>
-    </div>
+      </div>
+    </ClockProvider>
   );
 }

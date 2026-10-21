@@ -6,6 +6,7 @@ import { RESOLUTION_SCOPES, SCOPE_LABELS, isResolutionScope } from "@/lib/attrib
 import { describeCarry } from "@/lib/carrying.mjs";
 import { openAgePhrase } from "@/lib/loadState.mjs";
 import { isSameDay, isSameWeek, relativeTime } from "@/lib/date";
+import { useClock } from "@/lib/ClockProvider";
 
 type Props = {
   items: Item[];
@@ -40,8 +41,17 @@ type Props = {
   mutatingItemIds?: ReadonlySet<string>;
 };
 
-function groupItems(items: Item[]) {
-  const now = new Date();
+/**
+ * Group the board into the sections it is read in.
+ *
+ * The clock is passed in rather than read here. This is the same screen as
+ * the weekly review, and the two used to keep separate clocks — the review
+ * read one, this read another. Across a midnight or a week boundary they
+ * could file the same capture under different sections and print different
+ * verdicts about one household on one screen. One clock per screen means one
+ * answer.
+ */
+function groupItems(items: Item[], now: Date) {
   const today: Item[] = [];
   const thisWeek: Item[] = [];
   const earlier: Item[] = [];
@@ -211,6 +221,10 @@ function ItemRow({
   partnerName?: string;
   saving: boolean;
 }) {
+  // The screen's clock, not a fresh one. The row's age and the review's
+  // account of the same capture have to be measured against the same moment,
+  // or the board and the review can disagree on one screen.
+  const now = useClock();
   const pending = Boolean(item.pending);
   const resolved = item.resolved && !pending;
   // A withdrawn capture stays visible to the person who withdrew it, because a
@@ -248,7 +262,7 @@ function ItemRow({
   // "since this week" is already implied by the section heading above, so it
   // is not repeated on the row.
   const openAge =
-    !resolved && !pending ? openAgePhrase(item) : null;
+    !resolved && !pending ? openAgePhrase(item, now) : null;
   const ageSuffix = openAge && openAge !== "since this week" ? openAge : null;
 
   return (
@@ -315,7 +329,7 @@ function ItemRow({
             aria-hidden="true"
           />
           {item.noticed_by === currentName ? "You" : item.noticed_by} noticed · {whoText}
-          {relativeTime(item.created_at)}
+          {relativeTime(item.created_at, now)}
           {ageSuffix && (
             <span className="text-zinc-400 dark:text-zinc-500">
               · open {ageSuffix}
@@ -394,6 +408,10 @@ export default function ItemsFeed({
   // would otherwise render with one more hook than the previous render and
   // React would unmount the tree rather than show it.
   const [showDone, setShowDone] = useState(false);
+  // The screen's clock, read here so the sections below are filed by the same
+  // moment the review reads. Declared before the early return for the same
+  // reason as the state above: hook order must not change between renders.
+  const now = useClock();
   // Rows this viewer just marked done, in this session.
   //
   // Collapsing finished rows is right for accumulated history — a household
@@ -472,7 +490,7 @@ export default function ItemsFeed({
     );
   }
 
-  const { today, thisWeek, earlier } = groupItems(items);
+  const { today, thisWeek, earlier } = groupItems(items, now);
   // Finished rows accumulate: a household that reviews for a year has hundreds
   // of them, and they push the open work down the page. Collapse resolved rows
   // per section behind one toggle — open stays visible, finished stays one tap

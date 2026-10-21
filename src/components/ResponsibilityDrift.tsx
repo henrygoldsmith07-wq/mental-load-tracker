@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { Item, Membership } from "@/lib/types";
 import { describeDrift, detectDrift } from "@/lib/responsibilities.mjs";
-import { useClock } from "@/lib/useClock";
+import { useClock } from "@/lib/ClockProvider";
 import type { DriftObservation } from "@/lib/responsibilities.mjs";
 
 export type Props = {

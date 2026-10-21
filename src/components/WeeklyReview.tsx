@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useClock } from "@/lib/useClock";
+import { useClock } from "@/lib/ClockProvider";
 import Disclosure from "@/components/Disclosure";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
 import LoadKinds from "@/components/LoadKinds";
@@ -155,8 +155,14 @@ function StepHeading({ number, children }: { number: number; children: React.Rea
   );
 }
 
-function weekOfLabel() {
-  const now = new Date();
+/**
+ * The week the review is about, from the screen's clock.
+ *
+ * It used to read the system clock for itself, which meant the label could
+ * name a different week than the steps below it described — the one thing
+ * this screen is not allowed to do.
+ */
+function weekOfLabel(now: Date) {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
   start.setDate(start.getDate() - start.getDay());
@@ -332,7 +338,7 @@ export default function WeeklyReview({
         <h2 id="weekly-review-title" className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
           Weekly review
         </h2>
-        <span className="pill">{weekOfLabel()}</span>
+        <span className="pill">{weekOfLabel(now)}</span>
       </div>
 
       {!reviewEntered ? (
