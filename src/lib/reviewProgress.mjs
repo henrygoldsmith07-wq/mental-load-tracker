@@ -17,17 +17,12 @@
  * Kept pure over an injected storage so `node --test` can exercise it.
  */
 
+import { weekKeyOf } from "./rhythm.mjs";
+
 const KEY = "noticed.review-progress.v1";
 
 export function reviewProgressStorageKey(householdId, userId) {
   return `${KEY}:${encodeURIComponent(String(householdId))}:${encodeURIComponent(String(userId))}`;
-}
-
-function startOfWeek(now) {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() - d.getDay());
-  return d;
 }
 
 /**
@@ -35,14 +30,14 @@ function startOfWeek(now) {
  * time. Formatted from local components so a UTC+ zone never mislabels the
  * week by one day across a daylight-saving shift.
  *
- * Intentionally the same shape as `reviewPulse.mjs`'s `weekKey`. Both key on
- * local Sunday; neither may drift, or the pulse and the progress record would
- * disagree about which week a person is in.
+ * This reads the one week definition — `weekKeyOf` in `rhythm.mjs` — rather
+ * than keeping a second copy of "the week starts on Sunday". It used to
+ * subtract `getDay()` here, and `reviewPulse.mjs` kept its own copy of the
+ * same arithmetic; two copies is how the pulse and the progress record end up
+ * disagreeing about which week a person is in.
  */
 export function reviewWeekKey(now = new Date()) {
-  const d = startOfWeek(now);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return weekKeyOf(now);
 }
 
 export function readReviewProgress(storage, storageKey = KEY) {

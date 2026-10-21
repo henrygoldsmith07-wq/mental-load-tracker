@@ -192,9 +192,11 @@ export function scoreRecallGuess(guess: string, actual: Item[]): RecallResult {
 }
 
 export function weekLabel(now = new Date()): string {
-  const anchor = new Date(now);
-  anchor.setHours(0, 0, 0, 0);
-  anchor.setDate(anchor.getDate() - anchor.getDay());
+  // The week starts on Sunday, and it starts there because `weekKeyOf` says so
+  // — not because this function subtracts `getDay()` again. The anchor is read
+  // back out of the one week definition, so a label and the week it names can
+  // never drift apart.
+  const anchor = new Date(`${weekKeyOf(now)}T00:00:00`);
   const end = new Date(anchor);
   end.setDate(end.getDate() + 6);
   const format = new Intl.DateTimeFormat("en-GB", { month: "short", day: "numeric" });

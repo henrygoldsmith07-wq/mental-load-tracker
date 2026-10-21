@@ -20,6 +20,8 @@
  * Kept pure over an injected storage so `node --test` can exercise it.
  */
 
+import { weekKeyOf } from "./rhythm.mjs";
+
 const KEY = "noticed.review-pulse.v1";
 export const PULSE_SCALE = ["No", "A little", "Mostly", "Yes"];
 
@@ -32,20 +34,16 @@ export function reviewPulseStorageKey(householdId, userId) {
 import { STUDY_VERSION, PATTERN_ENGINE_VERSION } from "./study.mjs";
 export const PULSE_QUESTION_VERSION = "pulse-questions-v3";
 
-function startOfWeek(now) {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() - d.getDay());
-  return d;
-}
-
 /** Stable week key matching the app's Sunday-start weeks, in local calendar
  *  time. Formatted from local components so UTC+ zones never mislabel the
- *  week by one day across daylight-saving shifts. */
+ *  week by one day across daylight-saving shifts.
+ *
+ *  This reads the one week definition — `weekKeyOf` in `rhythm.mjs` — rather
+ *  than keeping a second copy of the arithmetic. `reviewProgress.mjs` keeps
+ *  the same key for the same reason: two copies of "which week is it" is how
+ *  the pulse and the progress record start disagreeing. */
 export function weekKey(now = new Date()) {
-  const d = startOfWeek(now);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return weekKeyOf(now);
 }
 
 export function readPulseRecords(storage, storageKey = KEY) {

@@ -6,6 +6,13 @@ import { splitCapturedEntries } from "@/lib/memory";
 type Props = {
   onCapture: (text: string) => Promise<boolean>;
   /**
+   * Called once with everything that was captured, after the captures have
+   * been accepted. The board announces it: a screen-reader user pressing
+   * "Log it" needs to hear the answer, not only watch the box empty and a
+   * row appear.
+   */
+  onCaptured?: (entries: string[]) => void;
+  /**
    * Responsibilities the household has captured before and that are plausibly
    * due again, from the shared rhythm engine. Each is one tap instead of
    * retyping a string the app already holds.
@@ -13,10 +20,9 @@ type Props = {
   suggestions?: { id: string; label: string }[];
 };
 
-export default function CaptureBar({ onCapture, suggestions = [] }: Props) {
+export default function CaptureBar({ onCapture, onCaptured, suggestions = [] }: Props) {
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [logged, setLogged] = useState(0);
   // Text that failed to save, kept where it actually is rather than merged
   // back into the box. Merging silently discarded it whenever the user had
   // typed something while the request was in flight — while the banner still
@@ -38,14 +44,16 @@ export default function CaptureBar({ onCapture, suggestions = [] }: Props) {
     setText("");
     setRejected(null);
     let accepted = true;
+    const saved: string[] = [];
     for (const entry of entries) {
       // Sequential on purpose: a list of captures should reach the board in
       // the order it was written.
       const ok = await onCapture(entry);
-      if (!ok) accepted = false;
+      if (ok) saved.push(entry);
+      else accepted = false;
     }
     if (!accepted) setRejected(trimmed);
-    else setLogged((n) => n + 1);
+    else onCaptured?.(saved);
     setSubmitting(false);
   }
 
@@ -54,7 +62,7 @@ export default function CaptureBar({ onCapture, suggestions = [] }: Props) {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await onCapture(label);
+      if (await onCapture(label)) onCaptured?.([label]);
     } catch {
       // The capture box's own error handling covers the typed path; a chip is
       // fire-and-forget, so a failure here simply does not re-capture.
@@ -70,12 +78,6 @@ export default function CaptureBar({ onCapture, suggestions = [] }: Props) {
           This didn&apos;t save: {rejected}
         </p>
       )}
-      {/* A screen-reader user pressing "Log it" previously got silence — the
-          box emptied and the only feedback was a row appearing visually.
-          Announced here rather than in the banner, which is for problems. */}
-      <p role="status" className="sr-only">
-        {logged > 0 ? `Logged ${logged === 1 ? "it" : `${logged} things`}` : ""}
-      </p>
       <form onSubmit={handleSubmit} className="flex w-full items-end gap-2">
         {/* A textarea, not an input: an `<input>` cannot contain a newline, so
             a pasted list could never actually be typed or pasted as one — the

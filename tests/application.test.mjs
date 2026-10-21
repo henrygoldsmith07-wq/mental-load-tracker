@@ -125,23 +125,40 @@ test("abuse limits and idempotent writes are enforced server-side", async () => 
 });
 
 test("membership and item state converge through authenticated polling", async () => {
-  const [memberships, items] = await Promise.all([
+  const [memberships, items, connection] = await Promise.all([
     source("src/lib/membership.ts"),
     source("src/lib/items.ts"),
+    source("src/lib/connection.mjs"),
   ]);
   assert.match(memberships, /setInterval/);
-  assert.match(items, /POLL_INTERVAL_MS/);
+  assert.match(items, /RESPONSIVE_POLL_MS/);
   assert.match(items, /visibilitychange/);
   // A failing or offline server must widen the gap between polls instead of
   // retrying on a fixed 20s timer forever; back off on failure, snap back on
   // success, and never poll a backgrounded tab.
-  assert.match(items, /nextBackoffMs\(attempt, POLL_INTERVAL_MS/);
+  assert.match(items, /nextBackoffMs\(attempt, RESPONSIVE_POLL_MS/);
   assert.match(items, /MAX_BACKOFF_MS/);
   // Full jitter's lower bound is zero, so a bare nextBackoffMs could schedule
   // an immediate re-poll on a fast-failing fetch. The failure delay is floored
-  // at POLL_INTERVAL_MS (never faster than a normal poll) and capped.
-  assert.match(items, /POLL_INTERVAL_MS \+ nextBackoffMs\(attempt, POLL_INTERVAL_MS/);
+  // at the responsive interval (never faster than a normal poll) and capped.
+  assert.match(items, /RESPONSIVE_POLL_MS \+ nextBackoffMs\(attempt, RESPONSIVE_POLL_MS/);
   assert.match(items, /document\.visibilityState === "hidden"/);
+  // A metered connection cannot afford a full copy of the board every twenty
+  // seconds. The saving is paid in bytes, not in latency: the poll asks
+  // whether anything has changed, and an unchanged board is answered with an
+  // empty response. The interval itself must not move — a partner's capture
+  // has to appear, and the product's own e2e suite holds the board to
+  // twenty-five seconds.
+  assert.match(items, /nextPollPlan/);
+  assert.doesNotMatch(connection, /IDLE_POLL_MS/);
+  assert.doesNotMatch(connection, /QUIET_POLLS_BEFORE_IDLE/);
+  assert.match(items, /apiConditional/);
+  assert.match(items, /ifChangedSince/);
+  assert.match(items, /notModified/);
+  assert.match(connection, /etagForItems/);
+  assert.match(connection, /etagMatches/);
+  // A confirmed nonce only matters while its capture is still queued.
+  assert.match(items, /pruneConfirmedNonces/);
   assert.doesNotMatch(`${memberships}\n${items}`, /channel\(|postgres_changes|supabase/iu);
 });
 

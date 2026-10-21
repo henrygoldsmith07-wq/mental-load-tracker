@@ -10,6 +10,14 @@ import { IDENTITY_COLORS } from "@/lib/types";
 
 type Props = {
   initialInvitationToken?: string | null;
+  /**
+   * Which way round to open.
+   *
+   * A person who signed up expecting to be invited, but whose invitation has
+   * not arrived yet, must not land here on "Start": a household of their own
+   * is a one-way door, because Noticed supports one household per account.
+   */
+  initialMode?: Mode;
   onComplete: (householdId: string) => void;
 };
 
@@ -29,8 +37,14 @@ export function invitationTokenFromInput(value: string) {
   }
 }
 
-export default function OnboardingForm({ initialInvitationToken, onComplete }: Props) {
-  const [mode, setMode] = useState<Mode>(initialInvitationToken ? "invite" : "start");
+export default function OnboardingForm({
+  initialInvitationToken,
+  initialMode,
+  onComplete,
+}: Props) {
+  const [mode, setMode] = useState<Mode>(
+    initialInvitationToken ? "invite" : (initialMode ?? "start"),
+  );
   const [name, setName] = useState("");
   const [color, setColor] = useState<string>(IDENTITY_COLORS[0].hex);
   const [invitationToken, setInvitationToken] = useState(initialInvitationToken ?? "");

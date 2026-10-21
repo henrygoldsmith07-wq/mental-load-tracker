@@ -48,7 +48,9 @@ test("the board exposes accessible capture and resolution controls", async ({ pa
   const captureInput = page.getByLabel("Add what you noticed this week");
   await captureInput.fill("Accessibility probe item");
   await page.getByRole("button", { name: "Log it" }).click();
-  await expect(page.getByText("Accessibility probe item")).toBeVisible();
+  // Matched exactly, because the board also keeps a live region that repeats
+  // what was just captured — a loose match would find that as well.
+  await expect(page.getByText("Accessibility probe item", { exact: true })).toBeVisible();
 
   // "Mark as done" is a mark of the item's state, not a claim about who did
   // the work — the old "Mark as I did this" label asserted something the
@@ -95,7 +97,10 @@ test("a returning owner signs back into the existing household without onboardin
   await page.getByRole("button", { name: "Sign in", exact: true }).last().click();
 
   await expect(page.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("button", { name: "Create household" })).not.toBeVisible();
+  // A returning person is not asked to set a household up again: the account
+  // already has one, and the household choice is only for a first run.
+  await expect(page.getByRole("radio", { name: /Start a household/ })).not.toBeVisible();
+  await expect(page.getByTestId("auth-submit")).not.toBeVisible();
 });
 
 test("offline captures stay visible, queued, and clearly unsynced", async ({ page }) => {
@@ -111,9 +116,13 @@ test("offline captures stay visible, queued, and clearly unsynced", async ({ pag
   await page.getByLabel("Add what you noticed this week").fill("Offline capture probe");
   await page.getByRole("button", { name: "Log it" }).click();
 
-  // Substring match on purpose: a queued row carries an inline "saving…"
-  // badge inside the same text node, so an exact match finds nothing.
-  await expect(page.getByText("Offline capture probe")).toBeVisible();
+  // Scoped to the feed row rather than matched loosely across the page: a
+  // queued row carries an inline "saving…" badge inside the same text node,
+  // so an exact match finds nothing — and the board's live region repeats
+  // what was just captured, which a loose match would also find.
+  await expect(
+    page.getByRole("listitem").filter({ hasText: "Offline capture probe" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Not saved yet" }).first()).toBeVisible();
   // The board announces both sync notices as status; either one proving the
   // write is unsynced is enough, so take the first match.
@@ -136,10 +145,7 @@ test("a full two-person session keeps attribution optional and non-interrupting"
   const contextB = await isolatedContext(browser);
   const pageB = await contextB.newPage();
   await pageB.goto(inviteLink);
-  await createAccount(pageB, `partner-c-${suffix}@example.com`);
-  await pageB.getByLabel("Your name").fill("Partner C");
-  await pageB.getByRole("button", { name: "Join household" }).click();
-  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+  await createAccount(pageB, `partner-c-${suffix}@example.com`, "Partner C");
 
   await capture(pageA, `Shared errand ${suffix}`);
   await expect(pageB.getByText(`Shared errand ${suffix}`, { exact: true })).toBeVisible({

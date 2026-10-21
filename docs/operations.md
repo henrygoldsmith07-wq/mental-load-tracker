@@ -111,6 +111,25 @@ to reason about:
 So: the rule for this codebase is that migrations stay additive, which keeps
 `git revert` a legitimate rollback path for the common case.
 
+## Continuous integration
+
+Every push runs the same six checks a contributor runs locally: lint,
+type-check, the app suite, the security suite, a production build, and the
+end-to-end suite. `main` is protected by a ruleset that requires those checks
+to pass before a pull request can be merged.
+
+**These checks are not currently running.** GitHub Actions fails every job
+within a couple of seconds with a billing message — *"recent account payments
+have failed or your spending limit needs to be increased"* — which is a
+problem with the account rather than with the code. Nothing in this repository
+can fix it: it needs the account owner to settle the outstanding invoice or
+raise the spending limit in the repository's billing settings.
+
+Until that is done, the required checks on `main` are red for a reason that has
+nothing to do with the code, and no machine can merge a pull request. Work is
+merged locally once the same six checks have been run by hand, and their
+results are recorded in the pull request so the evidence is not lost.
+
 ## Health checks
 
 `GET /api/health` runs `SELECT 1` against the database and returns
