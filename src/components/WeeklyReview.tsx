@@ -35,6 +35,7 @@ import {
   buildWhatWasInvisible,
   type NextWeekChange,
 } from "@/lib/weeklyReview.mjs";
+import { weekKeyOf } from "@/lib/rhythm.mjs";
 
 type Props = {
   /** Confirmed captures, including any still behind the memory check. */
@@ -160,12 +161,12 @@ function StepHeading({ number, children }: { number: number; children: React.Rea
  *
  * It used to read the system clock for itself, which meant the label could
  * name a different week than the steps below it described — the one thing
- * this screen is not allowed to do.
+ * this screen is not allowed to do. The week itself is read from the one
+ * definition (`weekKeyOf`), so this label cannot name a different week than
+ * the engine the steps below it are built from.
  */
 function weekOfLabel(now: Date) {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - start.getDay());
+  const start = new Date(`${weekKeyOf(now)}T00:00:00`);
   return `Week of ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(start)}`;
 }
 

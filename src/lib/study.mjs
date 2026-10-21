@@ -19,6 +19,8 @@
  * intervention — it never supports causal claims.
  */
 
+import { weekKeyOf } from "./rhythm.mjs";
+
 /** v4 moves household randomisation to a household-authoritative backend
  *  table (one immutable arm per household); participant ids are personal.
  *  v1/v2/v3-era records keep their own stamps, analysable as-is. */
@@ -113,13 +115,6 @@ function nextWeekKey(key) {
   return formatKey(new Date(y, m - 1, d + 7));
 }
 
-function weekStartKeyOf(ms) {
-  const date = new Date(ms);
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - date.getDay());
-  return formatKey(date);
-}
-
 export function buildStudyTimeline(records, now = new Date()) {
   const at = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const list = Array.isArray(records) ? records : [];
@@ -132,7 +127,7 @@ export function buildStudyTimeline(records, now = new Date()) {
   if (keys.length === 0) return { studyVersion: STUDY_VERSION, weeks: [] };
 
   let key = keys.reduce((a, b) => (a < b ? a : b));
-  const currentKey = weekStartKeyOf(at.getTime());
+  const currentKey = weekKeyOf(at.getTime());
 
   const weeks = [];
   while (true) {
