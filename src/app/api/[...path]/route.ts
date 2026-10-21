@@ -46,6 +46,7 @@ import {
 } from "@/lib/server/responsibilities";
 import { buildHouseholdExport } from "@/lib/server/export";
 import { requirePassword } from "@/lib/server/validation";
+import { etagForItems, etagMatches } from "@/lib/connection.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -370,7 +371,35 @@ async function dispatch(request: NextRequest, context: Context) {
       // endpoint is instrumentation, not an oracle for which names exist.
       return okay(true);
     }
-    if (segments[2] === "items" && method === "GET") return okay(listItems(db, user.id, householdId));
+    if (segments[2] === "items" && method === "GET") {
+      // The board polls this endpoint every twenty seconds, and most of those
+      // polls find nothing. Answering with the whole list every time spends
+      // somebody's mobile data on a copy of a screen they are not looking at,
+      // so the list carries a validator and the client may ask "has this
+      // changed since <validator>?" — answered with an empty response.
+      //
+      // The validator travels as a query parameter rather than in an
+      // `If-None-Match` header, because a browser silently drops that header
+      // when it is set by script: it is on the Fetch specification's list of
+      // forbidden request headers. A query parameter is never stripped, and
+      // nothing is stored in a cache to be revalidated by the browser either.
+      //
+      // Membership is checked before the rows are read, so a guessed
+      // household id is denied exactly as everywhere else.
+      const items = listItems(db, user.id, householdId);
+      const etag = etagForItems(items);
+      const asked = request.nextUrl.searchParams.get("ifChangedSince");
+      if (asked && etagMatches(asked, etag)) {
+        return new NextResponse(null, {
+          status: 304,
+          headers: { ETag: etag, "Cache-Control": "no-store" },
+        });
+      }
+      return NextResponse.json(
+        { data: items },
+        { status: 200, headers: { "Cache-Control": "no-store", ETag: etag } },
+      );
+    }
     if (segments[2] === "items" && method === "POST") {
       const input = await body(request);
       return okay(createItem(db, user.id, householdId, input.text, input.clientNonce), 201);

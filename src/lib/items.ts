@@ -1,14 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { convergeItems, isRetryableWriteError, nextBackoffMs } from "./connection.mjs";
+import {
+  convergeItems,
+  isRetryableWriteError,
+  itemsFingerprint,
+  nextBackoffMs,
+  nextPollPlan,
+  pruneConfirmedNonces,
+  RESPONSIVE_POLL_MS,
+} from "./connection.mjs";
 import { createDiagnostics } from "./diagnostics.mjs";
 import {
   loadPendingWrites,
   pendingWritesKey,
   savePendingWrites,
 } from "./pendingWrites.mjs";
-import { api, json, type ApiError } from "./api";
+import { api, apiConditional, json, type ApiError } from "./api";
 import type { Item, Membership } from "./types";
 
 export type ResponsibilityCarryState = {
@@ -18,7 +26,6 @@ export type ResponsibilityCarryState = {
   carried_at: string;
 };
 
-const POLL_INTERVAL_MS = 20_000;
 /**
  * Ceiling for the failure backoff. Deliberately modest: this is a household's
  * own board, not a public API, so the worst case we want is "the copy is a
@@ -152,11 +159,33 @@ export function useHouseholdItems(membership: Membership | null) {
   const pendingRef = useRef<PendingWrite[]>([]);
   const flushingRef = useRef(false);
   const mutatingRef = useRef(new Set<string>());
+  /**
+   * The fingerprint of the last list the server sent, and whether the refresh
+   * that produced it found anything different.
+   */
+  const fingerprintRef = useRef<string>("");
+  /**
+   * The validator the last answer carried, sent back on the next poll so the
+   * server can answer "not modified" instead of sending the board again.
+   */
+  const etagRef = useRef<string | null>(null);
 
   const setPending = useCallback(
     (next: PendingWrite[]) => {
       pendingRef.current = next;
       setPendingWrites(next);
+      // A confirmed nonce only matters while its optimistic row is still
+      // queued: it exists to stop the row being drawn twice in the moment
+      // between the server confirming it and the queue dropping it. Once the
+      // write is gone, the nonce can never match anything again — so keeping
+      // it would grow this set for the life of the tab, one entry per capture
+      // ever made. Pruning it here bounds it by the queue that is actually
+      // outstanding.
+      setConfirmedNonces((previous) => {
+        if (previous.size === 0) return previous;
+        const pruned = pruneConfirmedNonces(previous, next);
+        return pruned.size === previous.size ? previous : pruned;
+      });
       if (storageKey && typeof window !== "undefined") {
         const storage = browserStorage();
         const fullyPersisted = storage
@@ -174,6 +203,7 @@ export function useHouseholdItems(membership: Membership | null) {
     setConfirmedNonces((previous) => new Set(previous).add(nonce));
   }, []);
 
+
   const items = useMemo(
     () => convergeItems(serverItems, pendingWrites, confirmedNonces),
     [serverItems, pendingWrites, confirmedNonces],
@@ -183,6 +213,13 @@ export function useHouseholdItems(membership: Membership | null) {
    * Reload the board. Returns whether the load succeeded so the poll loop can
    * back off on a down or offline server instead of retrying on a fixed timer
    * (see the polling effect below).
+   *
+   * The request asks whether anything has changed, using the validator the
+   * last answer carried. An unchanged board is answered with an empty
+   * response, so an idle board costs a few dozen bytes a poll instead of a
+   * copy of everything the household has noticed — and, just as importantly,
+   * the board is not re-rendered three times a minute to be told nothing
+   * happened.
    */
   const refresh = useCallback(async () => {
     if (!householdId) {
@@ -191,7 +228,26 @@ export function useHouseholdItems(membership: Membership | null) {
       return true;
     }
     try {
-      setServerItems(await api<Item[]>(`/api/households/${householdId}/items`));
+      const result = await apiConditional<Item[]>(
+        `/api/households/${householdId}/items` +
+          (etagRef.current ? `?ifChangedSince=${encodeURIComponent(etagRef.current)}` : ""),
+      );
+      if (result.notModified) {
+        // Nothing changed, so there is nothing to draw. Saying so is not the
+        // same as doing nothing: the board is still up to date.
+        setError(null);
+        setOffline(false);
+        return true;
+      }
+      const next = result.data ?? [];
+      if (result.etag) etagRef.current = result.etag;
+      const fingerprint = itemsFingerprint(next);
+      const unchanged = fingerprint === fingerprintRef.current;
+      fingerprintRef.current = fingerprint;
+      // A board that has not changed must not be re-rendered. Setting the
+      // state to a new array of the same rows would redraw everything three
+      // times a minute for no reason at all.
+      if (!unchanged) setServerItems(next);
       setError(null);
       setOffline(false);
       return true;
@@ -297,27 +353,39 @@ export function useHouseholdItems(membership: Membership | null) {
       // Nobody is reading a backgrounded tab. Polling it drains a phone's
       // battery and mobile data for a copy of the board that goes unseen — and
       // this app lives on phones. The visibilitychange handler below refreshes
-      // the instant the tab is looked at again, so nothing is missed.
-      if (document.visibilityState === "hidden") {
-        schedule(POLL_INTERVAL_MS);
-        return;
-      }
+      // the instant the tab is looked at again, so nothing is missed. The
+      // timer is not merely skipped here but stopped: a backgrounded tab that
+      // woke every 20 seconds to check whether it was still backgrounded spent
+      // the battery without saving a single byte of data.
+      if (document.visibilityState === "hidden") return;
       const ok = await refresh();
       if (pendingRef.current.length) void flushPendingWrites();
       attempt = ok ? 0 : attempt + 1;
-      // Full-jitter backoff widens the gap after each failure, but its lower
-      // bound is zero — a locally-refused connection rejects in under a
-      // millisecond, so a bare nextBackoffMs(1, …) can fire an immediate
-      // re-poll. Floor the failure delay at POLL_INTERVAL_MS so a failed poll
-      // is never faster than a normal one, and cap it so the gap stops growing.
-      schedule(
-        ok
-          ? POLL_INTERVAL_MS
-          : Math.min(
-              MAX_BACKOFF_MS,
-              POLL_INTERVAL_MS + nextBackoffMs(attempt, POLL_INTERVAL_MS, MAX_BACKOFF_MS - POLL_INTERVAL_MS),
-            ),
-      );
+
+      if (!ok) {
+        // Full-jitter backoff widens the gap after each failure, but its lower
+        // bound is zero — a locally-refused connection rejects in under a
+        // millisecond, so a bare nextBackoffMs(1, …) can fire an immediate
+        // re-poll. Floor the failure delay at the responsive interval so a
+        // failed poll is never faster than a normal one, and cap it so the gap
+        // stops growing.
+        schedule(
+          Math.min(
+            MAX_BACKOFF_MS,
+            RESPONSIVE_POLL_MS + nextBackoffMs(attempt, RESPONSIVE_POLL_MS, MAX_BACKOFF_MS - RESPONSIVE_POLL_MS),
+          ),
+        );
+        return;
+      }
+
+      const plan = nextPollPlan({
+        ok,
+        failureDelayMs: Math.min(
+          MAX_BACKOFF_MS,
+          RESPONSIVE_POLL_MS + nextBackoffMs(attempt, RESPONSIVE_POLL_MS, MAX_BACKOFF_MS - RESPONSIVE_POLL_MS),
+        ),
+      });
+      schedule(plan.delayMs);
     };
 
     // A deliberate reason to look now (back online, tab shown): pull at once
@@ -336,7 +404,7 @@ export function useHouseholdItems(membership: Membership | null) {
 
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
-    schedule(POLL_INTERVAL_MS);
+    schedule(RESPONSIVE_POLL_MS);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
@@ -379,11 +447,12 @@ export function useHouseholdItems(membership: Membership | null) {
   }, [confirmNonce, householdId, membership?.color, membership?.display_name, refresh, setPending]);
 
   const setResolved = useCallback(async (id: string, resolved: boolean) => {
-    if (id.startsWith("pending:") || mutatingRef.current.has(id)) return;
+    if (id.startsWith("pending:") || mutatingRef.current.has(id)) return false;
 
     mutatingRef.current.add(id);
     setActionError(null);
     setMutatingItemIds((previous) => new Set(previous).add(id));
+    let saved = false;
     try {
       const updated = await api<Item>(
         `/api/items/${id}/resolved`,
@@ -392,6 +461,7 @@ export function useHouseholdItems(membership: Membership | null) {
       setServerItems((previous) =>
         previous.map((item) => (item.id === id ? updated : item)),
       );
+      saved = true;
     } catch (requestError) {
       const typed = requestError as ApiError;
       diagnostics.record({ class: "write-failure", context: "items:resolve", outcome: "error", code: typed.code });
@@ -407,6 +477,9 @@ export function useHouseholdItems(membership: Membership | null) {
       // server committed the change, or another household member changed it.
       void refresh();
     }
+    // Whether it actually took, so the board can announce the answer rather
+    // than the intention.
+    return saved;
   }, [refresh]);
 
   /**

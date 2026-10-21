@@ -46,6 +46,147 @@ export function isRetryableWriteError(message, status) {
 }
 
 /**
+ * How often the board polls while the household is actively using it.
+ *
+ * 20s is responsive: you capture something, your partner marks it done, and
+ * the board keeps up. It is also, on a metered connection, three requests a
+ * minute for as long as the tab is open — and this app lives on phones, where
+ * every one of those is somebody's data.
+ */
+export const RESPONSIVE_POLL_MS = 20_000;
+
+/**
+ * A cheap fingerprint of what the board is showing.
+ *
+ * The server sends a fresh array every time, so comparing object identity
+ * would claim something changed on every single poll and the board would
+ * never settle down. Only the fields a person can actually see are included.
+ */
+export function itemsFingerprint(items) {
+  const rows = Array.isArray(items) ? items : [];
+  return rows
+    .map((item) =>
+      [
+        item.id,
+        item.text,
+        item.resolved ? "1" : "0",
+        item.resolved_at ?? "",
+        item.retracted_at ?? "",
+        item.carried_by_user_id ?? "",
+        item.resolution_scope ?? "",
+      ].join("~"),
+    )
+    .join("|");
+}
+
+/**
+ * A validator for the board's item list.
+ *
+ * A strong ETag over the fingerprint: the same board always produces the same
+ * tag, and a different board never does. The client sends it back as
+ * `If-None-Match`, and the server answers "not modified" with no body at all.
+ *
+ * That is the whole answer to the cost of polling. A poll that finds nothing
+ * used to cost a full copy of the household's board every twenty seconds; on a
+ * metered connection that is somebody's data spent on a copy of a screen they
+ * are not looking at. Now it costs an empty response.
+ */
+export function etagForItems(items) {
+  return `"${fnv1a64(itemsFingerprint(items))}"`;
+}
+
+/**
+ * Does the client's `If-None-Match` header already cover this ETag?
+ *
+ * The header is a list, and any one entry matching is enough. `*` matches
+ * anything, which is what the specification says it means.
+ */
+export function etagMatches(ifNoneMatch, etag) {
+  const header = String(ifNoneMatch ?? "").trim();
+  if (!header) return false;
+  if (header === "*") return true;
+  return header.split(",").some((entry) => {
+    const candidate = entry.trim().replace(/^W\//, "");
+    const wanted = String(etag ?? "").replace(/^W\//, "");
+    return candidate === wanted;
+  });
+}
+
+/**
+ * A 64-bit FNV-1a hash.
+ *
+ * Deterministic across runtimes and cheap enough to run on every poll. It is a
+ * validator, not a security primitive: its job is to tell two different
+ * boards apart, and 64 bits of FNV does that with room to spare.
+ */
+function fnv1a64(text) {
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  let hash = 0xcbf29ce484222325n;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= BigInt(text.charCodeAt(index));
+    hash = (hash * prime) & mask;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+/**
+ * Decide when to poll next.
+ *
+ * The cadence does not stretch. An earlier version relaxed it to a minute
+ * once the polls stopped finding anything, on the reasoning that a board
+ * nobody is looking at has nothing to show. But this is a two-person board
+ * and the thing it is for is the *other* person's activity: a person with the
+ * board open in a background tab, waiting for their partner to capture
+ * something, is looking at it in every sense that matters. Stretching the
+ * interval there means their partner's capture can take a minute to appear,
+ * and the product's own e2e suite holds the board to appearing within
+ * twenty-five seconds.
+ *
+ * So the cost is paid in bytes instead of in latency: a poll that finds
+ * nothing is answered with an empty response, and a hidden tab is not polled
+ * at all. Both save nearly all of the data and neither makes the board slow.
+ *
+ * Pure, so the cadence can be reasoned about and tested without a browser, a
+ * clock, or a server.
+ *
+ * @param {{ok: boolean, failureDelayMs?: number}} state
+ * @returns {{delayMs: number}}
+ */
+export function nextPollPlan({ ok, failureDelayMs = 0 }) {
+  if (!ok) return { delayMs: failureDelayMs };
+  return { delayMs: RESPONSIVE_POLL_MS };
+}
+
+/**
+ * Keep only the confirmed nonces whose optimistic row is still queued.
+ *
+ * A confirmed nonce exists to stop an optimistic row being drawn twice in
+ * the moment between the server confirming a capture and the queue dropping
+ * it. Once the write is gone the nonce can never match anything again, so
+ * keeping it would grow the set for the life of the tab — one entry per
+ * capture ever made. Pruning bounds it by the queue that is actually
+ * outstanding.
+ *
+ * @param {Set<string>|Iterable<string>} confirmedNonces
+ * @param {Array<{nonce?: string}>} pendingWrites
+ * @returns {Set<string>}
+ */
+export function pruneConfirmedNonces(confirmedNonces, pendingWrites) {
+  const confirmed =
+    confirmedNonces instanceof Set ? confirmedNonces : new Set(confirmedNonces ?? []);
+  const pending = Array.isArray(pendingWrites) ? pendingWrites : [];
+  const outstanding = new Set(
+    pending.map((entry) => entry && entry.nonce).filter(Boolean),
+  );
+  const kept = new Set();
+  for (const nonce of confirmed) {
+    if (outstanding.has(nonce)) kept.add(nonce);
+  }
+  return kept;
+}
+
+/**
  * Merge authoritative server rows with locally-pending optimistic creates.
  *
  * - Pending rows whose nonce the server already confirmed are dropped

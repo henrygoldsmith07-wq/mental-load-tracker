@@ -49,7 +49,7 @@ test("offline capture recovery retries without a network transition", async () =
   assert.match(items, /const storage = browserStorage\(\)/);
   assert.match(items, /savePendingWrites\(storage, storageKey, next\)/);
   assert.match(items, /loadPendingWrites\(storage, storageKey\)/);
-  assert.match(items, /POLL_INTERVAL_MS/);
+  assert.match(items, /RESPONSIVE_POLL_MS/);
   assert.match(items, /setTimeout\(tick/);
   assert.match(items, /if \(pendingRef\.current\.length\) void flushPendingWrites\(\)/);
   assert.match(items, /flushingRef/);
