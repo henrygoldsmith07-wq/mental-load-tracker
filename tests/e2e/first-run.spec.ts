@@ -1,4 +1,4 @@
-import { expect, test } from "./helpers";
+import { createOwner, expect, test } from "./helpers";
 
 /**
  * Time to first value.
@@ -79,4 +79,27 @@ test("somebody waiting for an invitation is never given a household of their own
     page.getByRole("button", { name: "Join with invite" }),
   ).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Start household" })).not.toBeVisible();
+});
+
+/**
+ * "Not now" has to mean not now.
+ *
+ * The activation nudge is the one panel that tells a household of one that the
+ * product is waiting for a second person. It used to offer "Not now" and then
+ * forget the answer on the next reload, which is the same as never having
+ * offered the choice at all.
+ */
+test("not now is remembered after a reload", async ({ page }) => {
+  await createOwner(page, "Solo");
+
+  await expect(page.getByTestId("waiting-for-partner")).toBeVisible();
+  await page.getByTestId("waiting-dismiss").click();
+  await expect(page.getByTestId("waiting-for-partner")).not.toBeVisible();
+
+  // A reload is the case that used to bring it straight back.
+  await page.reload();
+  await expect(page.getByLabel("Add what you noticed this week")).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByTestId("waiting-for-partner")).not.toBeVisible();
 });

@@ -76,6 +76,10 @@ test("the prompt can be declined, and stays declined", () => {
   assert.match(source, /Not now/);
   assert.match(source, /setDismissed\(true\)/);
   assert.match(source, /if \(!waiting \|\| dismissed\) return null/);
+  // And it stays declined across a reload, not merely until the page is
+  // closed. The decline is read back from storage, and written to it.
+  assert.match(source, /readNudgeDismissal/);
+  assert.match(source, /dismissNudge/);
 });
 
 test("the invitation token travels in the URL fragment", () => {
