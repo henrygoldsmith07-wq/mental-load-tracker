@@ -31,7 +31,7 @@ import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import { useHouseholdMembers } from "@/lib/members";
 import { ClockProvider } from "@/lib/ClockProvider";
 import type { Membership } from "@/lib/types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   forgetParticipantMembership,
   getOrCreateHouseholdAssignment,
@@ -144,6 +144,68 @@ export default function Board({
     },
     [announce, items, reopenItem],
   );
+
+  /**
+   * The other person's changes, which arrive on a poll and are otherwise silent.
+   *
+   * A board is shared, and the whole point of it is the other person. But a
+   * partner's capture used to reach the screen by drawing a row and nothing
+   * else, so a screen-reader user learned that their partner had noticed
+   * something only by going looking for it. The live region answers their own
+   * actions; this answers the household's.
+   *
+   * What counts as news:
+   *
+   *  - A capture by somebody else. `created_by` is a user id, not a name, so
+   *    two partners who happen to share a name are still told apart.
+   *  - A capture of yours that has come back confirmed. The optimistic row
+   *    already announced it, and the server row is the same thing, so it is
+   *    not news twice.
+   *  - The first load is not news. Opening the board to a board that already
+   *    has things on it should not read out a backlog.
+   */
+  const seenBoard = useRef<{ ids: Set<string>; resolved: Set<string> } | null>(null);
+
+  useEffect(() => {
+    if (loading) return;
+    const confirmed = items.filter((item) => !item.pending);
+    const ids = new Set(confirmed.map((item) => item.id));
+    const resolved = new Set(confirmed.filter((item) => item.resolved).map((item) => item.id));
+
+    const previous = seenBoard.current;
+    seenBoard.current = { ids, resolved };
+    // The first board this screen sees is the board as it is, not news.
+    if (previous === null) return;
+
+    const fresh = confirmed.filter(
+      (item) =>
+        !previous.ids.has(item.id) &&
+        !item.retracted_at &&
+        item.created_by !== membership.user_id,
+    );
+    const newlyResolved = confirmed.filter(
+      (item) =>
+        item.resolved &&
+        !previous.resolved.has(item.id) &&
+        item.resolved_by_user_id !== membership.user_id,
+    );
+
+    if (fresh.length > 0) {
+      const who = fresh[0].noticed_by;
+      announce(
+        fresh.length === 1
+          ? `${who} noticed: ${fresh[0].text}`
+          : `${who} noticed ${fresh.length} new things`,
+      );
+    } else if (newlyResolved.length > 0) {
+      const who = newlyResolved[0].resolved_by ?? "Your partner";
+      announce(
+        newlyResolved.length === 1
+          ? `${who} marked as done: ${newlyResolved[0].text}`
+          : `${who} marked ${newlyResolved.length} things as done`,
+      );
+    }
+  }, [announce, items, loading, membership.user_id]);
 
   // Opt-in study mode: assignment is fetched from the household-
   // authoritative local backend (consent flag required), so every partner/device
