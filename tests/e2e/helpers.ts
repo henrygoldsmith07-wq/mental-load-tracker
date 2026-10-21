@@ -39,39 +39,61 @@ export async function isolatedContext(browser: Browser): Promise<BrowserContext>
   return browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": uniqueIp() } });
 }
 
-/** Fill and submit the auth form for a brand-new account. */
-export async function signUp(page: Page, address: string) {
+/**
+ * Fill in the account part of the landing form.
+ *
+ * The first run is one form: an account, a name, a colour and a household
+ * choice. This fills the first two of those and leaves the household to the
+ * caller, because the three household paths end differently.
+ */
+async function fillAccountForm(page: Page, address: string, label: string) {
   await page
     .getByRole("group", { name: "Choose sign in or create account" })
     .getByRole("button", { name: "Create account" })
     .click();
+  await page.getByLabel("Your name").fill(label);
   await page.getByLabel("Email").fill(address);
   await page.getByLabel("Password").fill("correct-horse-battery-staple");
-  await page.getByRole("button", { name: "Create account", exact: true }).last().click();
+}
+
+/**
+ * Create an account, and leave the household for later.
+ *
+ * The person signs up expecting to be invited, but the invitation has not
+ * arrived yet. They must not be given a household of their own: Noticed
+ * supports one household per account, so a household of their own would lock
+ * them out of the one they were invited to.
+ */
+export async function signUp(page: Page, address: string, label = "Waiting") {
+  await fillAccountForm(page, address, label);
+  await page.getByRole("radio", { name: /Join a household you were invited to/ }).check();
+  await page.getByTestId("auth-submit").click();
   await expect(page.getByLabel("Your name")).toBeVisible();
 }
 
 /**
- * Create a fresh account from a page already holding the right URL.
+ * Create an account and join the household the invitation link points at.
  *
  * Never re-navigates: an invitation arrives as a `#invite=` fragment, and a
  * bare `goto("/")` would discard it, silently turning "Join household" back
  * into "Start".
  */
-export async function createAccount(page: Page, address: string) {
-  await signUp(page, address);
+export async function createAccount(page: Page, address: string, label: string) {
+  await fillAccountForm(page, address, label);
+  await page.getByTestId("auth-submit").click();
+  await expect(page.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
 }
 
 /**
- * Sign up and create a household, waiting on the board itself rather than the
- * URL: the URL changes before the board has anything on it.
+ * Sign up and start a household — the whole first run, in one form and one
+ * submission — waiting on the board itself rather than the URL: the URL
+ * changes before the board has anything on it.
  */
 export async function createOwner(page: Page, label: string) {
   const address = randomEmail(label);
   await page.goto("/");
-  await signUp(page, address);
-  await page.getByLabel("Your name").fill(label);
-  await page.getByRole("button", { name: "Create household" }).click();
+  await fillAccountForm(page, address, label);
+  await page.getByTestId("auth-submit").click();
   await expect(page.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
   return address;
 }

@@ -28,10 +28,7 @@ test("two partners coordinate one household while another stays blind to it", as
   const contextB = await isolatedContext(browser);
   const pageB = await contextB.newPage();
   await pageB.goto(inviteLink);
-  await createAccount(pageB, `partner-b-${suffix}@example.com`);
-  await pageB.getByLabel("Your name").fill("Partner B");
-  await pageB.getByRole("button", { name: "Join household" }).click();
-  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+  await createAccount(pageB, `partner-b-${suffix}@example.com`, "Partner B");
 
   await capture(pageA, captureText);
   await expect(pageB.getByText(captureText, { exact: true })).toBeVisible({ timeout: 25_000 });
@@ -106,10 +103,7 @@ test("same-name partners still count as different people", async ({ browser }) =
   const contextB = await isolatedContext(browser);
   const pageB = await contextB.newPage();
   await pageB.goto(inviteLink);
-  await createAccount(pageB, `same-name-partner-${suffix}@example.com`);
-  await pageB.getByLabel("Your name").fill("Alex");
-  await pageB.getByRole("button", { name: "Join household" }).click();
-  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+  await createAccount(pageB, `same-name-partner-${suffix}@example.com`, "Alex");
 
   await capture(pageA, captureText);
   await expect(pageB.getByText(captureText, { exact: true })).toBeVisible({ timeout: 25_000 });
@@ -144,9 +138,15 @@ test("a new household starts with an empty board that teaches the product", asyn
 test("invitation links refuse invalid tokens instead of joining anything", async ({ page }) => {
   const suffix = testSuffix();
   await page.goto("/");
+  // Sign up expecting to be invited, before the invitation has arrived.
   await signUp(page, `invited-${suffix}@example.com`);
-  await expect(page.getByLabel("Your name")).toBeVisible();
-  await page.getByRole("button", { name: "Join with invite" }).click();
+  // The account exists, so the household setup form is waiting. It must be
+  // waiting on "join": Noticed supports one household per account, so a
+  // household of their own would lock them out of the one they were invited
+  // to — a one-way door must not open the wrong way round.
+  await expect(
+    page.getByRole("button", { name: "Join with invite" }),
+  ).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Invitation link or token").fill("f".repeat(64));
   await page.getByLabel("Your name").fill("Ghost");
   await page.getByRole("button", { name: "Join household" }).click();
@@ -167,10 +167,7 @@ test("a thing can be taken on by one person and put back down, and never by the 
   const contextB = await isolatedContext(browser);
   const pageB = await contextB.newPage();
   await pageB.goto(inviteLink);
-  await createAccount(pageB, `carrier-b-${suffix}@example.com`);
-  await pageB.getByLabel("Your name").fill("Partner");
-  await pageB.getByRole("button", { name: "Join household" }).click();
-  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+  await createAccount(pageB, `carrier-b-${suffix}@example.com`, "Partner");
 
   await capture(pageA, text);
 
@@ -223,10 +220,7 @@ test("a responsibility stays with whoever claimed it, and the partner cannot tak
   const contextB = await isolatedContext(browser);
   const pageB = await contextB.newPage();
   await pageB.goto(inviteLink);
-  await createAccount(pageB, `resp-b-${suffix}@example.com`);
-  await pageB.getByLabel("Your name").fill("Partner");
-  await pageB.getByRole("button", { name: "Join household" }).click();
-  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+  await createAccount(pageB, `resp-b-${suffix}@example.com`, "Partner");
 
   // Declared over the API on purpose. This test is about who may hold a
   // standing responsibility, and that question is settled by the endpoint, not
@@ -358,10 +352,7 @@ test("a capture can be withdrawn, restored, and is never offered on someone else
   const contextB = await isolatedContext(browser);
   const pageB = await contextB.newPage();
   await pageB.goto(inviteLink);
-  await createAccount(pageB, `mistake-b-${suffix}@example.com`);
-  await pageB.getByLabel("Your name").fill("Partner");
-  await pageB.getByRole("button", { name: "Join household" }).click();
-  await expect(pageB.getByLabel("Add what you noticed this week")).toBeVisible({ timeout: 20_000 });
+  await createAccount(pageB, `mistake-b-${suffix}@example.com`, "Partner");
 
   await capture(pageA, text);
 
