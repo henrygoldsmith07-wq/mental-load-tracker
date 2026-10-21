@@ -14,6 +14,7 @@ import HouseholdNamePanel from "@/components/HouseholdNamePanel";
 import HouseholdSettings from "@/components/HouseholdSettings";
 import InvitePanel from "@/components/InvitePanel";
 import ItemsFeed from "@/components/ItemsFeed";
+import LiveAnnouncer, { type Announcement } from "@/components/LiveAnnouncer";
 import PasswordPanel from "@/components/PasswordPanel";
 import ProfilePanel from "@/components/ProfilePanel";
 import StudyPanel from "@/components/StudyPanel";
@@ -91,6 +92,57 @@ export default function Board({
   const handleReleaseResponsibility = useCallback(
     (label: string) => setResponsibilityCarried(label, false),
     [setResponsibilityCarried],
+  );
+
+  /**
+   * What the board last answered, in words.
+   *
+   * The board answers two questions a screen-reader user cannot see answered:
+   * "did my capture go in?" and "did marking that as done take?". Both used
+   * to be answered only by drawing — a row appeared, a row changed — which is
+   * to say, by nothing at all for anybody who cannot see the screen.
+   */
+  const [announcement, setAnnouncement] = useState<Announcement | null>(null);
+  const announce = useCallback((text: string) => {
+    setAnnouncement((previous) => ({ text, seq: (previous?.seq ?? 0) + 1 }));
+  }, []);
+
+  /** The answer to a capture: what was captured, or how many things. */
+  const handleCaptured = useCallback(
+    (entries: string[]) => {
+      if (entries.length === 0) return;
+      announce(
+        entries.length === 1
+          ? `Captured: ${entries[0]}`
+          : `Captured ${entries.length} things`,
+      );
+    },
+    [announce],
+  );
+
+  /**
+   * The answer to a resolution.
+   *
+   * The text is read before the write, because the row's own text is what
+   * names the thing being talked about, and the announcement is only made
+   * once the server has actually taken the mark.
+   */
+  const handleResolve = useCallback(
+    async (id: string) => {
+      const text = items.find((item) => item.id === id)?.text;
+      if (!(await resolveItem(id))) return;
+      announce(`Marked done: ${text ?? "the capture"}`);
+    },
+    [announce, items, resolveItem],
+  );
+
+  const handleReopen = useCallback(
+    async (id: string) => {
+      const text = items.find((item) => item.id === id)?.text;
+      if (!(await reopenItem(id))) return;
+      announce(`Marked as not done: ${text ?? "the capture"}`);
+    },
+    [announce, items, reopenItem],
   );
 
   // Opt-in study mode: assignment is fetched from the household-
@@ -371,6 +423,10 @@ export default function Board({
   return (
     <ClockProvider>
       <div className="flex w-full max-w-2xl flex-col gap-6">
+      {/* The board's answers, spoken. One region for the whole screen, so a
+          screen-reader user hears what the board did rather than watching it
+          happen. */}
+      <LiveAnnouncer announcement={announcement} />
       <HouseholdBar
         membership={membership}
         onSignOut={onSignOut}
@@ -420,7 +476,7 @@ export default function Board({
         >
           Capture
         </h2>
-        <CaptureBar onCapture={addItem} suggestions={recaptureSuggestions} />
+        <CaptureBar onCapture={addItem} onCaptured={handleCaptured} suggestions={recaptureSuggestions} />
       </section>
 
       <section aria-labelledby="board-noticed" className="flex flex-col gap-4">
@@ -454,8 +510,8 @@ export default function Board({
               // the feed reports matches it then refuses to show.
               expandDone={boardFilterActive}
             hiddenCount={hiddenItemIds.length}
-            onResolve={resolveItem}
-            onReopen={reopenItem}
+            onResolve={handleResolve}
+            onReopen={handleReopen}
             onAttribute={setResolutionScope}
             onCarry={setCarriedBy}
             onRetract={setRetracted}
