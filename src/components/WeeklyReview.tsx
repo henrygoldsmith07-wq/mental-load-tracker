@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useClock } from "@/lib/ClockProvider";
 import Disclosure from "@/components/Disclosure";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
@@ -52,6 +52,25 @@ type Props = {
   insightsAllowed?: boolean;
   onPulsePendingChange?: (pending: boolean) => void;
   onReviewChange?: (revealed: boolean) => void;
+  /**
+   * Say something, in words, on the board's live region.
+   *
+   * The review is the product, and it opens and closes itself: the button
+   * that opens it is replaced by the review, and the button that ends it is
+   * replaced by the entry point again. Both times the focused element is
+   * removed from the page, which is to say the person's place in it is lost.
+   * So the review says what just happened, rather than leaving a screen-reader
+   * user to discover it.
+   */
+  onAnnounce?: (text: string) => void;
+  /**
+   * Put the caret in the capture box.
+   *
+   * The review stands down on a clear board, and its way back in is the same
+   * box everything else on the board uses. Without this the stand-down is a
+   * paragraph with no way to act on it.
+   */
+  onFocusCapture?: () => void;
   /**
    * Standing responsibilities somebody has said are on them.
    *
@@ -191,6 +210,8 @@ export default function WeeklyReview({
   insightsAllowed = true,
   onPulsePendingChange,
   onReviewChange,
+  onAnnounce,
+  onFocusCapture,
   carries,
   onReleaseCarry,
   carryBusyLabels,
@@ -286,6 +307,10 @@ export default function WeeklyReview({
   const weekFinished = progressReady && isWeekFinished(progress, now);
 
   function startReview() {
+    // The button that opens the review is about to be replaced by the review,
+    // so the person's place on the page goes with it. Remember that this was
+    // deliberate, so the effect below can put them somewhere sensible.
+    pendingFocus.current = "open";
     setProgress((current) => {
       try {
         return persistReviewOpened(window.localStorage, new Date(), progressKey);
@@ -297,6 +322,9 @@ export default function WeeklyReview({
   }
 
   function handleFinishReview() {
+    // The same in reverse: finishing collapses the review back to the entry
+    // point, and the button that was pressed goes with it.
+    pendingFocus.current = "finish";
     setProgress((current) => {
       try {
         return persistReviewFinished(window.localStorage, new Date(), progressKey);
@@ -306,6 +334,42 @@ export default function WeeklyReview({
     });
     recordReviewSignal(householdId, "weekly_review_completed");
   }
+
+  /**
+   * Keep the person's place in the review.
+   *
+   * Opening the review replaces the button with the review, and finishing it
+   * replaces the review with the button again. Whichever element had the
+   * focus is removed from the page, and a browser then drops the focus to
+   * the top of the document — so a keyboard user is sent back to the top of
+   * the board, and a screen-reader user is told nothing at all about the
+   * thing they just asked for.
+   *
+   * So the focus is moved deliberately, and what happened is said out loud.
+   *
+   * Only a deliberate act moves it. Reopening a page mid-review must not
+   * yank the focus to the bottom of the board, so the effect is armed by the
+   * click and not by the state.
+   */
+  const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
+  const entryButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<"open" | "finish" | null>(null);
+
+  useEffect(() => {
+    if (pendingFocus.current === "open" && reviewEntered) {
+      pendingFocus.current = null;
+      reviewHeadingRef.current?.focus();
+      onAnnounce?.(
+        `${weekOfLabel(now)}. The last step asks what should change next week.`,
+      );
+    } else if (pendingFocus.current === "finish" && !reviewEntered) {
+      pendingFocus.current = null;
+      entryButtonRef.current?.focus();
+      onAnnounce?.(
+        "Review finished. Nothing was stored about what you decided — you can open it again whenever it is useful.",
+      );
+    }
+  }, [now, onAnnounce, reviewEntered]);
 
   // A quiet week is not the same as a clear board. Hiding the whole review
   // whenever nothing was captured this week also hid every unresolved item
@@ -326,6 +390,22 @@ export default function WeeklyReview({
           come up, and this becomes a short look back — not a score, just what
           the two of you carried.
         </p>
+        {/* The stand-down is a "not yet", not a dead end. The paragraph above
+            asks the reader to capture something, so the way to do that is
+            right here: one control that puts the caret in the capture box.
+            Without it the product's centrepiece ends in a sentence, and the
+            first thing a new household reads on the board is a description of
+            a ritual it cannot yet open. */}
+        {onFocusCapture && (
+          <button
+            type="button"
+            onClick={onFocusCapture}
+            data-testid="review-capture-prompt"
+            className="min-h-11 self-start rounded-md border border-zinc-300 px-4 text-sm font-medium transition hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:hover:bg-zinc-800 dark:focus-visible:outline-zinc-100"
+          >
+            Capture a few things
+          </button>
+        )}
       </section>
     );
   }
@@ -336,7 +416,12 @@ export default function WeeklyReview({
       className="flex w-full flex-col gap-6 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-950"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="weekly-review-title" className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
+        <h2
+          id="weekly-review-title"
+          ref={reviewHeadingRef}
+          tabIndex={-1}
+          className="text-sm font-semibold text-zinc-500 dark:text-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100"
+        >
           Weekly review
         </h2>
         <span className="pill">{weekOfLabel(now)}</span>
@@ -363,6 +448,7 @@ export default function WeeklyReview({
           )}
           <button
             type="button"
+            ref={entryButtonRef}
             onClick={startReview}
             className="min-h-11 self-start rounded-md bg-zinc-900 px-4 text-sm font-semibold text-white transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300 dark:focus-visible:outline-zinc-100"
           >

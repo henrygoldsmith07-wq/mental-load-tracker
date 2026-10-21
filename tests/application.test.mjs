@@ -1359,8 +1359,14 @@ test("the board is ordered capture, noticed, reflection, then secondary panels",
   // Order matters as much as presence: the primary action has to come first,
   // and the shared record before the review layer. This used to be wrong for
   // the first item, with two admin panels sitting above the capture box.
+  //
+  // Matched as JSX tags, for the same reason the disclosure check below is:
+  // the import statements at the top of the file would otherwise satisfy the
+  // check without proving anything. The capture bar used to be found by its
+  // tag followed by its first prop, which made the check fail when the props
+  // were reordered — a formatting change, not a change of order.
   const levels = [
-    ["capture", "CaptureBar onCapture"],
+    ["capture", "<CaptureBar"],
     ["noticed", 'aria-labelledby="board-noticed"'],
     ["reflection", 'aria-labelledby="board-reflection"'],
     ["secondary", "<Disclosure"],
