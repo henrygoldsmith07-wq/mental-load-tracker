@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import type { Item, Membership } from "@/lib/types";
 import { buildUnpicked, describeUnpicked } from "@/lib/unpicked.mjs";
 import { relativeTime } from "@/lib/date";
-import { useClock } from "@/lib/useClock";
+import { useClock } from "@/lib/ClockProvider";
 
 export type Props = {
   items: Item[];

@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { Item } from "@/lib/types";
 import { buildNoticeBalance } from "@/lib/longitudinal.mjs";
-import { useClock } from "@/lib/useClock";
+import { useClock } from "@/lib/ClockProvider";
 import type { NoticeBalance } from "@/lib/longitudinal.mjs";
 
 export type Props = { items: Item[] };

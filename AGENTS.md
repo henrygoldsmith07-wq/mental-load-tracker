@@ -357,9 +357,25 @@ colouring one panel but not another.
   thing captured seconds earlier. Only refuse a row past
   `CLOCK_SKEW_TOLERANCE_MS`, which is real skew.
 - A screen that computes many things about the same history takes **one
-  clock** (`useClock`), so two steps cannot disagree across a week or month
-  boundary — but it must be current, never frozen at mount, for the reason
-  above.
+  clock**, so two steps cannot disagree across a week or month boundary — but
+  it must be current, never frozen at mount, for the reason above.
+  `src/lib/ClockProvider.tsx` owns that clock and `useClock()` reads it. It is
+  a **context**, not a plain hook, on purpose: four panels each calling a
+  `useClock()` hook get four clocks. Read it from the context and every panel
+  on the screen gets the same `Date` object.
+  The clock must genuinely advance. It used to be `useMemo(() => new Date(),
+  [])`, documented as "a new Date per render" — it was not, because `useMemo`
+  with an empty dependency list never invalidates, so the value was frozen at
+  mount for the life of the screen. The visible cost was that a capture made
+  more than five minutes after opening the board was treated as future-dated
+  and dropped from the load panel. `tests/e2e/screen-clock.spec.ts` holds the
+  current behaviour: it puts the browser's clock behind the server's, so a
+  capture looks exactly as it does to a frozen clock, and requires it to be
+  counted.
+- No surface may read the clock for itself. `new Date()` inside a component is
+  a second clock, and the board and the review are on the same screen — the
+  feed's "Today" and the review's "this week" have to agree. `relativeTime`
+  and `openAgePhrase` take the screen's clock for the same reason.
 - `src/lib/recapture.mjs` — one-tap re-capture of a known rhythm. Reads the
   shared engine; invents no wording of its own, and withholds a chip for any
   responsibility already open on the board so it cannot manufacture duplicates.
