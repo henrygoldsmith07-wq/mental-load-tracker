@@ -115,20 +115,30 @@ So: the rule for this codebase is that migrations stay additive, which keeps
 
 Every push runs the same six checks a contributor runs locally: lint,
 type-check, the app suite, the security suite, a production build, and the
-end-to-end suite. `main` is protected by a ruleset that requires those checks
-to pass before a pull request can be merged.
+end-to-end suite. The workflow emits one check, `verify`, which runs all six.
 
 **These checks are not currently running.** GitHub Actions fails every job
-within a couple of seconds with a billing message — *"recent account payments
-have failed or your spending limit needs to be increased"* — which is a
-problem with the account rather than with the code. Nothing in this repository
-can fix it: it needs the account owner to settle the outstanding invoice or
-raise the spending limit in the repository's billing settings.
+within a couple of seconds with a billing message — *"the job was not started
+because recent account payments have failed or your spending limit needs to
+be increased"* — which is a problem with the account rather than with the
+code. The job never starts: it reports a failure with zero steps and no log.
+Nothing in this repository can fix it: it needs the account owner to settle
+the outstanding invoice or raise the spending limit in the repository's
+billing settings.
 
-Until that is done, the required checks on `main` are red for a reason that has
-nothing to do with the code, and no machine can merge a pull request. Work is
-merged locally once the same six checks have been run by hand, and their
-results are recorded in the pull request so the evidence is not lost.
+**What that costs, stated plainly.** `verify` is red on every commit, for a
+reason that has nothing to do with the code. It is not currently gating
+anything, either. The repository's protection settings cannot even be read
+on this plan — `GET /branches/main/protection` answers *"Upgrade to GitHub
+Pro or make this repository public to enable this feature"* — and the two
+most recent pull requests (#21 and #22) were both merged with `verify` red.
+So today the guarantee comes from the contributor's own run, not from the
+platform, and the platform cannot be relied on to catch a regression.
+
+Until the billing is settled, work is merged only after the same six checks
+have been run by hand, and their results are recorded in the pull request so
+the evidence is not lost. A red `verify` on a commit is not a signal about
+that commit, and should not be read as one.
 
 ## Health checks
 
