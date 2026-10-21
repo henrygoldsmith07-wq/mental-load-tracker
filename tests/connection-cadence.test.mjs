@@ -49,6 +49,20 @@ test("the cadence does not stretch when the board goes quiet", () => {
   assert.equal(quieter.delayMs, RESPONSIVE_POLL_MS);
 });
 
+test("the board never waits longer than the product promises to show a partner's change", () => {
+  // The budget is not invented here: the product's own end-to-end suite
+  // waits twenty-five seconds for a partner's capture to appear on the other
+  // page, and that is how long a person waits for the thing they asked for.
+  // The poll interval has to fit inside it, with room for the request
+  // itself, or the board stops keeping up with the other person.
+  const LIVENESS_BUDGET_MS = 25_000;
+  assert.ok(
+    RESPONSIVE_POLL_MS <= LIVENESS_BUDGET_MS,
+    `the board would wait ${RESPONSIVE_POLL_MS}ms for a partner's capture, ` +
+      `but the product promises ${LIVENESS_BUDGET_MS}ms`,
+  );
+});
+
 test("a failing poll backs off whatever else is true", () => {
   // A server that is already struggling must not be polled hard.
   const plan = nextPollPlan({ ok: false, failureDelayMs: 120_000 });
