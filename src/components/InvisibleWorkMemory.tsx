@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   detectRecurringWork,
+  hasInvisibleWorkToRecall,
   markedDoneByOtherThisWeek,
   reviewStorageKey,
   scoreRecallGuess,
@@ -17,6 +18,16 @@ type Props = {
   userId: string;
   currentName: string;
   items: Item[];
+  /**
+   * The screen's clock.
+   *
+   * The panel used to read its own, which meant the week it asked about, the
+   * week it printed in its pill and the week it stored its answer under could
+   * each be a different one from the review's — and, at a week boundary, from
+   * each other. The review and the panel sit on the same screen, so they take
+   * the same clock.
+   */
+  now: Date;
   onReviewChange?: (revealed: boolean) => void;
 };
 
@@ -144,18 +155,19 @@ export default function InvisibleWorkMemory({
   userId,
   currentName,
   items,
+  now,
   onReviewChange,
 }: Props) {
-  const patterns = useMemo(() => detectRecurringWork(items), [items]);
+  const patterns = useMemo(() => detectRecurringWork(items, now), [items, now]);
   const actual = useMemo(
-    () => markedDoneByOtherThisWeek(items, userId, currentName),
-    [currentName, items, userId],
+    () => markedDoneByOtherThisWeek(items, userId, currentName, now),
+    [currentName, items, now, userId],
   );
   const [guess, setGuess] = useState("");
   const [result, setResult] = useState<RecallResult | null>(null);
   const [hydratedReview, setHydratedReview] = useState(false);
 
-  const storageKey = useMemo(() => reviewStorageKey(householdId, userId), [householdId, userId]);
+  const storageKey = useMemo(() => reviewStorageKey(householdId, userId, now), [householdId, now, userId]);
 
   useEffect(() => {
     let stored: StoredReview | null = null;
@@ -194,7 +206,7 @@ export default function InvisibleWorkMemory({
     onReviewChange?.(true);
   }
 
-  if (actual.length === 0 && patterns.length === 0) {
+  if (!hasInvisibleWorkToRecall(items, userId, currentName, now)) {
     return null;
   }
 
@@ -224,7 +236,7 @@ export default function InvisibleWorkMemory({
             </h2>
           </div>
         </div>
-        <span className="pill">Week of {weekLabel()}</span>
+        <span className="pill">Week of {weekLabel(now)}</span>
       </div>
 
       {actual.length > 0 ? (

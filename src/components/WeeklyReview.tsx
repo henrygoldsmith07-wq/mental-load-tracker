@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useClock } from "@/lib/ClockProvider";
 import Disclosure from "@/components/Disclosure";
 import InvisibleWorkMemory from "@/components/InvisibleWorkMemory";
+import { hasInvisibleWorkToRecall } from "@/lib/memory";
 import LoadKinds from "@/components/LoadKinds";
 import MonthlyPatterns from "@/components/MonthlyPatterns";
 import ReviewPulse, { type AwarenessQuiz } from "@/components/ReviewPulse";
@@ -528,8 +529,23 @@ export default function WeeklyReview({
             userId={userId}
             currentName={currentName}
             items={items}
+            now={now}
             onReviewChange={onReviewChange}
           />
+          {/* A step that renders its heading over nothing at all is a hole in
+              the narrative. Every other step says something when the evidence
+              is thin — "Nothing is open right now", "Nothing has needed
+              remembering twice yet" — and this one used to be the exception:
+              the memory panel decides for itself whether it has anything to
+              ask, so the step could end in silence. The sentence says what the
+              record can and cannot see, and never claims that nothing was
+              missed — only that nothing looks missed. */}
+          {!invisible.hasAnything &&
+            !hasInvisibleWorkToRecall(items, userId, currentName, now) && (
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                Nothing looks like it went unnoticed yet.
+              </p>
+            )}
         </div>
       )}
 
