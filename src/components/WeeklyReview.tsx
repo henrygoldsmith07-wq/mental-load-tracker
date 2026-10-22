@@ -170,7 +170,11 @@ function resolveMembers(
 function StepHeading({ number, children }: { number: number; children: React.ReactNode }) {
   return (
     <h3 className="text-sm font-semibold text-zinc-600 dark:text-zinc-300">
-      <span className="mr-2 text-xs font-normal text-zinc-400 dark:text-zinc-500">{number}</span>
+      {/* The number and the question used to touch in the DOM, so the
+          heading's text began "1What happened" — copy it and the two words
+          arrive welded together, and any text match for the question has to
+          account for it. A space between them costs nothing and fixes both. */}
+      <span className="mr-2 text-xs font-normal text-zinc-400 dark:text-zinc-500">{number}</span>{" "}
       {children}
     </h3>
   );
@@ -605,6 +609,20 @@ export default function WeeklyReview({
         )}
       </div>
 
+      {/* The optional check-in. It asks the household to rate the week, and it
+          asks it in the middle of a review whose whole point is to end on a
+          decision — so it used to sit between the closing question and the
+          button that closes the week, which put a rating scale between the
+          ritual's last word and its finish. It sits here instead: after the
+          conversation prompt, which is the part of the week it is about, and
+          before the question the review ends on. */}
+      <ReviewPulse
+        quiz={quiz}
+        onPendingChange={handlePulsePendingChange}
+        householdId={householdId}
+        userId={userId}
+      />
+
       {/* The closing step. Everything above this point is descriptive; this is
           the only part of the review that asks for a decision, which is what
           turns a report card into a ritual. It sits after the conversation
@@ -660,13 +678,6 @@ export default function WeeklyReview({
           </ul>
         ) : null}
       </div>
-
-      <ReviewPulse
-        quiz={quiz}
-        onPendingChange={handlePulsePendingChange}
-        householdId={householdId}
-        userId={userId}
-      />
 
       {/* Longer-term patterns are deliberately not part of the weekly
           narrative: they need weeks of history and most weeks nobody needs

@@ -1407,3 +1407,35 @@ test("the board is ordered capture, noticed, reflection, then secondary panels",
   // Touch target: the whole row is the control, not just the arrow.
   assert.match(disclosure, /min-h-11/);
 });
+
+test("the review ends on its closing question, and no step is a heading over nothing", async () => {
+  const [review, panel, memory] = await Promise.all([
+    source("src/components/WeeklyReview.tsx"),
+    source("src/components/InvisibleWorkMemory.tsx"),
+    source("src/lib/memory.ts"),
+  ]);
+
+  // The optional check-in is a survey of the week. It used to sit between the
+  // closing question and the button that ends the review, which put a rating
+  // scale between the ritual's last word and its finish. The review ends on
+  // the only part of it that asks for a decision.
+  const checkIn = review.indexOf("<ReviewPulse");
+  const closing = review.indexOf('data-testid="next-week-change"');
+  assert.ok(checkIn >= 0, "the optional check-in must be present");
+  assert.ok(closing >= 0, "the closing step must be present");
+  assert.ok(
+    checkIn < closing,
+    "the check-in must come before the closing question, not after it",
+  );
+
+  // No step is a heading over nothing. Every step says something when the
+  // evidence is thin; the third one used to be the exception, because the
+  // memory panel decides for itself whether it has anything to ask.
+  assert.match(review, /Nothing looks like it went unnoticed yet\./);
+
+  // One answer, two readers: the panel and the step cannot disagree about
+  // whether there is anything to recall, because they ask the same question.
+  assert.match(review, /hasInvisibleWorkToRecall/);
+  assert.match(panel, /hasInvisibleWorkToRecall/);
+  assert.match(memory, /export function hasInvisibleWorkToRecall/);
+});
