@@ -125,6 +125,30 @@ export function markedDoneByOtherThisWeek(
     });
 }
 
+/**
+ * Whether the invisible-work memory has anything to ask about at all.
+ *
+ * The memory panel asks one of two questions — what your partner got done this
+ * week, and which rhythms keep coming back — and it has nothing to ask when
+ * neither has an answer.
+ *
+ * That used to be decided inside the panel, which meant nobody else could ask.
+ * The review's third step therefore had a heading and nothing under it: every
+ * other step says something when the evidence is thin, and this one said
+ * nothing at all. So the answer lives here, once, and both the panel and the
+ * step read it. Two callers deciding it separately is how a step claims there
+ * is nothing to show while a panel sits underneath it.
+ */
+export function hasInvisibleWorkToRecall(
+  items: Item[],
+  currentUserId: string,
+  currentName: string,
+  now = new Date(),
+): boolean {
+  if (markedDoneByOtherThisWeek(items, currentUserId, currentName, now).length > 0) return true;
+  return detectRecurringWork(items, now).length > 0;
+}
+
 export function reviewStorageKey(householdId: string, userId: string, now = new Date()): string {
   return `noticed:weekly-memory:${householdId}:${userId}:${weekKeyOf(now)}`;
 }

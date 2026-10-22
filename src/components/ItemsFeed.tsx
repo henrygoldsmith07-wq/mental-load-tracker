@@ -448,9 +448,13 @@ export default function ItemsFeed({
         {filterBar}
         {/* Two genuinely different situations that look identical from inside
             this component: nothing has ever been captured, versus nothing
-            matches what was just searched for. The second must not tell the
-            household its board is empty — it isn't — so it says what happened
-            and offers the way back. */}
+            matches what the search or the filter asked for. The second must
+            not tell the household its board is empty — it isn't — so it says
+            what happened and offers the way back. The way back is named for
+            what it does, because the cause is often not a search: filtering
+            by "someone on it" and finding nobody leaves an empty board with
+            no search in it, and telling that person to "clear the search"
+            describes something they never did. */}
         {filterActive ? (
           <p className="w-full rounded-xl border border-dashed border-zinc-300 p-8 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
             Nothing on the board matches that.
@@ -462,7 +466,7 @@ export default function ItemsFeed({
                   onClick={onClearFilter}
                   className="font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-200"
                 >
-                  Clear the search
+                  Show everything
                 </button>
                 .
               </>

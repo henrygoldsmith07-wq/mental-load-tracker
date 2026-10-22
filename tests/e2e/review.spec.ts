@@ -58,3 +58,39 @@ test("finishing the review puts the reader back where they can start again", asy
     timeout: 20_000,
   });
 });
+
+test("the third step says something even when the record is thin", async ({ page }) => {
+  await createOwner(page, "Reader");
+  await capture(page, `Bins need going out ${testSuffix()}`);
+
+  await page.getByRole("button", { name: "Review this week" }).click();
+
+  // Every other step says something when the evidence is thin. This one used
+  // to render its heading over nothing at all, because the panel underneath it
+  // decides for itself whether it has anything to ask.
+  await expect(page.getByText("Nothing looks like it went unnoticed yet.")).toBeVisible();
+});
+
+test("the review ends on its closing question, not on a rating scale", async ({ page }) => {
+  await createOwner(page, "Reader");
+  await capture(page, `Bins need going out ${testSuffix()}`);
+
+  await page.getByRole("button", { name: "Review this week" }).click();
+
+  const review = page.getByRole("region", { name: "Weekly review" });
+  const headings = await review.getByRole("heading", { level: 3 }).allTextContents();
+  const checkIn = headings.findIndex((heading) => /Optional check-in/.test(heading));
+  const closing = headings.findIndex((heading) => /What should we change next week/.test(heading));
+
+  // The optional check-in is a survey of the week. It belongs with the rest
+  // of the reading, not between the one question the review asks and the
+  // button that closes it.
+  expect(checkIn).toBeGreaterThanOrEqual(0);
+  expect(closing).toBeGreaterThan(checkIn);
+
+  // And the step's own heading reads as a step and a question, not as one
+  // welded-together word.
+  await expect(
+    review.getByRole("heading", { level: 3, name: /What should we change next week/ }),
+  ).toHaveText("7 What should we change next week?");
+});
