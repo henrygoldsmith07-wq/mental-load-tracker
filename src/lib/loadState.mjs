@@ -240,16 +240,30 @@ export function describeUnresolvedLoad(load) {
   const carriedNoun = load.carriedCount === 1 ? "thing" : "things";
 
   if (load.unheldCount === 0) {
+    // "All of them" is about several things. With one open thing this read
+    // "1 thing is still open. All of them have someone on them right now." —
+    // a plural pronoun for a single thing, in the sentence that opens step 2
+    // of the review.
     const all =
-      load.staleCount > 0
-        ? ` All of them have someone on them, ${load.staleCount} of them for a while now.`
-        : " All of them have someone on them right now.";
+      open === 1
+        ? load.staleCount > 0
+          ? " It has someone on it, and has for a while now."
+          : " It has someone on it right now."
+        : load.staleCount > 0
+          ? ` All of them have someone on them, ${load.staleCount} of them for a while now.`
+          : " All of them have someone on them right now.";
     return `${open} ${openNoun} ${open === 1 ? "is" : "are"} still open.${all}`;
   }
 
+  // "None of them" is about several things. With one open thing the sentence
+  // read "1 thing is still open. None of them has anyone on it yet." — a
+  // plural pronoun for a single thing, on the sentence that opens step 2 of
+  // the review, which is the one the household reads first.
   const uncovered =
     load.carriedCount === 0
-      ? `None of them has anyone on it yet`
+      ? open === 1
+        ? `Nobody has said they are on it yet`
+        : `None of them has anyone on it yet`
       : `${load.unheldCount} of them ${load.unheldCount === 1 ? "has" : "have"} nobody on ${load.unheldCount === 1 ? "it" : "them"} yet, while ${load.carriedCount} ${carriedNoun} ${load.carriedCount === 1 ? "does" : "do"}`;
 
   const stale =
