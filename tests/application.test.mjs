@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -1438,4 +1438,49 @@ test("the review ends on its closing question, and no step is a heading over not
   assert.match(review, /hasInvisibleWorkToRecall/);
   assert.match(panel, /hasInvisibleWorkToRecall/);
   assert.match(memory, /export function hasInvisibleWorkToRecall/);
+});
+
+/**
+ * A margin is not a space.
+ *
+ * Several rows draw a suffix beside their text — "· open since March",
+ * "· leaves no trace", "saving…" — and separate the two with a Tailwind
+ * margin. A margin exists only in CSS, so the accessible text and the copied
+ * text had the two welded together: "Admin· leaves no trace",
+ * "Bins go out on Tuesdaysaving…", "1What happened".
+ *
+ * The same defect appeared in six places, so it gets one guard rather than six
+ * assertions: any span whose only separation from what precedes it is an
+ * `ml-` margin must be preceded by an explicit text space.
+ */
+test("no row separates a suffix from its text with a margin alone", async () => {
+  const components = await readdir(path.join(appRoot, "src/components"));
+
+  const offenders = [];
+  let inspected = 0;
+
+  for (const file of components.filter((name) => name.endsWith(".tsx"))) {
+    const raw = await source(`src/components/${file}`);
+    // JSX comments may sit between the space and the span; they are not text.
+    const text = raw.replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
+
+    for (const match of text.matchAll(/<span\s+className="ml-[0-9]/g)) {
+      const before = text.slice(Math.max(0, match.index - 80), match.index);
+      // Only spans that follow something. A span that opens a block has no
+      // preceding text to weld to.
+      if (!/[}>]\s*$/.test(before)) continue;
+      inspected += 1;
+      if (!/\{" "\}/.test(before)) {
+        offenders.push(`${file}:${text.slice(0, match.index).split("\n").length}`);
+      }
+    }
+  }
+
+  // A guard that inspects nothing passes for the wrong reason.
+  assert.ok(inspected >= 6, `expected to inspect the spaced spans, saw ${inspected}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `these spans are separated by a margin and not by a space: ${offenders.join(", ")}`,
+  );
 });

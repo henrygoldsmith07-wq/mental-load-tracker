@@ -136,6 +136,9 @@ export default function MonthlyPatterns({ items, review }: Props) {
             {upcoming.map((entry) => (
               <li key={entry.text} className="text-sm">
                 {entry.text}
+                {/* A margin is not a space: this read and copied as
+                    "Bins go out tonight· next week". */}
+                {" "}
                 <span className="ml-2 whitespace-nowrap text-xs text-zinc-500 dark:text-zinc-400">
                   &middot; {entry.label}
                 </span>
@@ -162,6 +165,7 @@ export default function MonthlyPatterns({ items, review }: Props) {
                 >
                   {entry.text}
                 </span>
+                {" "}
                 <span className="ml-2 whitespace-nowrap text-xs text-zinc-500 dark:text-zinc-400">
                   &times;{entry.occurrences}
                   {typeof entry.weeksBack === "number" &&

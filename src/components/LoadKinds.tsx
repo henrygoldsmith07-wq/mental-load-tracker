@@ -74,8 +74,16 @@ export default function LoadKinds({ items }: Props) {
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-sm">
               <span className="font-medium">
                 {kind.label}
+                {/* The margin spaces this on screen and nothing spaced it in
+                    the text, so the row read and copied as "Admin· leaves no
+                    trace". A margin is not a space. */}
                 {kind.invisible ? (
-                  <span className="ml-1.5 text-xs font-normal text-zinc-500">· leaves no trace</span>
+                  <>
+                    {" "}
+                    <span className="ml-1.5 text-xs font-normal text-zinc-500">
+                      · leaves no trace
+                    </span>
+                  </>
                 ) : null}
               </span>
               <span className="text-xs tabular-nums text-zinc-500">
