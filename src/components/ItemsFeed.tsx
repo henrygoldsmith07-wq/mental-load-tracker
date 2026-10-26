@@ -311,15 +311,24 @@ function ItemRow({
           }`}
         >
           {item.text}
+          {/* The margin spaces these on screen; nothing spaced them in the
+              text, so a row read and copied as "Bins go out on
+              Tuesdaysaving…". The space is for the text. */}
           {pending && (
-            <span className="ml-2 align-middle text-xs font-medium text-amber-700 dark:text-amber-400">
-              saving…
-            </span>
+            <>
+              {" "}
+              <span className="ml-2 align-middle text-xs font-medium text-amber-700 dark:text-amber-400">
+                saving…
+              </span>
+            </>
           )}
           {retracted && (
-            <span className="ml-2 align-middle text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              withdrawn
-            </span>
+            <>
+              {" "}
+              <span className="ml-2 align-middle text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                withdrawn
+              </span>
+            </>
           )}
         </p>
         <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
@@ -331,14 +340,16 @@ function ItemRow({
           {item.noticed_by === currentName ? "You" : item.noticed_by} noticed · {whoText}
           {relativeTime(item.created_at, now)}
           {ageSuffix && (
-            <span className="text-zinc-400 dark:text-zinc-500">
-              · open {ageSuffix}
-            </span>
+            <>
+              {" "}
+              <span className="text-zinc-400 dark:text-zinc-500">· open {ageSuffix}</span>
+            </>
           )}
           {saving && (
-            <span className="font-medium text-zinc-700 dark:text-zinc-300">
-              · saving…
-            </span>
+            <>
+              {" "}
+              <span className="font-medium text-zinc-700 dark:text-zinc-300">· saving…</span>
+            </>
           )}
         </p>
         {resolved && onAttribute && (

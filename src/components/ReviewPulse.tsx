@@ -243,7 +243,8 @@ export default function ReviewPulse({
             </button>
             {!bothAnswered && (
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Answer both questions to save this week.
+                Answer both to record this check-in. The week is finished by
+                the button at the end of the review, not by this.
               </p>
             )}
             <p className="text-xs text-zinc-500 dark:text-zinc-400">

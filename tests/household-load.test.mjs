@@ -275,7 +275,40 @@ test("unresolved load reports what is uncovered without ranking people", () => {
 test("a fully covered board is described without inventing a problem", () => {
   const load = unresolvedLoad([item({ carried_by_user_id: "u-alex" })], NOW);
   assert.equal(load.unheldCount, 0);
-  assert.match(describeUnresolvedLoad(load), /^1 thing is still open\. All of them have someone on them right now\.$/);
+  // One thing, one pronoun. This used to read "1 thing is still open. All of
+  // them have someone on them right now." — the sentence that opens step 2 of
+  // the review, talking about one thing as though it were several.
+  assert.match(describeUnresolvedLoad(load), /^1 thing is still open\. It has someone on it right now\.$/);
+});
+
+test("the load sentence agrees with itself about how many things there are", () => {
+  // The singular case has to be right in all three branches, because step 2 of
+  // the review prints whichever one the household's board happens to produce.
+  const one = (over) => unresolvedLoad([item(over)], NOW);
+
+  const unheld = describeUnresolvedLoad(one({ created_at: daysAgo(1) }));
+  assert.equal(unheld, "1 thing is still open. Nobody has said they are on it yet.");
+
+  const covered = describeUnresolvedLoad(one({ carried_by_user_id: "u-alex" }));
+  assert.equal(covered, "1 thing is still open. It has someone on it right now.");
+
+  const staleAndCovered = describeUnresolvedLoad(
+    one({ carried_by_user_id: "u-alex", created_at: daysAgo(20) }),
+  );
+  assert.match(staleAndCovered, /^1 thing is still open\. It has someone on it, and has for a while now\.$/);
+
+  // Nothing may refer to the one thing as several. "They" is not the test —
+  // "nobody has said they are on it" is the product's own singular they.
+  for (const sentence of [unheld, covered, staleAndCovered]) {
+    assert.doesNotMatch(sentence, /\b(them|their|all of them)\b/i, sentence);
+  }
+
+  // ...and the plural branches still read as plurals.
+  const two = unresolvedLoad(
+    [item({ created_at: daysAgo(1) }), item({ created_at: daysAgo(2) })],
+    NOW,
+  );
+  assert.match(describeUnresolvedLoad(two), /^2 things are still open\. None of them has anyone on it yet\.$/);
 });
 
 test("an empty board says nothing rather than saying everything is fine", () => {

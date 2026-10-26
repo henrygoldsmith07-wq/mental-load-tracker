@@ -492,10 +492,18 @@ export default function WeeklyReview({
                 {stillOpen.unheldPreview.map((row) => (
                   <li key={row.id} className="text-sm leading-6 text-zinc-600 dark:text-zinc-400">
                     {row.text}
+                    {/* A margin separates these two on screen and nothing
+                        separates them in the text, so the row read and copied
+                        as "The bins were out on Tuesday· open since this
+                        week". The space is for the text; the margin still does
+                        the drawing. */}
                     {row.agePhrase && (
-                      <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-500">
-                        · open {row.agePhrase}
-                      </span>
+                      <>
+                        {" "}
+                        <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-500">
+                          · open {row.agePhrase}
+                        </span>
+                      </>
                     )}
                   </li>
                 ))}
@@ -564,10 +572,17 @@ export default function WeeklyReview({
             {comingBack.map((rhythm) => (
               <li key={rhythm.id} className="text-sm leading-6 text-zinc-700 dark:text-zinc-300">
                 {rhythm.sentence}
+                {/* Same welding as step 2, and worse here: the suffix begins
+                    with a word, not a bullet, so the row read as one run-on
+                    ("Bins go out tonightand keeps coming back without
+                    sticking"). */}
                 {rhythm.stillOpen > 0 && (
-                  <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                    {rhythm.bounced ? "and keeps coming back without sticking" : "still open"}
-                  </span>
+                  <>
+                    {" "}
+                    <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                      {rhythm.bounced ? "and keeps coming back without sticking" : "still open"}
+                    </span>
+                  </>
                 )}
               </li>
             ))}

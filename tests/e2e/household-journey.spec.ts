@@ -308,9 +308,12 @@ test("the weekly review says what is still open, and offers a swap only when one
   await capture(page, `Chase the school form ${suffix}`);
   await page.getByRole("button", { name: "Review this week" }).click();
 
-  // One open thing, nobody on it: the load is stated plainly, with no ranking.
+  // One open thing, nobody on it: the load is stated plainly, with no ranking,
+  // and in the singular. This read "1 thing is still open. None of them has
+  // anyone on it yet." — a plural pronoun about a single thing, on the
+  // sentence that opens step 2 of the review.
   await expect(page.getByText(/1 thing is still open\./)).toBeVisible({ timeout: 25_000 });
-  await expect(page.getByText(/None of them has anyone on it yet\./)).toBeVisible();
+  await expect(page.getByText(/Nobody has said they are on it yet\./)).toBeVisible();
 
   // A solo household is never prompted to hand work to nobody.
   await expect(
@@ -335,7 +338,10 @@ test("the weekly review says what is still open, and offers a swap only when one
   // which made "Done with this week" decorative.
   await expect(page.getByTestId("review-finished")).toBeVisible({ timeout: 25_000 });
   await page.getByRole("button", { name: "Open it again" }).click();
-  await expect(page.getByText(/All of them have someone on them right now\./)).toBeVisible({
+  // One thing, one pronoun. This read "1 thing is still open. All of them have
+  // someone on them right now." — the covered-board branch had the same plural
+  // pronoun for a single thing that the uncovered branch did.
+  await expect(page.getByText(/It has someone on it right now\./)).toBeVisible({
     timeout: 25_000,
   });
 });
