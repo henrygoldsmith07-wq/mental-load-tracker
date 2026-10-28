@@ -15,7 +15,7 @@ import {
   listMemberships, registerUser, removeMember, revokeInvitation, setItemCarriedBy, setItemResolved, setItemRetracted, transferOwnership,
   verifyPassword,
 } from "../src/lib/server/noticed";
-import { buildHouseholdExport, itemsToCsv } from "../src/lib/server/export";
+import { buildHouseholdExport, csvField, itemsToCsv } from "../src/lib/server/export";
 
 let db: Database;
 beforeEach(() => { db = openDatabase(":memory:"); });
@@ -800,6 +800,46 @@ describe("the household can take its own record away", () => {
     // neutralised with a leading apostrophe. The field needs no quoting: an
     // apostrophe is not a CSV metacharacter.
     expect(rows[2]).toBe("b,'=1+1,Alex,,,,,,,,");
+  });
+
+  describe("csvField", () => {
+    // The module's own contract, asserted field-by-field: a household capture
+    // is free text written by two people in a hurry, so every shape a
+    // spreadsheet might execute or mis-parse has to be survivable on its own,
+    // not only in the combination the itemsToCsv test above exercises.
+    it("neutralises every formula-triggering lead, not just =", () => {
+      expect(csvField("=1+1")).toBe("'=1+1");
+      expect(csvField("+1+1")).toBe("'+1+1");
+      expect(csvField("-1+1")).toBe("'-1+1");
+      expect(csvField("@SUM(A1)")).toBe("'@SUM(A1)");
+      // The other two leads the same regex guards: a tab can begin a
+      // formula-paste and a CR can forge a row boundary. A CR also makes the
+      // field need quoting, so it comes back wrapped.
+      expect(csvField("\tSUM(A1)")).toBe("'\tSUM(A1)");
+      expect(csvField("\rSUM(A1)")).toBe('"\'\rSUM(A1)"');
+    });
+
+    it("leaves ordinary text and numbers alone", () => {
+      expect(csvField("Bins rota")).toBe("Bins rota");
+      expect(csvField("it's fine")).toBe("it's fine");
+      expect(csvField("-5 degrees outside")).toBe("'-5 degrees outside");
+      expect(csvField(42)).toBe("42");
+      expect(csvField(true)).toBe("true");
+    });
+
+    it("quotes fields that would otherwise break the row", () => {
+      expect(csvField("a,comma")).toBe('"a,comma"');
+      expect(csvField('a "quote"')).toBe('"a ""quote"""');
+      expect(csvField("line\nbreak")).toBe('"line\nbreak"');
+      // Quote-needing and formula-leading combine: guard first, then quote.
+      expect(csvField('=a,"b"')).toBe('"\'=a,""b"""');
+    });
+
+    it("renders absence as an empty cell, never the string 'null'", () => {
+      expect(csvField(null)).toBe("");
+      expect(csvField(undefined)).toBe("");
+      expect(csvField("")).toBe("");
+    });
   });
 
   it("puts a withdrawn capture's withdrawal in the CSV too", () => {
