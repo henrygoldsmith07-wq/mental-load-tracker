@@ -794,6 +794,27 @@ describe("privacy-safe API diagnostics", () => {
       .toBe("item-resolved");
   });
 
+  it("labels every live route the router actually serves", () => {
+    // Every route in the dispatch table gets a bounded label. A new endpoint
+    // added without a label here falls back to "unknown", which is where the
+    // attribution, responsibilities, export, password, account and recovery
+    // routes used to disappear — making a spike in any one of them
+    // indistinguishable from noise.
+    expect(apiRouteLabel(["items", "item-secret", "attribution"], "PATCH")).toBe("item-attribution");
+    expect(apiRouteLabel(["items", "item-secret", "attribution"], "DELETE")).toBe("item-attribution");
+    expect(apiRouteLabel(["items", "item-secret", "carrying"], "PATCH")).toBe("item-carrying");
+    expect(apiRouteLabel(["items", "item-secret", "retracted"], "PATCH")).toBe("item-retracted");
+    expect(apiRouteLabel(["households", "h-secret", "responsibilities"], "GET"))
+      .toBe("household-responsibilities");
+    expect(apiRouteLabel(["households", "h-secret", "responsibilities", "bins", "carrying"], "PATCH"))
+      .toBe("household-responsibility-carry");
+    expect(apiRouteLabel(["households", "h-secret", "export"], "GET")).toBe("household-export");
+    expect(apiRouteLabel(["auth", "password"], "POST")).toBe("auth-password");
+    expect(apiRouteLabel(["auth", "account"], "DELETE")).toBe("auth-account");
+    expect(apiRouteLabel(["auth", "recovery"], "POST")).toBe("auth-recovery");
+    expect(apiRouteLabel(["auth", "recovery-status"], "GET")).toBe("auth-recovery-status");
+  });
+
   it("formats diagnostics without accepting request payload or dynamic route ids", () => {
     const event = formatApiDiagnostic({
       requestId: "request-123",
