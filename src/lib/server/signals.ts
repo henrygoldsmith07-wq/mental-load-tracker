@@ -115,6 +115,17 @@ export { weekKeyOf } from "../rhythm.mjs";
  * meaningless outside its household. Its one purpose is letting "did both
  * people use it?" be answered from evidence. A user who is not a member has
  * no seat and no signal is recorded.
+ *
+ * The owner comes first BY ROLE, not merely by join time. `created_at` has
+ * millisecond resolution, and an owner who creates a household and shares the
+ * invitation link within that same millisecond — the ordinary case for a
+ * couple setting the product up together on one sofa, and the ordinary case
+ * for an integration test — leaves both memberships with one timestamp, at
+ * which point a bare time ordering fell through to a comparison of two raw
+ * UUIDs and the partner could become seat 0. Every engagement metric that
+ * reads a seat (first partner capture, both-member activation) would then
+ * read the household backwards. The role is stored, deterministic, and the
+ * same ordering `listHouseholdMembers` already uses.
  */
 export function memberSeatFor(
   db: Database,
@@ -125,7 +136,8 @@ export function memberSeatFor(
   try {
     const rows = db
       .prepare(
-        "SELECT user_id FROM household_memberships WHERE household_id = ? ORDER BY created_at, user_id",
+        `SELECT user_id FROM household_memberships WHERE household_id = ?
+         ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, created_at, user_id`,
       )
       .all(householdId) as Array<{ user_id: string }>;
     const index = rows.findIndex((row) => row.user_id === userId);

@@ -522,6 +522,53 @@ describe("responsibility carries are self-declared and cannot be assigned", () =
     expect(signals[0].member_seat).toBe(0);
   });
 
+  it("keeps the owner as seat 0 when both memberships share a millisecond", async () => {
+    // Reproduce the tie the old ordering lost: both memberships stamped with
+    // one timestamp, so `created_at` cannot say who arrived first and the raw
+    // id comparison decided. The seat flipped only when the partner's UUID
+    // happened to sort first, so build households until that case is actually
+    // in front of us — the coin the bug itself flipped.
+    const stamp = new Date("2026-01-01T00:00:00.000Z").toISOString();
+    let owner: Awaited<ReturnType<typeof user>> | null = null;
+    let partner: Awaited<ReturnType<typeof user>> | null = null;
+    let household: ReturnType<typeof createHousehold> | null = null;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const candidateOwner = await user(`seat-tie-owner-${attempt}-${Math.random()}@example.com`);
+      const candidatePartner = await user(`seat-tie-partner-${attempt}-${Math.random()}@example.com`);
+      if (candidatePartner.id < candidateOwner.id) {
+        owner = candidateOwner;
+        partner = candidatePartner;
+        break;
+      }
+    }
+    expect(owner).toBeTruthy();
+    expect(partner).toBeTruthy();
+    household = createHousehold(db, owner!.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner!.id, household.householdId);
+    acceptInvitation(db, partner!.id, invite.token, "Partner", "#ec4899");
+
+    db.prepare("UPDATE household_memberships SET created_at = ? WHERE household_id = ?")
+      .run(stamp, household.householdId);
+
+    const ownerItem = createItem(db, owner!.id, household.householdId, "Bins", "n-seat-tie");
+    setItemCarriedBy(db, owner!.id, ownerItem.id, true);
+
+    // The creator is seat 0 by role, not by whose UUID sorts first. Under the
+    // old created_at-only ordering this read 1 about half the time it ran.
+    const signal = db.prepare("SELECT member_seat FROM product_signals WHERE name = 'item_carried'")
+      .get() as { member_seat: number };
+    expect(signal.member_seat).toBe(0);
+
+    // And the partner's own action is seat 1, symmetrically.
+    const partnerItem = createItem(db, partner!.id, household.householdId, "Recycling", "n-seat-tie-2");
+    setItemCarriedBy(db, partner!.id, partnerItem.id, true);
+    const signals = db.prepare(
+      "SELECT member_seat FROM product_signals WHERE name = 'item_carried' ORDER BY created_at",
+    ).all() as Array<{ member_seat: number }>;
+    expect(signals).toHaveLength(2);
+    expect(signals[1].member_seat).toBe(1);
+  });
+
   it("deletes carries when the household is deleted", async () => {
     const { owner, household } = await couple("cascade");
     setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
