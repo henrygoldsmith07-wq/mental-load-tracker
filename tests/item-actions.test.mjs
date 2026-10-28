@@ -37,3 +37,11 @@ test("a confirmed resolution updates immediately and failures remain visible", a
   assert.match(board, /That change was not confirmed/);
   assert.match(board, /mutatingItemIds=\{mutatingItemIds\}/);
 });
+
+test("responsibility carry failures are surfaced on the board", async () => {
+  const board = await source("src/components/Board.tsx");
+
+  assert.match(board, /actionError: responsibilityActionError/);
+  assert.match(board, /\{responsibilityActionError && \(/);
+  assert.match(board, /That responsibility change was not saved/);
+});
