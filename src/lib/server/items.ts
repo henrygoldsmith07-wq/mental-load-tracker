@@ -16,7 +16,15 @@ import { isResolutionScope } from "../attribution.mjs";
  *
  * `resolution_scope` is optional and relative to whoever marked the item done.
  * It is never an owner, an assignee or a deadline — see src/lib/attribution.mjs.
+ *
+ * The scope's four values are a closed set: the database CHECK (migration 003)
+ * admits only them, and the service layer refuses anything else through
+ * `isResolutionScope`, so a row read back states the union rather than a bare
+ * string.
  */
+
+/** Who actually did the work, or null meaning "not said". */
+export type ResolutionScope = "me" | "partner" | "together" | "unsure";
 
 type ItemRow = {
   id: string;
@@ -31,7 +39,7 @@ type ItemRow = {
   resolved_by: string | null;
   resolved_by_user_id: string | null;
   resolved_at: string | null;
-  resolution_scope: string | null;
+  resolution_scope: ResolutionScope | null;
   carried_by_user_id: string | null;
   carried_at: string | null;
   retracted_at: string | null;
