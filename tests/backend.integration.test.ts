@@ -16,6 +16,16 @@ import {
   verifyPassword,
 } from "../src/lib/server/noticed";
 import { buildHouseholdExport, csvField, itemsToCsv } from "../src/lib/server/export";
+import {
+  DISPLAY_NAME_MAX,
+  EMAIL_MAX,
+  ITEM_TEXT_MAX,
+  NONCE_MAX,
+  optionalNonce,
+  requireEmail,
+  requireIdentity,
+  requireItemText,
+} from "../src/lib/server/validation";
 
 let db: Database;
 beforeEach(() => { db = openDatabase(":memory:"); });
@@ -27,6 +37,28 @@ afterEach(() => {
 async function user(email: string) {
   return registerUser(db, email, "correct-horse-battery-staple");
 }
+
+describe("shared input validation", () => {
+  it("normalizes valid values and rejects malformed or oversized input", () => {
+    expect(requireEmail("  PERSON@example.com ")).toBe("person@example.com");
+    expect(requireItemText("  Book the dentist  ")).toBe("Book the dentist");
+    expect(requireIdentity("  Alex  ", "#6366f1")).toEqual({
+      displayName: "Alex",
+      color: "#6366f1",
+    });
+    expect(optionalNonce("")).toBe("");
+    expect(optionalNonce(undefined)).toBeNull();
+
+    expect(() => requireEmail("not-an-email")).toThrowError(BackendError);
+    expect(() => requireEmail(`a${"x".repeat(EMAIL_MAX)}@example.com`)).toThrowError(BackendError);
+    expect(() => requireItemText(" ")).toThrowError(BackendError);
+    expect(() => requireItemText("x".repeat(ITEM_TEXT_MAX + 1))).toThrowError(BackendError);
+    expect(() => requireIdentity("x".repeat(DISPLAY_NAME_MAX + 1), "#6366f1"))
+      .toThrowError(BackendError);
+    expect(() => requireIdentity("Alex", "blue")).toThrowError(BackendError);
+    expect(() => optionalNonce("n".repeat(NONCE_MAX + 1))).toThrowError(BackendError);
+  });
+});
 
 describe("local authentication", () => {
   it("hashes passwords and opaque sessions while authenticating valid credentials", async () => {
