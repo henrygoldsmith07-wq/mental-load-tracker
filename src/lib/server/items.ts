@@ -78,7 +78,7 @@ export function createItem(
   const text = requireItemText(textInput);
   const nonce = optionalNonce(nonceInput);
 
-  if (nonce) {
+  if (nonce !== null) {
     const existing = db.prepare("SELECT * FROM items WHERE created_by = ? AND client_nonce = ?")
       .get(userId, nonce) as ItemRow | undefined;
     if (existing) {
