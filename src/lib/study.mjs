@@ -290,21 +290,6 @@ export function conclude(timeline) {
   }
 }
 
-export function describeConclusion(conclusion) {
-  switch (conclusion) {
-    case "notEnoughData":
-      return "Not enough check-ins yet to say anything about change.";
-    case "earlyPatternOnly":
-      return "Early days — this is a hint, not a result.";
-    case "supported":
-      return "Objective awareness probes improved from the earlier to the later half of your answered weeks.";
-    case "notSupported":
-      return "Objective awareness probes were more accurate earlier than recently.";
-    default:
-      return "The measures disagree or did not move — not conclusive.";
-  }
-}
-
 const str = (v, max = 64) =>
   typeof v === "string" && v.length > 0 && v.length <= max ? v : null;
 

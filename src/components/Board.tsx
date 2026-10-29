@@ -80,6 +80,7 @@ export default function Board({
   // is the failure mode that matters most on this screen.
   const {
     carries: responsibilityCarries,
+    actionError: responsibilityActionError,
     busyLabels: carryBusyLabels,
     setCarried: setResponsibilityCarried,
   } = useResponsibilityCarries(membership);
@@ -463,6 +464,14 @@ export default function Board({
         >
           That change was not confirmed. We are refreshing the household so
           the item stays accurate; you can try again.
+        </p>
+      )}
+      {responsibilityActionError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          That responsibility change was not saved. You can try again.
         </p>
       )}
       {error && (

@@ -5,6 +5,7 @@ import { recordEvent } from "./audit";
 import { requireMember } from "./membership";
 import { recordProductSignal } from "./signals";
 import { isResolutionScope } from "../attribution.mjs";
+import { optionalNonce, requireItemText } from "./validation";
 
 /**
  * Captures and the mark that one is done.
@@ -16,7 +17,15 @@ import { isResolutionScope } from "../attribution.mjs";
  *
  * `resolution_scope` is optional and relative to whoever marked the item done.
  * It is never an owner, an assignee or a deadline — see src/lib/attribution.mjs.
+ *
+ * The scope's four values are a closed set: the database CHECK (migration 003)
+ * admits only them, and the service layer refuses anything else through
+ * `isResolutionScope`, so a row read back states the union rather than a bare
+ * string.
  */
+
+/** Who actually did the work, or null meaning "not said". */
+export type ResolutionScope = "me" | "partner" | "together" | "unsure";
 
 type ItemRow = {
   id: string;
@@ -31,7 +40,7 @@ type ItemRow = {
   resolved_by: string | null;
   resolved_by_user_id: string | null;
   resolved_at: string | null;
-  resolution_scope: string | null;
+  resolution_scope: ResolutionScope | null;
   carried_by_user_id: string | null;
   carried_at: string | null;
   retracted_at: string | null;
@@ -66,24 +75,12 @@ export function createItem(
   nonceInput: unknown,
 ) {
   const member = requireMember(db, householdId, userId);
-  assert(
-    typeof textInput === "string" && textInput.trim().length >= 1 && textInput.trim().length <= 280,
-    400,
-    "invalid_item",
-    "Item text must be between 1 and 280 characters",
-  );
-  assert(
-    nonceInput === null ||
-      nonceInput === undefined ||
-      (typeof nonceInput === "string" && nonceInput.length <= 100),
-    400,
-    "invalid_nonce",
-    "Client nonce is invalid",
-  );
+  const text = requireItemText(textInput);
+  const nonce = optionalNonce(nonceInput);
 
-  if (typeof nonceInput === "string") {
+  if (nonce !== null) {
     const existing = db.prepare("SELECT * FROM items WHERE created_by = ? AND client_nonce = ?")
-      .get(userId, nonceInput) as ItemRow | undefined;
+      .get(userId, nonce) as ItemRow | undefined;
     if (existing) {
       assert(
         existing.household_id === householdId,
@@ -107,11 +104,11 @@ export function createItem(
     .run(
       id,
       householdId,
-      textInput.trim(),
+      text,
       member.display_name,
       member.color,
       userId,
-      nonceInput ?? null,
+      nonce,
       now,
     );
   // Signal only that a capture happened — never what it said. The first

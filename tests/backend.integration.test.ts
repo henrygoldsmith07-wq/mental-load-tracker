@@ -15,7 +15,17 @@ import {
   listMemberships, registerUser, removeMember, revokeInvitation, setItemCarriedBy, setItemResolved, setItemRetracted, transferOwnership,
   verifyPassword,
 } from "../src/lib/server/noticed";
-import { buildHouseholdExport, itemsToCsv } from "../src/lib/server/export";
+import { buildHouseholdExport, csvField, itemsToCsv } from "../src/lib/server/export";
+import {
+  DISPLAY_NAME_MAX,
+  EMAIL_MAX,
+  ITEM_TEXT_MAX,
+  NONCE_MAX,
+  optionalNonce,
+  requireEmail,
+  requireIdentity,
+  requireItemText,
+} from "../src/lib/server/validation";
 
 let db: Database;
 beforeEach(() => { db = openDatabase(":memory:"); });
@@ -27,6 +37,28 @@ afterEach(() => {
 async function user(email: string) {
   return registerUser(db, email, "correct-horse-battery-staple");
 }
+
+describe("shared input validation", () => {
+  it("normalizes valid values and rejects malformed or oversized input", () => {
+    expect(requireEmail("  PERSON@example.com ")).toBe("person@example.com");
+    expect(requireItemText("  Book the dentist  ")).toBe("Book the dentist");
+    expect(requireIdentity("  Alex  ", "#6366f1")).toEqual({
+      displayName: "Alex",
+      color: "#6366f1",
+    });
+    expect(optionalNonce("")).toBe("");
+    expect(optionalNonce(undefined)).toBeNull();
+
+    expect(() => requireEmail("not-an-email")).toThrowError(BackendError);
+    expect(() => requireEmail(`a${"x".repeat(EMAIL_MAX)}@example.com`)).toThrowError(BackendError);
+    expect(() => requireItemText(" ")).toThrowError(BackendError);
+    expect(() => requireItemText("x".repeat(ITEM_TEXT_MAX + 1))).toThrowError(BackendError);
+    expect(() => requireIdentity("x".repeat(DISPLAY_NAME_MAX + 1), "#6366f1"))
+      .toThrowError(BackendError);
+    expect(() => requireIdentity("Alex", "blue")).toThrowError(BackendError);
+    expect(() => optionalNonce("n".repeat(NONCE_MAX + 1))).toThrowError(BackendError);
+  });
+});
 
 describe("local authentication", () => {
   it("hashes passwords and opaque sessions while authenticating valid credentials", async () => {
@@ -522,6 +554,53 @@ describe("responsibility carries are self-declared and cannot be assigned", () =
     expect(signals[0].member_seat).toBe(0);
   });
 
+  it("keeps the owner as seat 0 when both memberships share a millisecond", async () => {
+    // Reproduce the tie the old ordering lost: both memberships stamped with
+    // one timestamp, so `created_at` cannot say who arrived first and the raw
+    // id comparison decided. The seat flipped only when the partner's UUID
+    // happened to sort first, so build households until that case is actually
+    // in front of us — the coin the bug itself flipped.
+    const stamp = new Date("2026-01-01T00:00:00.000Z").toISOString();
+    let owner: Awaited<ReturnType<typeof user>> | null = null;
+    let partner: Awaited<ReturnType<typeof user>> | null = null;
+    let household: ReturnType<typeof createHousehold> | null = null;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const candidateOwner = await user(`seat-tie-owner-${attempt}-${Math.random()}@example.com`);
+      const candidatePartner = await user(`seat-tie-partner-${attempt}-${Math.random()}@example.com`);
+      if (candidatePartner.id < candidateOwner.id) {
+        owner = candidateOwner;
+        partner = candidatePartner;
+        break;
+      }
+    }
+    expect(owner).toBeTruthy();
+    expect(partner).toBeTruthy();
+    household = createHousehold(db, owner!.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner!.id, household.householdId);
+    acceptInvitation(db, partner!.id, invite.token, "Partner", "#ec4899");
+
+    db.prepare("UPDATE household_memberships SET created_at = ? WHERE household_id = ?")
+      .run(stamp, household.householdId);
+
+    const ownerItem = createItem(db, owner!.id, household.householdId, "Bins", "n-seat-tie");
+    setItemCarriedBy(db, owner!.id, ownerItem.id, true);
+
+    // The creator is seat 0 by role, not by whose UUID sorts first. Under the
+    // old created_at-only ordering this read 1 about half the time it ran.
+    const signal = db.prepare("SELECT member_seat FROM product_signals WHERE name = 'item_carried'")
+      .get() as { member_seat: number };
+    expect(signal.member_seat).toBe(0);
+
+    // And the partner's own action is seat 1, symmetrically.
+    const partnerItem = createItem(db, partner!.id, household.householdId, "Recycling", "n-seat-tie-2");
+    setItemCarriedBy(db, partner!.id, partnerItem.id, true);
+    const signals = db.prepare(
+      "SELECT member_seat FROM product_signals WHERE name = 'item_carried' ORDER BY created_at",
+    ).all() as Array<{ member_seat: number }>;
+    expect(signals).toHaveLength(2);
+    expect(signals[1].member_seat).toBe(1);
+  });
+
   it("deletes carries when the household is deleted", async () => {
     const { owner, household } = await couple("cascade");
     setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
@@ -755,6 +834,46 @@ describe("the household can take its own record away", () => {
     expect(rows[2]).toBe("b,'=1+1,Alex,,,,,,,,");
   });
 
+  describe("csvField", () => {
+    // The module's own contract, asserted field-by-field: a household capture
+    // is free text written by two people in a hurry, so every shape a
+    // spreadsheet might execute or mis-parse has to be survivable on its own,
+    // not only in the combination the itemsToCsv test above exercises.
+    it("neutralises every formula-triggering lead, not just =", () => {
+      expect(csvField("=1+1")).toBe("'=1+1");
+      expect(csvField("+1+1")).toBe("'+1+1");
+      expect(csvField("-1+1")).toBe("'-1+1");
+      expect(csvField("@SUM(A1)")).toBe("'@SUM(A1)");
+      // The other two leads the same regex guards: a tab can begin a
+      // formula-paste and a CR can forge a row boundary. A CR also makes the
+      // field need quoting, so it comes back wrapped.
+      expect(csvField("\tSUM(A1)")).toBe("'\tSUM(A1)");
+      expect(csvField("\rSUM(A1)")).toBe('"\'\rSUM(A1)"');
+    });
+
+    it("leaves ordinary text and numbers alone", () => {
+      expect(csvField("Bins rota")).toBe("Bins rota");
+      expect(csvField("it's fine")).toBe("it's fine");
+      expect(csvField("-5 degrees outside")).toBe("'-5 degrees outside");
+      expect(csvField(42)).toBe("42");
+      expect(csvField(true)).toBe("true");
+    });
+
+    it("quotes fields that would otherwise break the row", () => {
+      expect(csvField("a,comma")).toBe('"a,comma"');
+      expect(csvField('a "quote"')).toBe('"a ""quote"""');
+      expect(csvField("line\nbreak")).toBe('"line\nbreak"');
+      // Quote-needing and formula-leading combine: guard first, then quote.
+      expect(csvField('=a,"b"')).toBe('"\'=a,""b"""');
+    });
+
+    it("renders absence as an empty cell, never the string 'null'", () => {
+      expect(csvField(null)).toBe("");
+      expect(csvField(undefined)).toBe("");
+      expect(csvField("")).toBe("");
+    });
+  });
+
   it("puts a withdrawn capture's withdrawal in the CSV too", () => {
     const csv = itemsToCsv([
       {
@@ -792,6 +911,27 @@ describe("privacy-safe API diagnostics", () => {
       .toBe("household-member");
     expect(apiRouteLabel(["items", "item-secret", "resolved"], "PATCH"))
       .toBe("item-resolved");
+  });
+
+  it("labels every live route the router actually serves", () => {
+    // Every route in the dispatch table gets a bounded label. A new endpoint
+    // added without a label here falls back to "unknown", which is where the
+    // attribution, responsibilities, export, password, account and recovery
+    // routes used to disappear — making a spike in any one of them
+    // indistinguishable from noise.
+    expect(apiRouteLabel(["items", "item-secret", "attribution"], "PATCH")).toBe("item-attribution");
+    expect(apiRouteLabel(["items", "item-secret", "attribution"], "DELETE")).toBe("item-attribution");
+    expect(apiRouteLabel(["items", "item-secret", "carrying"], "PATCH")).toBe("item-carrying");
+    expect(apiRouteLabel(["items", "item-secret", "retracted"], "PATCH")).toBe("item-retracted");
+    expect(apiRouteLabel(["households", "h-secret", "responsibilities"], "GET"))
+      .toBe("household-responsibilities");
+    expect(apiRouteLabel(["households", "h-secret", "responsibilities", "bins", "carrying"], "PATCH"))
+      .toBe("household-responsibility-carry");
+    expect(apiRouteLabel(["households", "h-secret", "export"], "GET")).toBe("household-export");
+    expect(apiRouteLabel(["auth", "password"], "POST")).toBe("auth-password");
+    expect(apiRouteLabel(["auth", "account"], "DELETE")).toBe("auth-account");
+    expect(apiRouteLabel(["auth", "recovery"], "POST")).toBe("auth-recovery");
+    expect(apiRouteLabel(["auth", "recovery-status"], "GET")).toBe("auth-recovery-status");
   });
 
   it("formats diagnostics without accepting request payload or dynamic route ids", () => {

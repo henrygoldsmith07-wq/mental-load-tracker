@@ -24,9 +24,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./api";
 import { listHouseholdMembers } from "./household";
-import type { HouseholdMember, Membership } from "./types";
+import type { Membership } from "./types";
 
 const MEMBERS_REFRESH_MS = 30_000;
 
@@ -193,9 +192,4 @@ export function mergeRosterNames(
     }
   }
   return [...byId.values()];
-}
-
-/** Kept so callers that only need the raw rows can stay on one path. */
-export async function fetchHouseholdMembers(householdId: string) {
-  return api<HouseholdMember[]>(`/api/households/${householdId}/members`);
 }
