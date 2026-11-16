@@ -6,6 +6,7 @@ import {
   setResponsibilityCarried,
 } from "../src/lib/server/responsibilities";
 import { assertRateLimit, resetRateLimitsForTests } from "../src/lib/server/rateLimit";
+import { memberSeatFor } from "../src/lib/server/signals";
 import { apiRouteLabel, formatApiDiagnostic } from "../src/lib/server/telemetry";
 import {
   acceptInvitation, authenticateSession, createHousehold, createInvitation,
@@ -815,5 +816,61 @@ describe("privacy-safe API diagnostics", () => {
     });
     expect(JSON.stringify(event)).not.toContain("household-secret");
     expect(JSON.stringify(event)).not.toContain("item-secret");
+  });
+});
+
+describe("product-signal member seats", () => {
+  // Fixed ids: the partner's sorts before the creator's, so a bare
+  // `ORDER BY created_at, user_id` gets the tie wrong every time. Direct rows
+  // keep these tests about seating rather than about bcrypt cost.
+  const CREATOR = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const PARTNER = "00000000-0000-4000-8000-000000000000";
+  const STAMP = "2026-01-01T00:00:00.000Z";
+
+  function addUser(id: string, email: string) {
+    db.prepare("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)")
+      .run(id, email, "not-a-real-hash", STAMP);
+  }
+
+  function householdWithTiedMemberships() {
+    addUser(CREATOR, "seat-creator@example.com");
+    addUser(PARTNER, "seat-partner@example.com");
+    const { householdId } = createHousehold(db, CREATOR, "Creator", "#6366f1");
+    db.prepare(`INSERT INTO household_memberships
+      (household_id, user_id, role, display_name, color, created_at, updated_at)
+      VALUES (?, ?, 'member', ?, ?, ?, ?)`)
+      .run(householdId, PARTNER, "Partner", "#ec4899", STAMP, STAMP);
+    // Both memberships stamped in the same millisecond, and the partner's UUID
+    // sorts first: exactly the case the old query got wrong.
+    db.prepare("UPDATE household_memberships SET created_at = ?, updated_at = ? WHERE household_id = ?")
+      .run(STAMP, STAMP, householdId);
+    return householdId;
+  }
+
+  it("gives the creator seat 0 when both memberships share a millisecond", () => {
+    const householdId = householdWithTiedMemberships();
+    expect(memberSeatFor(db, householdId, CREATOR)).toBe(0);
+    expect(memberSeatFor(db, householdId, PARTNER)).toBe(1);
+  });
+
+  it("does not re-seat either member when ownership transfers", () => {
+    const householdId = householdWithTiedMemberships();
+    expect(transferOwnership(db, CREATOR, householdId, PARTNER)).toBe(true);
+
+    expect(memberSeatFor(db, householdId, CREATOR)).toBe(0);
+    expect(memberSeatFor(db, householdId, PARTNER)).toBe(1);
+  });
+
+  it("keeps the earlier member at seat 0 with distinct join times", () => {
+    addUser(CREATOR, "seat-creator@example.com");
+    addUser(PARTNER, "seat-partner@example.com");
+    const { householdId } = createHousehold(db, CREATOR, "Creator", "#6366f1");
+    db.prepare(`INSERT INTO household_memberships
+      (household_id, user_id, role, display_name, color, created_at, updated_at)
+      VALUES (?, ?, 'member', ?, ?, ?, ?)`)
+      .run(householdId, PARTNER, "Partner", "#ec4899", "2026-02-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z");
+
+    expect(memberSeatFor(db, householdId, CREATOR)).toBe(0);
+    expect(memberSeatFor(db, householdId, PARTNER)).toBe(1);
   });
 });

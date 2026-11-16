@@ -97,6 +97,9 @@ export function claimLegacyHousehold(
       VALUES (?, ?, 'owner', ?, ?, ?, ?)`)
       .run(household.id, userId, identity.displayName, identity.color, now, now);
     db.prepare("UPDATE households SET legacy_claimed_at = ? WHERE id = ?").run(now, household.id);
+    // Seats come from this event's actor, so a claimed household needs one too
+    // or its partner could take seat 0 on a membership timestamp tie.
+    recordEvent(db, household.id, "household_created", userId, userId);
     return { householdId: household.id, householdName: household.name, role: "owner" as const };
   });
 }

@@ -107,8 +107,22 @@ export { weekKeyOf } from "../rhythm.mjs";
 
 /**
  * Which of the household's two seats a user occupies: the creator is seat 0,
- * the partner is seat 1. Derived from membership order on the server and
- * never accepted from the client.
+ * the partner is seat 1. Derived from the server's record and never accepted
+ * from the client.
+ *
+ * The creator is identified by the `household_created` audit event's actor,
+ * not by the current `role`. `created_at` alone has millisecond resolution, so
+ * a couple setting up together can leave both memberships on one timestamp and
+ * fall through to comparing two UUIDs — the partner then becomes seat 0 by
+ * luck of the draw. Ordering by role instead fixes the tie but breaks the
+ * other half: `transferOwnership` swaps roles, so every signal written after
+ * the transfer would silently re-seat the pair and the engagement timeline
+ * would change meaning halfway through. The audit event is written once in
+ * the creation transaction and never mutated, so it is the stable tie-break.
+ *
+ * Households claimed from the v1 migration carry the same event (added to
+ * `claimLegacyHousehold`); older rows without one fall back to membership
+ * order, which is no worse than before.
  *
  * This is a pseudonymous member dimension scoped entirely to one household:
  * no name, no email, no account id is stored, and a seat number is
@@ -125,7 +139,19 @@ export function memberSeatFor(
   try {
     const rows = db
       .prepare(
-        "SELECT user_id FROM household_memberships WHERE household_id = ? ORDER BY created_at, user_id",
+        `SELECT m.user_id
+         FROM household_memberships m
+         WHERE m.household_id = ?
+         ORDER BY
+           CASE WHEN m.user_id = (
+             SELECT a.actor_user_id
+             FROM household_audit_events a
+             WHERE a.household_id = m.household_id AND a.action = 'household_created'
+             ORDER BY a.created_at ASC
+             LIMIT 1
+           ) THEN 0 ELSE 1 END,
+           m.created_at,
+           m.user_id`,
       )
       .all(householdId) as Array<{ user_id: string }>;
     const index = rows.findIndex((row) => row.user_id === userId);
