@@ -135,6 +135,9 @@ test("settings forms distinguish a failed save from a success", async () => {
   for (const panel of panels) {
     assert.match(panel, /role=\{note\.error \? "alert" : "status"\}/);
     assert.match(panel, /note\.error \? "text-red-700/);
+    // Reopening a panel clears the last answer; a stale "Saved." would read as
+    // a fresh result for an edit that has not been submitted yet.
+    assert.match(panel, /function toggle\(\) \{[\s\S]{0,300}setNote\(null\)/);
   }
 });
 
