@@ -23,20 +23,29 @@ Read `AGENTS.md` **in full before writing any code** — it is the governing con
 
 ## 2. Current verified state
 
-`main` is at `e93e891`, working tree clean, **no open PRs**. Merged in this session: **#16** (just-finished row no longer vanishes; `unpicked.mjs` filtered a non-existent field) and **#17** (finished-row collapse now expands for every filter that matches resolved rows).
+Baseline refreshed 16 Nov 2026: upstream `main` is at `fa69018`. A draft PR
+**#28** ("Vyce Code (GLM 5.3 Flash) improvements") is open; its `memberSeatFor`
+hunk is superseded by the local fix on branch `fix/stable-member-seats`, which
+also fixes several other correctness bugs. Check `git log` and the PR list
+before acting — older sections of this document describe an earlier session.
 
-**Verification — all six green on merged `main`:**
+**Verification — last run on the local branch `fix/stable-member-seats`:**
 
 | Check | Result |
 |---|---|
-| `npm run lint -- --max-warnings 0` | clean |
+| `npm run lint` | clean |
 | `npm run type-check` | clean |
-| `npm run test:app` | **245/245** |
-| `npm run test:security` | **62/62** |
+| `npm run test:app` | **300/300** |
+| `npm run test:security` | **70/70** |
 | `npm run build` | exit 0 |
-| `npm run test:e2e -- --workers=1` | **20/20** |
+| `npm run test:e2e -- --workers=1` | not run locally — Playwright browser binary unavailable |
 
-**CI `verify` and `Vercel` fail on every commit** with *"recent account payments have failed or your spending limit needs to be increased"* — a GitHub **account billing block**, not a code failure (it fails in 2–3 s). Vercel is documented as intentionally disconnected in `README.md:59`. **All verification in this repo is currently local-only.** Fixing the billing block is the single highest-value non-code task (§4, item 1).
+**CI status needs checking before you rely on it.** Earlier notes recorded an
+account billing block that failed `verify` in seconds; `README.md:59` explains
+a separate, expected red **Vercel** status from an account-level integration
+that declines this intentionally non-Vercel project. These are different
+things — confirm the current state on GitHub rather than trusting either note.
+All six local checks above are the authoritative verification available here.
 
 ---
 
