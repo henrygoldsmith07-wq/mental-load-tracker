@@ -318,7 +318,7 @@ export default function WeeklyReview({
     pendingFocus.current = "open";
     setProgress((current) => {
       try {
-        return persistReviewOpened(window.localStorage, new Date(), progressKey);
+        return persistReviewOpened(window.localStorage, now, progressKey);
       } catch {
         return current;
       }
@@ -332,7 +332,7 @@ export default function WeeklyReview({
     pendingFocus.current = "finish";
     setProgress((current) => {
       try {
-        return persistReviewFinished(window.localStorage, new Date(), progressKey);
+        return persistReviewFinished(window.localStorage, now, progressKey);
       } catch {
         return current;
       }

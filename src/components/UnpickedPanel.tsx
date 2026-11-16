@@ -100,7 +100,7 @@ export default function UnpickedPanel({
             >
               <span className="min-w-0 flex-1 text-sm">{item.text}</span>
               <span className="shrink-0 text-xs text-zinc-500">
-                {relativeTime(item.created_at)}
+                {relativeTime(item.created_at, now)}
                 {item.noticed_by ? ` · noticed by ${item.noticed_by}` : ""}
               </span>
               <button

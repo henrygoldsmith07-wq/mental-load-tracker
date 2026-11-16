@@ -5,7 +5,8 @@ import {
   listResponsibilityCarries,
   setResponsibilityCarried,
 } from "../src/lib/server/responsibilities";
-import { assertRateLimit, resetRateLimitsForTests } from "../src/lib/server/rateLimit";
+import { assertRateLimit, rateLimiterSizeForTests, resetRateLimitsForTests } from "../src/lib/server/rateLimit";
+import { ipFingerprint } from "../src/lib/server/ipFingerprint";
 import { memberSeatFor } from "../src/lib/server/signals";
 import { apiRouteLabel, formatApiDiagnostic } from "../src/lib/server/telemetry";
 import {
@@ -90,8 +91,19 @@ describe("household isolation", () => {
     const invite = createInvitation(db, owner.id, household.householdId);
     acceptInvitation(db, member.id, invite.token, "Member", "#ec4899");
     createItem(db, owner.id, household.householdId, "Renew the car insurance", "nonce-delete");
+    createSession(db, owner.id, 30);
+    createSession(db, member.id, 30);
 
     expect(deleteHousehold(db, owner.id, household.householdId)).toBe(true);
+
+    // No stale credential survives a destructive event: both members' sessions
+    // are revoked, not just the acting owner's.
+    for (const memberId of [owner.id, member.id]) {
+      const live = db.prepare(
+        "SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND revoked_at IS NULL",
+      ).get(memberId) as { n: number };
+      expect(live.n).toBe(0);
+    }
 
     // Household-scoped rows are gone...
     expect(listMemberships(db, owner.id)).toHaveLength(0);
@@ -205,6 +217,28 @@ describe("product boundaries", () => {
       .toThrowError(BackendError);
     expect(() => assertRateLimit("login:test", 2, 60_000, 61_001))
       .not.toThrow();
+  });
+
+  it("does not let a spoofed leftmost proxy hop mint new rate-limit buckets", () => {
+    const proxied = (value: string) => new Headers({ "x-forwarded-for": value });
+    const real = ipFingerprint(proxied("198.51.100.10, 203.0.113.4"));
+    const spoofed = ipFingerprint(proxied("10.0.0.99, 203.0.113.4"));
+    const moved = ipFingerprint(proxied("198.51.100.10, 203.0.113.5"));
+
+    // The caller-controlled left hop must be ignored; a genuinely different
+    // client (different rightmost hop) still gets its own bucket.
+    expect(spoofed).toBe(real);
+    expect(moved).not.toBe(real);
+    expect(real).not.toContain("203.0.113.4");
+  });
+
+  it("bounds the limiter even when a caller sends thousands of fresh keys", () => {
+    resetRateLimitsForTests();
+    for (let index = 0; index < 2_100; index += 1) {
+      assertRateLimit(`flood:${index}`, 1, 60_000, 1000);
+    }
+    expect(rateLimiterSizeForTests()).toBeLessThanOrEqual(2_000);
+    resetRateLimitsForTests();
   });
 });
 
@@ -691,6 +725,24 @@ describe("the household can take its own record away", () => {
     expect(payload.responsibilityCarries).toEqual([]);
   });
 
+  it("gives CSV the same item fields as JSON", async () => {
+    const { owner, household } = await couple("csv");
+    createItem(db, owner.id, household.householdId, "School run late", "csv-nonce");
+
+    const json = JSON.parse(
+      buildHouseholdExport(db, owner.id, household.householdId, "json").body,
+    ) as { items: Array<Record<string, unknown>> };
+    const csv = buildHouseholdExport(db, owner.id, household.householdId, "csv").body;
+    const header = csv.split("\r\n")[0]!.split(",");
+
+    const itemKeys = Object.keys(json.items[0]!);
+    for (const key of itemKeys) {
+      expect(header, `CSV is missing ${key}`).toContain(key);
+    }
+    expect(header).toContain("client_nonce");
+    expect(csv).toContain("csv-nonce");
+  });
+
   it("never exports a credential, an email or a token hash", async () => {
     const { owner, household } = await couple("secrets");
     createItem(db, owner.id, household.householdId, "School run late", null);
@@ -774,7 +826,11 @@ describe("the household can take its own record away", () => {
     // A leading = would be executed as a formula by Excel and Sheets, so it is
     // neutralised with a leading apostrophe. The field needs no quoting: an
     // apostrophe is not a CSV metacharacter.
-    expect(rows[2]).toBe("b,'=1+1,Alex,,,,,,,,");
+    // The number of trailing empty cells follows the CSV column contract;
+    // assert the shape rather than a hard-coded count so adding a column does
+    // not silently change what a cell means.
+    expect(rows[2]!.split(",")).toHaveLength(rows[0]!.split(",").length);
+    expect(rows[2]).toMatch(/^b,'=1\+1,Alex,/);
   });
 
   it("puts a withdrawn capture's withdrawal in the CSV too", () => {
@@ -793,7 +849,7 @@ describe("the household can take its own record away", () => {
         retracted_at: "2026-01-02T00:00:00.000Z",
       },
     ]);
-    expect(csv).toMatch(/^id,text.*retracted_at\r\n/);
+    expect(csv).toMatch(/^id,text.*retracted_at,.*\r\n/);
     expect(csv).toMatch(/2026-01-02T00:00:00\.000Z/);
   });
 

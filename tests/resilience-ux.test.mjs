@@ -50,6 +50,12 @@ test("hard-rejected captures are shown to the user, not silently dropped", async
   assert.match(board, /That capture was not saved/);
   // Must NOT claim the text was returned to the box when it may not have been.
   assert.doesNotMatch(board, /text is back in the box/);
+
+  // A capture rejected while flushing the OFFLINE queue has no CaptureBar to
+  // hold it, so the hook keeps the words and the board prints them.
+  assert.match(items, /setRejectedText\(entry\.text\)/);
+  assert.match(items, /rejectedText/);
+  assert.match(board, /\{rejectedText\}/);
 });
 
 test("several things listed at once become several captures", async () => {

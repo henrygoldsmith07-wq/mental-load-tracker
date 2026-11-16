@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { BackendError } from "./errors";
+import { ipFingerprint } from "./ipFingerprint";
 
 type Bucket = { count: number; resetAt: number };
+
+/** Beyond this many keys, the oldest insertion is evicted regardless of expiry. */
+const MAX_BUCKETS = 2_000;
+
 const globalStore = globalThis as typeof globalThis & {
   noticedRateLimits?: Map<string, Bucket>;
 };
@@ -18,21 +23,25 @@ export function rateLimitKey(scope: string, value: string): string {
 }
 
 export function requestFingerprint(request: NextRequest): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return rateLimitKey("ip", forwarded || realIp || "unknown");
+  return ipFingerprint(request.headers);
 }
 
 export function assertRateLimit(key: string, limit: number, windowMs: number, now = Date.now()) {
   const buckets = store();
 
-  // The limiter is intentionally process-local for a single-instance SQLite
-  // deployment. Opportunistically prune expired buckets so arbitrary clients
-  // cannot make the map grow without bound.
+  // Process-local for a single-instance SQLite deployment. Expired buckets are
+  // pruned opportunistically; the hard cap also bounds memory when a caller
+  // sends a stream of distinct keys inside one window, none of which are
+  // expired and which a prune-only sweep would never remove.
   if (buckets.size > 1_000) {
     for (const [bucketKey, bucket] of buckets) {
       if (bucket.resetAt <= now) buckets.delete(bucketKey);
     }
+  }
+  while (buckets.size >= MAX_BUCKETS) {
+    const oldest = buckets.keys().next();
+    if (oldest.done) break;
+    buckets.delete(oldest.value);
   }
 
   const current = buckets.get(key);
@@ -48,4 +57,8 @@ export function assertRateLimit(key: string, limit: number, windowMs: number, no
 
 export function resetRateLimitsForTests() {
   store().clear();
+}
+
+export function rateLimiterSizeForTests() {
+  return store().size;
 }

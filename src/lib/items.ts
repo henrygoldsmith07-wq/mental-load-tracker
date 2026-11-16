@@ -143,6 +143,13 @@ export function useHouseholdItems(membership: Membership | null) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
+  /**
+   * Text of a queued capture the server rejected permanently. The direct
+   * failure path shows its text in CaptureBar, but a queued write is flushed
+   * from here with no component to hold it — without this, the banner claims
+   * the text is shown while the capture has been dropped entirely.
+   */
+  const [rejectedText, setRejectedText] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [mutatingItemIds, setMutatingItemIds] = useState<Set<string>>(() => new Set());
   const [offline, setOffline] = useState(false);
@@ -170,22 +177,24 @@ export function useHouseholdItems(membership: Membership | null) {
    */
   const etagRef = useRef<string | null>(null);
 
-  const setPending = useCallback(
-    (next: PendingWrite[]) => {
+  /**
+   * `pruneConfirmed` is false on the success path of a write: the nonce must
+   * survive until the follow-up refresh has put the server's copy on screen.
+   * Pruning it in the same batch that empties the queue makes the optimistic
+   * row vanish before the authoritative row arrives — the capture blinks out
+   * on exactly the slow connections the queue exists for.
+   */
+  const updatePending = useCallback(
+    (next: PendingWrite[], pruneConfirmed = true) => {
       pendingRef.current = next;
       setPendingWrites(next);
-      // A confirmed nonce only matters while its optimistic row is still
-      // queued: it exists to stop the row being drawn twice in the moment
-      // between the server confirming it and the queue dropping it. Once the
-      // write is gone, the nonce can never match anything again — so keeping
-      // it would grow this set for the life of the tab, one entry per capture
-      // ever made. Pruning it here bounds it by the queue that is actually
-      // outstanding.
-      setConfirmedNonces((previous) => {
-        if (previous.size === 0) return previous;
-        const pruned = pruneConfirmedNonces(previous, next);
-        return pruned.size === previous.size ? previous : pruned;
-      });
+      if (pruneConfirmed) {
+        setConfirmedNonces((previous) => {
+          if (previous.size === 0) return previous;
+          const pruned = pruneConfirmedNonces(previous, next);
+          return pruned.size === previous.size ? previous : pruned;
+        });
+      }
       if (storageKey && typeof window !== "undefined") {
         const storage = browserStorage();
         const fullyPersisted = storage
@@ -197,6 +206,11 @@ export function useHouseholdItems(membership: Membership | null) {
       }
     },
     [storageKey],
+  );
+
+  const setPending = useCallback(
+    (next: PendingWrite[]) => updatePending(next, true),
+    [updatePending],
   );
 
   const confirmNonce = useCallback((nonce: string) => {
@@ -248,6 +262,13 @@ export function useHouseholdItems(membership: Membership | null) {
       // state to a new array of the same rows would redraw everything three
       // times a minute for no reason at all.
       if (!unchanged) setServerItems(next);
+      // Now the authoritative rows are on screen; confirmed nonces whose
+      // optimistic rows are gone can be dropped without a visible flicker.
+      setConfirmedNonces((previous) => {
+        if (previous.size === 0) return previous;
+        const pruned = pruneConfirmedNonces(previous, pendingRef.current);
+        return pruned.size === previous.size ? previous : pruned;
+      });
       setError(null);
       setOffline(false);
       return true;
@@ -279,8 +300,10 @@ export function useHouseholdItems(membership: Membership | null) {
             clientNonce: entry.nonce,
           }));
           confirmNonce(entry.nonce);
-          setPending(
+          // Keep the nonce until the refresh below has the server's row.
+          updatePending(
             pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
+            false,
           );
         } catch (requestError) {
           const typed = requestError as ApiError;
@@ -289,10 +312,13 @@ export function useHouseholdItems(membership: Membership | null) {
             break;
           }
 
-          // A permanently rejected capture must not block later valid captures.
+          // A permanently rejected capture must not block later valid captures,
+          // but its words are still the user's — surface them instead of
+          // silently dropping them while a banner promises they are shown.
           setPending(
             pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
           );
+          setRejectedText(entry.text);
           setCaptureError(typed.message);
         }
       }
@@ -301,7 +327,7 @@ export function useHouseholdItems(membership: Membership | null) {
     } finally {
       flushingRef.current = false;
     }
-  }, [confirmNonce, householdId, refresh, setPending]);
+  }, [confirmNonce, householdId, refresh, setPending, updatePending]);
 
   useEffect(() => {
     if (!storageKey) {
@@ -418,6 +444,7 @@ export function useHouseholdItems(membership: Membership | null) {
     const trimmed = text.trim();
     if (!trimmed) return false;
     setCaptureError(null);
+    setRejectedText(null);
     const nonce = crypto.randomUUID();
     const entry: PendingWrite = {
       nonce,
@@ -430,7 +457,8 @@ export function useHouseholdItems(membership: Membership | null) {
     try {
       await api<Item>(`/api/households/${householdId}/items`, json("POST", { text: trimmed, clientNonce: nonce }));
       confirmNonce(nonce);
-      setPending(pendingRef.current.filter((candidate) => candidate.nonce !== nonce));
+      // The nonce stays until refresh() has the confirmed row on screen.
+      updatePending(pendingRef.current.filter((candidate) => candidate.nonce !== nonce), false);
       await refresh();
       return true;
     } catch (requestError) {
@@ -444,7 +472,7 @@ export function useHouseholdItems(membership: Membership | null) {
       setCaptureError(typed.message);
       return false;
     }
-  }, [confirmNonce, householdId, membership?.color, membership?.display_name, refresh, setPending]);
+  }, [confirmNonce, householdId, membership?.color, membership?.display_name, refresh, setPending, updatePending]);
 
   const setResolved = useCallback(async (id: string, resolved: boolean) => {
     if (id.startsWith("pending:") || mutatingRef.current.has(id)) return false;
@@ -612,6 +640,7 @@ export function useHouseholdItems(membership: Membership | null) {
     loading,
     error,
     captureError,
+    rejectedText,
     actionError,
     mutatingItemIds,
     offline,

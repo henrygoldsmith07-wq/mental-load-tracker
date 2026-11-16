@@ -184,6 +184,23 @@ an empty database is not an error.
 
 ## Security posture in production
 
+### Reverse proxy and per-IP rate limits
+
+Put the app behind a TLS-terminating reverse proxy as described above. The
+process-local rate limiter derives its per-IP bucket from the RIGHTMOST entry
+in `X-Forwarded-For`, because a proxy that appends puts the address it actually
+saw there; the leftmost entry is caller-controlled and is deliberately ignored.
+If your ingress *replaces* the header with the single client address, that one
+entry is used as-is. An attacker who controls the leftmost hop cannot mint
+fresh buckets by changing it.
+
+The per-IP buckets are a best-effort abuse control. The authoritative limits
+on registration, login, invitations, account recovery and password changes
+are keyed on the account, the email or a global counter, so a misconfigured
+proxy cannot remove them. The limiter also caps its map at 2,000 keys and
+evicts the oldest on overflow, so a stream of distinct addresses cannot grow
+memory without bound.
+
 Set in `next.config.ts`, and applied to every route:
 
 - `Content-Security-Policy` with `default-src 'self'`, `connect-src 'self'`,

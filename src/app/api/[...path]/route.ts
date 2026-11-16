@@ -163,7 +163,7 @@ async function dispatch(request: NextRequest, context: Context) {
     return okay({ status: "ok", service: "noticed", time: new Date().toISOString() });
   }
 
-  if (segments[0] === "auth" && segments[1] === "register" && method === "POST") {
+  if (segments[0] === "auth" && segments[1] === "register" && segments.length === 2 && method === "POST") {
     const input = await body(request);
     const fingerprint = requestFingerprint(request);
     assertRateLimit("register:global", 50, 60_000);
@@ -174,7 +174,7 @@ async function dispatch(request: NextRequest, context: Context) {
     response.cookies.set(sessionCookie(session.token, session.expiresAt));
     return response;
   }
-  if (segments[0] === "auth" && segments[1] === "login" && method === "POST") {
+  if (segments[0] === "auth" && segments[1] === "login" && segments.length === 2 && method === "POST") {
     const input = await body(request);
     const fingerprint = requestFingerprint(request);
     const emailKey = rateLimitKey("login-email", String(input.email ?? "").trim().toLowerCase());
@@ -186,11 +186,20 @@ async function dispatch(request: NextRequest, context: Context) {
     response.cookies.set(sessionCookie(session.token, session.expiresAt));
     return response;
   }
-  if (segments[0] === "auth" && segments[1] === "session" && method === "GET") {
+  if (segments[0] === "auth" && segments[1] === "session" && segments.length === 2 && method === "GET") {
     const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
     return okay({ session: user ? { user } : null });
   }
-  if (segments[0] === "auth" && segments[1] === "recovery" && method === "POST") {
+  // Documented in docs/operations.md as deliberately unimplemented. Without
+  // this branch the prefix rule below would treat it as a recovery REQUEST and
+  // send a reset email once recovery is enabled — the opposite of the contract.
+  if (segments[0] === "auth" && segments[1] === "recovery" && segments[2] === "complete") {
+    return NextResponse.json(
+      { error: { code: "not_implemented", message: "Password recovery is not enabled" } },
+      { status: 501 },
+    );
+  }
+  if (segments[0] === "auth" && segments[1] === "recovery" && segments.length === 2 && method === "POST") {
     const input = await body(request);
     const fingerprint = requestFingerprint(request);
     // Respond identically whether or not the address exists: a different
@@ -203,12 +212,12 @@ async function dispatch(request: NextRequest, context: Context) {
     );
     return okay(await requestPasswordRecovery(db, input.email), 202);
   }
-  if (segments[0] === "auth" && segments[1] === "recovery-status" && method === "GET") {
+  if (segments[0] === "auth" && segments[1] === "recovery-status" && segments.length === 2 && method === "GET") {
     // Lets the UI hide a control that genuinely cannot work, instead of
     // offering a recovery screen that silently does nothing.
     return okay({ enabled: recoveryEnabled() });
   }
-  if (segments[0] === "auth" && segments[1] === "logout" && method === "POST") {
+  if (segments[0] === "auth" && segments[1] === "logout" && segments.length === 2 && method === "POST") {
     const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
     revokeSession(db, user?.sessionId);
     const response = new NextResponse(null, { status: 204 });
@@ -218,7 +227,7 @@ async function dispatch(request: NextRequest, context: Context) {
 
   const user = authenticated(request);
 
-  if (segments[0] === "auth" && segments[1] === "password" && method === "POST") {
+  if (segments[0] === "auth" && segments[1] === "password" && segments.length === 2 && method === "POST") {
     const input = await body(request);
     const fingerprint = requestFingerprint(request);
     assertRateLimit(`password:${fingerprint}`, 10, 60 * 60_000);
@@ -243,11 +252,11 @@ async function dispatch(request: NextRequest, context: Context) {
     return response;
   }
 
-  if (segments[0] === "auth" && segments[1] === "account" && method === "GET") {
+  if (segments[0] === "auth" && segments[1] === "account" && segments.length === 2 && method === "GET") {
     return okay(accountDeletionRequirements(db, user.id));
   }
 
-  if (segments[0] === "auth" && segments[1] === "account" && method === "DELETE") {
+  if (segments[0] === "auth" && segments[1] === "account" && segments.length === 2 && method === "DELETE") {
     const input = await body(request);
     const fingerprint = requestFingerprint(request);
     assertRateLimit(`account-delete:${fingerprint}`, 5, 60 * 60_000);
@@ -273,7 +282,7 @@ async function dispatch(request: NextRequest, context: Context) {
     const input = await body(request);
     return okay(createHousehold(db, user.id, input.displayName, input.color), 201);
   }
-  if (segments[0] === "households" && segments[1] === "accept" && method === "POST") {
+  if (segments[0] === "households" && segments[1] === "accept" && segments.length === 2 && method === "POST") {
     const input = await body(request);
     // The only invitation route reachable with a token rather than an id, and
     // therefore the only one an attacker can spray without holding anything.
@@ -286,7 +295,7 @@ async function dispatch(request: NextRequest, context: Context) {
     assertRateLimit(`invitation-accept-fp:${requestFingerprint(request)}`, 60, 60_000);
     return okay(acceptInvitation(db, user.id, input.token, input.displayName, input.color));
   }
-  if (segments[0] === "households" && segments[1] === "claim-legacy" && method === "POST") {
+  if (segments[0] === "households" && segments[1] === "claim-legacy" && segments.length === 2 && method === "POST") {
     if (process.env.NOTICED_ENABLE_LEGACY_CLAIM !== "1") {
       throw new BackendError(404, "legacy_claim_disabled", "Legacy household migration is disabled");
     }

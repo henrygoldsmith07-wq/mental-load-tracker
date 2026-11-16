@@ -119,18 +119,26 @@ export function csvField(value: unknown): string {
  * for the same reason the column order is: consumers depend on it.
  */
 export function itemsToCsv(items: ExportRow[]): string {
+  // Keep in step with `readHouseholdRows`: CSV is the same record as JSON,
+  // just spreadsheet-shaped, so it carries the same item fields. Adding a
+  // column here is the contract change; append rather than reorder.
   const columns = [
     "id",
     "text",
     "noticed_by",
+    "noticed_by_color",
+    "created_by",
     "created_at",
     "resolved",
     "resolved_by",
+    "resolved_by_user_id",
     "resolved_at",
     "resolution_scope",
     "carried_by_user_id",
     "carried_at",
     "retracted_at",
+    "retracted_by_user_id",
+    "client_nonce",
   ];
   const lines = [columns.join(",")];
   for (const item of items) {

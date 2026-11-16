@@ -212,6 +212,12 @@ export function deleteHousehold(db: Database, userId: string, householdId: strin
       actorUserId: userId,
       reason: "deleted",
     });
+    // Deleting the household cascades its memberships but not the members'
+    // sessions. Without this, a partner's cookie still authenticates after
+    // their household has gone — a live credential for a destructive event.
+    db.prepare(`UPDATE sessions SET revoked_at = COALESCE(revoked_at, ?)
+      WHERE user_id IN (SELECT user_id FROM household_memberships WHERE household_id = ?)`)
+      .run(new Date().toISOString(), householdId);
     db.prepare("DELETE FROM households WHERE id = ?").run(householdId);
     return true;
   });

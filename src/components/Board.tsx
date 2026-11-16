@@ -62,6 +62,7 @@ export default function Board({
     loading,
     error,
     captureError,
+    rejectedText,
     actionError,
     mutatingItemIds,
     offline,
@@ -80,6 +81,7 @@ export default function Board({
   // is the failure mode that matters most on this screen.
   const {
     carries: responsibilityCarries,
+    actionError: responsibilityActionError,
     busyLabels: carryBusyLabels,
     setCarried: setResponsibilityCarried,
   } = useResponsibilityCarries(membership);
@@ -443,18 +445,23 @@ export default function Board({
         </p>
       )}
       {captureError && (
-        <p
+        <div
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          {/* Deliberately does not claim where the text went. The old wording asserted
-              that the text had been returned to the input, which was false
-              whenever anyone had typed while the request was in flight —
-              CaptureBar now shows the unsaved text itself, so this only has to
-              say what happened. */}
-          That capture was not saved. The text is shown below so you can try
-          again.
-        </p>
+          {/* Direct failures show their text in CaptureBar; failures from a
+              queued retry have no such component, so the text is surfaced here
+              rather than silently dropped under a banner that promised it. */}
+          <p>
+            That capture was not saved. The text is shown below so you can try
+            again.
+          </p>
+          {rejectedText && (
+            <p className="mt-1 select-all whitespace-pre-wrap font-medium">
+              {rejectedText}
+            </p>
+          )}
+        </div>
       )}
       {actionError && (
         <p
@@ -463,6 +470,14 @@ export default function Board({
         >
           That change was not confirmed. We are refreshing the household so
           the item stays accurate; you can try again.
+        </p>
+      )}
+      {responsibilityActionError && (
+        <p
+          role="alert"
+          className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
+        >
+          That responsibility change was not saved. You can try again.
         </p>
       )}
       {error && (

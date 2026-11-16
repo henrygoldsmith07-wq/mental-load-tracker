@@ -92,6 +92,18 @@ test("SQLite migrations are tracked and idempotent", async () => {
   assert.match(database, /applied\.has\(name\)/);
 });
 
+test("the documented recovery-completion route is not treated as a recovery request", async () => {
+  const route = await source("src/app/api/[...path]/route.ts");
+  // Operations docs promise 501 for this path. A bare prefix match used to
+  // fall into the recovery-request branch and, once recovery was enabled,
+  // send a reset email instead of refusing.
+  assert.match(route, /segments\[2\] === "complete"/);
+  assert.match(route, /status: 501/);
+  const recovery = route.match(/segments\[1\] === "recovery" &&[^\n]+method === "POST"/);
+  assert.ok(recovery, "recovery request branch must still exist");
+  assert.match(recovery[0], /segments\.length === 2/);
+});
+
 test("the audit trail is write-protected and owner-readable only", async () => {
   const [backend, route] = await Promise.all([
     serverLayer(),
