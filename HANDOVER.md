@@ -23,11 +23,12 @@ Read `AGENTS.md` **in full before writing any code** — it is the governing con
 
 ## 2. Current verified state
 
-Baseline refreshed 16 Nov 2026: upstream `main` is at `fa69018`. A draft PR
-**#28** ("Vyce Code (GLM 5.3 Flash) improvements") is open; its `memberSeatFor`
-hunk is superseded by the local fix on branch `fix/stable-member-seats`, which
-also fixes several other correctness bugs. Check `git log` and the PR list
-before acting — older sections of this document describe an earlier session.
+Baseline refreshed 16 Nov 2026: upstream `main` is at `eaae239`, with two
+further local commits on `fix/stable-member-seats` pending review. A draft PR
+**#28** ("Vyce Code (GLM 5.3 Flash) improvements") is still open upstream; its
+`memberSeatFor` hunk is superseded by the merged seat fix. Check `git log` and
+the PR list before acting — older sections of this document describe an
+earlier session.
 
 **Verification — last run on the local branch `fix/stable-member-seats`:**
 
@@ -35,8 +36,8 @@ before acting — older sections of this document describe an earlier session.
 |---|---|
 | `npm run lint` | clean |
 | `npm run type-check` | clean |
-| `npm run test:app` | **300/300** |
-| `npm run test:security` | **70/70** |
+| `npm run test:app` | **304/304** |
+| `npm run test:security` | **82/82** |
 | `npm run build` | exit 0 |
 | `npm run test:e2e -- --workers=1` | not run locally — Playwright browser binary unavailable |
 
