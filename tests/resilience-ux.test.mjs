@@ -56,6 +56,15 @@ test("hard-rejected captures are shown to the user, not silently dropped", async
   assert.match(items, /setRejectedText\(entry\.text\)/);
   assert.match(items, /rejectedText/);
   assert.match(board, /\{rejectedText\}/);
+
+  // A confirmed nonce hides the optimistic row, so the authoritative row from
+  // the POST must be on screen before the nonce is set — otherwise the capture
+  // blinks out until the follow-up GET. Both write paths do this.
+  assert.equal(
+    (items.match(/const created = await api<Item>/g) ?? []).length,
+    2,
+    "direct capture and queued flush both show the confirmed row first",
+  );
 });
 
 test("several things listed at once become several captures", async () => {

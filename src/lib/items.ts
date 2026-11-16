@@ -295,12 +295,15 @@ export function useHouseholdItems(membership: Membership | null) {
       while (pendingRef.current.length) {
         const entry = pendingRef.current[0]!;
         try {
-          await api<Item>(`/api/households/${householdId}/items`, json("POST", {
+          const created = await api<Item>(`/api/households/${householdId}/items`, json("POST", {
             text: entry.text,
             clientNonce: entry.nonce,
           }));
+          // Put the confirmed row on screen BEFORE the nonce hides the
+          // optimistic one, so the capture never blinks out between the POST
+          // and the follow-up GET.
+          setServerItems((previous) => [created, ...previous.filter((row) => row.id !== created.id)]);
           confirmNonce(entry.nonce);
-          // Keep the nonce until the refresh below has the server's row.
           updatePending(
             pendingRef.current.filter((candidate) => candidate.nonce !== entry.nonce),
             false,
@@ -455,9 +458,12 @@ export function useHouseholdItems(membership: Membership | null) {
     };
     setPending([...pendingRef.current, entry]);
     try {
-      await api<Item>(`/api/households/${householdId}/items`, json("POST", { text: trimmed, clientNonce: nonce }));
+      const created = await api<Item>(`/api/households/${householdId}/items`, json("POST", { text: trimmed, clientNonce: nonce }));
+      // The POST already returned the authoritative row. Show it before the
+      // confirmed nonce hides the optimistic one; otherwise the row vanishes
+      // until the next GET, which on a slow link is a visible blink.
+      setServerItems((previous) => [created, ...previous.filter((row) => row.id !== created.id)]);
       confirmNonce(nonce);
-      // The nonce stays until refresh() has the confirmed row on screen.
       updatePending(pendingRef.current.filter((candidate) => candidate.nonce !== nonce), false);
       await refresh();
       return true;
