@@ -80,4 +80,3 @@ export default function ProfilePanel({ membership, onMembershipChanged }: Props)
     </section>
   );
 }
-
