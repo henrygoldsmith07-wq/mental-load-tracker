@@ -80,6 +80,29 @@ test("the client only receives a raw invitation token at creation time", async (
   assert.doesNotMatch(schema, /\btoken TEXT\b/i);
 });
 
+test("a failed invitation sign-up keeps the household intent", async () => {
+  const [auth, page] = await Promise.all([
+    source("src/components/AuthForm.tsx"),
+    source("src/app/page.tsx"),
+  ]);
+
+  // The account is already created when a join fails. If the failure drops
+  // the intent, OnboardingForm reopens in "start" mode and the only remaining
+  // path is creating a household — a one-way door for someone who wanted to
+  // join their partner.
+  assert.match(auth, /phase: "failed"; intent: HouseholdIntent/);
+  assert.equal((auth.match(/phase: "failed",\s*intent,/g) ?? []).length, 3);
+  assert.match(page, /firstRun\.phase === "deferred" \|\| firstRun\.phase === "failed"/);
+});
+
+test("a revoked or accepted invitation retires the copyable link", async () => {
+  const panel = await source("src/components/InvitePanel.tsx");
+  assert.match(panel, /setInviteId\(result\.data\.invitationId\)/);
+  assert.match(panel, /invitationStatus\(shownInvite\)/);
+  assert.match(panel, /inviteUrl && inviteUsable && \(/);
+  assert.match(panel, /inviteUrl && !inviteUsable/);
+});
+
 test("SQLite migrations are tracked and idempotent", async () => {
   const [schema, database] = await Promise.all([
     source("backend/migrations/001_initial.sql"),

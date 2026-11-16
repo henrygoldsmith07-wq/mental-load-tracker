@@ -238,5 +238,13 @@ uniformly whether or not the address exists, and `POST`
 
 This is on purpose. A recovery flow that cannot send mail would be a dead
 end for anyone who has lost their password, which is worse than one that is
-visibly absent. When you add a provider, register a transport and set the
-variable; nothing else needs to change.
+visibly absent.
+
+Enabling it takes more than a transport and `NOTICED_RECOVERY_FROM`. The
+completion endpoint is still a 501 stub: `completePasswordRecovery()` is
+implemented but has no HTTP caller, so an operator who enables only the mail
+side would send reset links nobody can redeem. To turn recovery on, wire
+`POST /auth/recovery/complete` to that function (validate the new password,
+hash it, and call it), add tests for both endpoints, and only then register a
+transport and set the variable. Do not treat the environment variable alone
+as the switch.

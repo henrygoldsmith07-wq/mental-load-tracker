@@ -96,7 +96,7 @@ test("the deferred household setup opens on join, not on start", async () => {
   // The intent is carried across, so a person waiting for an invitation does
   // not land on a form whose default would close the door on them.
   assert.match(auth, /phase: "deferred", intent/);
-  assert.match(page, /firstRun\.phase === "deferred" \? firstRun\.intent/);
+  assert.match(page, /firstRun\.phase === "deferred" \|\| firstRun\.phase === "failed"/);
   assert.match(onboarding, /initialMode\?: Mode/);
   assert.match(onboarding, /initialMode \?\? "start"/);
 });

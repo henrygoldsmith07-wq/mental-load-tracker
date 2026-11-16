@@ -23,7 +23,7 @@ export type FirstRunState =
   | { phase: "idle" }
   | { phase: "working" }
   | { phase: "deferred"; intent: HouseholdIntent }
-  | { phase: "failed"; message: string }
+  | { phase: "failed"; intent: HouseholdIntent; message: string }
   | { phase: "ready"; householdId: string };
 
 export type HouseholdIntent = "start" | "invite" | "legacy";
@@ -78,6 +78,7 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
       if (joined.error || !joined.data) {
         onFirstRun({
           phase: "failed",
+          intent,
           message: joined.error ?? "That invitation is no longer valid.",
         });
         return;
@@ -99,6 +100,7 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
       if (claimed.error || !claimed.data) {
         onFirstRun({
           phase: "failed",
+          intent,
           message: claimed.error ?? "That legacy household could not be migrated.",
         });
         return;
@@ -111,6 +113,7 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
     if (created.error || !created.data) {
       onFirstRun({
         phase: "failed",
+        intent,
         message: created.error ?? "Could not create the household.",
       });
       return;

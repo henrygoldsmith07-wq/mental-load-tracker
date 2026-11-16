@@ -155,7 +155,9 @@ export default function Home() {
             <OnboardingForm
               initialInvitationToken={inviteToken}
               initialMode={
-                firstRun.phase === "deferred" ? firstRun.intent : undefined
+                firstRun.phase === "deferred" || firstRun.phase === "failed"
+                  ? firstRun.intent
+                  : undefined
               }
               onComplete={(householdId) =>
                 router.replace(`/board?household=${encodeURIComponent(householdId)}`)

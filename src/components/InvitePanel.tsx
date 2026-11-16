@@ -54,6 +54,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
   const [open, setOpen] = useState(false);
   const [invitations, setInvitations] = useState<HouseholdInvitation[]>([]);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [inviteId, setInviteId] = useState<string | null>(null);
   const [inviteExpiresAt, setInviteExpiresAt] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [emailCopied, setEmailCopied] = useState(false);
@@ -96,6 +97,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
     // after hydration.
     const url = `${window.location.origin}/#invite=${encodeURIComponent(result.data.token)}`;
     setInviteUrl(url);
+    setInviteId(result.data.invitationId);
     setInviteExpiresAt(result.data.expiresAt ?? null);
     await loadInvitations();
     setLoading(false);
@@ -140,6 +142,16 @@ export default function InvitePanel({ householdId, householdName }: Props) {
     setRevokingId(null);
   }
 
+  // The URL alone is not enough: a revoked, accepted or expired invitation
+  // must retire the prominent "Copy this link now" block, or the owner sends a
+  // link that can never be accepted. The history list is the source of truth.
+  const shownInvite = inviteId
+    ? invitations.find((invitation) => invitation.invitation_id === inviteId)
+    : null;
+  const inviteUsable = Boolean(
+    inviteUrl && shownInvite && invitationStatus(shownInvite) === "Active",
+  );
+
   return (
     <section className="rounded-lg border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-950">
       <button
@@ -174,7 +186,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
             {loading ? "Creating…" : "Create invitation link"}
           </button>
 
-          {inviteUrl && (
+          {inviteUrl && inviteUsable && (
             <div className="flex flex-col gap-2">
               <label htmlFor="invite-link" className="font-medium">
                 Copy this link now
@@ -233,6 +245,16 @@ export default function InvitePanel({ householdId, householdName }: Props) {
                 </div>
               </div>
             </div>
+          )}
+
+          {inviteUrl && !inviteUsable && (
+            <p
+              role="status"
+              className="rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400"
+            >
+              That link is no longer active. Create a new one if you still need
+              to invite someone.
+            </p>
           )}
 
           {invitations.length > 0 && (
