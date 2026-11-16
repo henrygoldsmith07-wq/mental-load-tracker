@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { weekKeyOf } from "../rhythm.mjs";
 import type { Database } from "./db";
+import { transaction } from "./db";
 
 /**
  * Product signals: content-minimised, household-scoped, pseudonymous.
@@ -241,13 +242,18 @@ export function foldAndPruneSignals(
     );
     const prune = db.prepare("DELETE FROM product_signals WHERE id = ?");
 
-    let folded = 0;
-    for (const row of stale) {
-      fold.run(row.created_at.slice(0, 7), row.name, row.member_seat);
-      prune.run(row.id);
-      folded += 1;
-    }
-    return { folded, pruned: folded };
+    // Fold and prune must be one transaction: a failure between the two for
+    // any row would leave it in both the raw and rollup tables, and the next
+    // run would count it twice.
+    return transaction(db, () => {
+      let folded = 0;
+      for (const row of stale) {
+        fold.run(row.created_at.slice(0, 7), row.name, row.member_seat);
+        prune.run(row.id);
+        folded += 1;
+      }
+      return { folded, pruned: folded };
+    });
   } catch {
     // Retention is opportunistic housekeeping. A missing table or a locked
     // database just means it runs next time.

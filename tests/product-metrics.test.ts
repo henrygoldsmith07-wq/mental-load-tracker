@@ -161,6 +161,36 @@ describe("retention policy", () => {
     expect(foldAndPruneSignals(db, now)).toEqual({ folded: 0, pruned: 0 });
     void scenario;
   });
+
+  it("folds and prunes atomically so a failed run cannot double-count", async () => {
+    await healthySharedHousehold(db);
+    const now = new Date(2026, 11, 31, 12, 0, 0, 0);
+    const rawCount = () => (db.prepare("SELECT COUNT(*) AS n FROM product_signals").get() as { n: number }).n;
+    const rolledUp = () => signalMonthlies(db).reduce((sum, row) => sum + row.events, 0);
+    const before = rawCount();
+    expect(before).toBeGreaterThan(1);
+
+    // Abort the second rollup insert mid-run. Without a transaction, the first
+    // row would already have been pruned and counted, so a later run counts it
+    // twice; with one, the whole fold rolls back.
+    db.exec(`
+      CREATE TABLE fold_probe (n INTEGER);
+      INSERT INTO fold_probe VALUES (0);
+      CREATE TRIGGER fold_fail BEFORE INSERT ON product_signal_monthlies
+      BEGIN
+        UPDATE fold_probe SET n = n + 1;
+        SELECT CASE WHEN (SELECT n FROM fold_probe) = 2
+          THEN RAISE(ABORT, 'fold failed') END;
+      END;
+    `);
+    expect(foldAndPruneSignals(db, now)).toEqual({ folded: 0, pruned: 0 });
+    expect(rawCount()).toBe(before);
+    expect(rolledUp()).toBe(0);
+
+    db.exec("DROP TRIGGER fold_fail");
+    expect(foldAndPruneSignals(db, now).folded).toBe(before);
+    expect(rolledUp()).toBe(before);
+  });
 });
 
 describe("product metrics", () => {
