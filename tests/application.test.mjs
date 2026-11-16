@@ -149,6 +149,28 @@ test("a revoked or accepted invitation retires the copyable link", async () => {
   assert.match(panel, /inviteUrl && !inviteUsable/);
 });
 
+test("the documented backup and retention commands can actually run", async () => {
+  const [dockerfile, readme, ops, fold] = await Promise.all([
+    source("Dockerfile"),
+    source("README.md"),
+    source("docs/operations.md"),
+    source("scripts/fold-signals.mjs"),
+  ]);
+
+  // `docker compose exec noticed npm run backup` is the prescribed path; the
+  // runtime image needs the script and the npm entry, not just the server.
+  assert.match(dockerfile, /\/app\/scripts \.\/scripts/);
+  assert.match(dockerfile, /\/app\/package\.json \.\/package\.json/);
+  assert.match(readme, /docker compose exec noticed npm run backup/);
+  // A `#` in the example command comments out the path in a shell.
+  assert.doesNotMatch(ops, /backup:verify --\s+#/);
+  assert.match(ops, /backup:verify -- path\/to\/backup\.db/);
+  assert.match(ops, /\/app\/data\/noticed\.db/);
+  // A failed retention run must fail the cron job.
+  assert.match(fold, /throwOnError: true/);
+  assert.match(fold, /process\.exitCode = 1/);
+});
+
 test("SQLite migrations are tracked and idempotent", async () => {
   const [schema, database] = await Promise.all([
     source("backend/migrations/001_initial.sql"),

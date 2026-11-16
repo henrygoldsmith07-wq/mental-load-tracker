@@ -225,6 +225,7 @@ export function recordProductSignal(
 export function foldAndPruneSignals(
   db: Database,
   now = new Date(),
+  options: { throwOnError?: boolean } = {},
 ): { folded: number; pruned: number } {
   const cutoff = new Date(now.getTime() - SIGNAL_RETENTION_DAYS * 86_400_000).toISOString();
   try {
@@ -254,9 +255,12 @@ export function foldAndPruneSignals(
       }
       return { folded, pruned: folded };
     });
-  } catch {
-    // Retention is opportunistic housekeeping. A missing table or a locked
-    // database just means it runs next time.
+  } catch (error) {
+    // Server callers treat retention as opportunistic: a locked database just
+    // means it runs next time. The CLI opts into a strict path, because a
+    // cron job that prints "0 folded" for a failed run is indistinguishable
+    // from a healthy one and hides unbounded data growth.
+    if (options.throwOnError) throw error;
     return { folded: 0, pruned: 0 };
   }
 }

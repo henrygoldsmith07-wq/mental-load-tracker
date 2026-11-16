@@ -46,8 +46,8 @@ Consequences, stated plainly:
 ## Backups
 
 ```bash
-npm run backup            # VACUUM INTO a new file, then quick_check it
-npm run backup:verify --  # path/to/backup.db
+npm run backup                            # VACUUM INTO a new file, then quick_check it
+npm run backup:verify -- path/to/backup.db # integrity_check + expected schema
 ```
 
 `npm run backup` uses `VACUUM INTO`, which takes a consistent snapshot without
@@ -63,6 +63,23 @@ not once after setup.
 A reasonable schedule: hourly backups, keep 24 hourly and 7 daily, and copy
 them off the machine. A backup that lives on the same disk as the database is
 not a backup.
+
+### Backups under Docker Compose
+
+The runtime image carries `scripts/` and `package.json`, so the same commands
+work inside the container. The database and backups live under `/app/data`
+inside the `noticed_data` volume, which is **not** a host-relative `data/`
+directory:
+
+```bash
+docker compose exec noticed npm run backup
+docker compose exec noticed npm run backup:verify -- /app/data/backups/noticed-<stamp>.db
+# copy a verified backup out of the volume onto the host:
+docker compose cp noticed:/app/data/backups/noticed-<stamp>.db ./noticed-<stamp>.db
+```
+
+If the path above is wrong for a given deployment, inspect the volume rather
+than guessing: `docker compose exec noticed sh -c 'ls -la /app/data /app/data/backups'`.
 
 ## Restore
 
@@ -81,10 +98,25 @@ npm run backup:verify -- data/noticed.db
 # 6. start the app; migrations run automatically on boot
 ```
 
-Step 5 is not optional. Step 6 is safe: migrations are applied
+Step 5 is not optional for a backup taken by the CURRENT code: it catches a
+file that opens cleanly but is missing a column the first request will need.
+
+For a backup from an OLDER version, step 5 can fail for a legitimate reason:
+the verifier checks the schema the running code expects (for example
+`carried_by_user_id`, `retracted_at` and `responsibility_carries`), which an
+old file does not yet have. That is not evidence of corruption. Do not abort a
+valid old restore on that result — start the app (step 6), let the transactional
+migrations catch the file up, then run `npm run backup:verify` against a NEW
+backup taken by the current code. Step 6 is safe: migrations are applied
 transactionally on startup and tracked in `_migrations`, so a restore that is
 behind the code will catch up, and one that is ahead will simply wait for the
 migration that references it.
+
+Under Docker Compose the same steps happen inside the volume, not on the host.
+With the app stopped, use `docker compose cp` to put the backup into the
+container at `/app/data/noticed.db`, remove stale sidecars with
+`docker compose exec noticed sh -c 'rm -f /app/data/noticed.db-wal /app/data/noticed.db-shm'`,
+then start the app and verify a fresh backup as above.
 
 ## Migrations
 

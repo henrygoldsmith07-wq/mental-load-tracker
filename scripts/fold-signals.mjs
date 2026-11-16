@@ -34,16 +34,29 @@ const { foldAndPruneSignals, signalMonthlies } = await import(
 );
 
 const db = getDatabase();
-const result = foldAndPruneSignals(db);
 
-console.log(
-  `Product signals folded: ${result.folded} row(s) older than the retention window moved to monthly counts and pruned.`,
-);
+let result;
+try {
+  // Strict mode: a locked database or a missing rollup table must fail the
+  // scheduled job, not print the same "0 folded" as a healthy no-op.
+  result = foldAndPruneSignals(db, new Date(), { throwOnError: true });
+} catch (error) {
+  console.error(
+    `Product signal fold FAILED: ${error instanceof Error ? error.message : String(error)}`,
+  );
+  process.exitCode = 1;
+}
 
-const monthlies = signalMonthlies(db);
-if (monthlies.length > 0) {
-  const total = monthlies.reduce((sum, row) => sum + row.events, 0);
-  console.log(`Monthly rollup now holds ${total} event count(s) across ${monthlies.length} bucket(s).`);
-} else {
-  console.log("Monthly rollup is empty: nothing has aged past the retention window yet.");
+if (result) {
+  console.log(
+    `Product signals folded: ${result.folded} row(s) older than the retention window moved to monthly counts and pruned.`,
+  );
+
+  const monthlies = signalMonthlies(db);
+  if (monthlies.length > 0) {
+    const total = monthlies.reduce((sum, row) => sum + row.events, 0);
+    console.log(`Monthly rollup now holds ${total} event count(s) across ${monthlies.length} bucket(s).`);
+  } else {
+    console.log("Monthly rollup is empty: nothing has aged past the retention window yet.");
+  }
 }

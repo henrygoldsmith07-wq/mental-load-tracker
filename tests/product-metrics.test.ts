@@ -162,6 +162,16 @@ describe("retention policy", () => {
     void scenario;
   });
 
+  it("lets the CLI fail loudly when retention cannot run", async () => {
+    await healthySharedHousehold(db);
+    const now = new Date(2026, 11, 31, 12, 0, 0, 0);
+    // Server callers swallow a broken rollup table and retry later; the CLI
+    // must not report the same "0 folded" as a healthy no-op.
+    db.exec("DROP TABLE product_signal_monthlies");
+    expect(() => foldAndPruneSignals(db, now, { throwOnError: true })).toThrow();
+    expect(() => foldAndPruneSignals(db, now)).not.toThrow();
+  });
+
   it("folds and prunes atomically so a failed run cannot double-count", async () => {
     await healthySharedHousehold(db);
     const now = new Date(2026, 11, 31, 12, 0, 0, 0);
