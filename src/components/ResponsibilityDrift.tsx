@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { Item, Membership } from "@/lib/types";
 import { describeDrift, detectDrift } from "@/lib/responsibilities.mjs";
 import { useClock } from "@/lib/ClockProvider";
@@ -25,7 +25,9 @@ export type Props = {
    */
   members?: Array<{ user_id: string; display_name?: string }>;
   /** Declared by the caller, which is the ONLY way to say "this is on me". */
-  onCarry: (label: string, carrying: boolean) => void;
+  onCarry: (label: string, carrying: boolean) => Promise<boolean> | boolean;
+  /** Announce a successful claim; the claiming row is about to disappear. */
+  onAnnounce?: (text: string) => void;
   busyLabels: Set<string>;
 };
 
@@ -58,8 +60,20 @@ export default function ResponsibilityDrift({
   partnerId,
   members,
   onCarry,
+  onAnnounce,
   busyLabels,
 }: Props) {
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  // Claiming a responsibility removes its row. Without this, the focused
+  // button is unmounted and focus falls to the top of the document, and a
+  // screen reader is told nothing about the one core forward action.
+  async function claim(label: string) {
+    const saved = await onCarry(label, true);
+    if (!saved) return;
+    onAnnounce?.(`You have got this: ${label}`);
+    headingRef.current?.focus();
+  }
+
   // One clock for this screen, so the "over N weeks" wording cannot disagree
   // with itself across a week boundary mid-render.
   const now = useClock();
@@ -94,7 +108,7 @@ export default function ResponsibilityDrift({
       <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
         Nobody has said who has it
       </p>
-      <h2 id="responsibility-drift-title" className="mt-1 text-lg font-semibold">
+      <h2 id="responsibility-drift-title" ref={headingRef} tabIndex={-1} className="mt-1 text-lg font-semibold focus:outline-none">
         Things that keep coming back
       </h2>
       <p className="mt-1 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
@@ -125,7 +139,7 @@ export default function ResponsibilityDrift({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => onCarry(observation.label, true)}
+                onClick={() => void claim(observation.label)}
                 aria-label={`I have got this: ${observation.label}`}
                 data-testid={`drift-carry-${observation.id}`}
                 className="mt-2 min-h-11 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"

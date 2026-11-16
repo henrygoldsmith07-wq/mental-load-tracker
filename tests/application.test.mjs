@@ -95,6 +95,26 @@ test("a failed invitation sign-up keeps the household intent", async () => {
   assert.match(page, /firstRun\.phase === "deferred" \|\| firstRun\.phase === "failed"/);
 });
 
+test("claiming a standing responsibility keeps focus and announces the change", async () => {
+  const [drift, unpicked, board, items] = await Promise.all([
+    source("src/components/ResponsibilityDrift.tsx"),
+    source("src/components/UnpickedPanel.tsx"),
+    source("src/components/Board.tsx"),
+    source("src/lib/items.ts"),
+  ]);
+  for (const panel of [drift, unpicked]) {
+    assert.match(panel, /headingRef\.current\?\.focus\(\)/);
+    assert.match(panel, /onAnnounce\?\.\(`You have got this:/);
+    assert.match(panel, /aria-label=\{`I have got this:/);
+    assert.match(panel, /min-h-11/);
+  }
+  assert.ok((board.match(/onAnnounce=\{announce\}/g) ?? []).length >= 2);
+  // Both carry writers report success so the panel only moves focus and
+  // announces a claim the server actually saved.
+  assert.equal((items.match(/async \(id: string, carrying: boolean\): Promise<boolean>/g) ?? []).length, 1);
+  assert.match(items, /async \(label: string, carrying: boolean\): Promise<boolean>/);
+});
+
 test("the review's two headline sentences are legible in the light theme", async () => {
   const [review, css] = await Promise.all([
     source("src/components/WeeklyReview.tsx"),

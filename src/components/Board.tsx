@@ -635,6 +635,7 @@ export default function Board({
           partnerId={partnerId}
           members={roster.members}
           onCarry={setResponsibilityCarried}
+          onAnnounce={announce}
           busyLabels={carryBusyLabels}
         />
       ) : null}
@@ -651,6 +652,7 @@ export default function Board({
           partnerId={partnerId}
           members={roster.members}
           onCarry={setCarriedBy}
+          onAnnounce={announce}
           mutatingItemIds={mutatingItemIds}
         />
       ) : null}

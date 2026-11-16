@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import type { Item, Membership } from "@/lib/types";
 import { buildUnpicked, describeUnpicked } from "@/lib/unpicked.mjs";
 import { relativeTime } from "@/lib/date";
@@ -18,7 +18,9 @@ export type Props = {
    */
   members?: Array<{ user_id: string; display_name?: string }>;
   /** Put it on yourself — the only action this panel ever offers. */
-  onCarry: (id: string, carrying: boolean) => void;
+  onCarry: (id: string, carrying: boolean) => Promise<boolean> | boolean;
+  /** Announce a successful claim; the claiming row is about to disappear. */
+  onAnnounce?: (text: string) => void;
   /** Items whose carry write is in flight, shared with the feed's buttons. */
   mutatingItemIds?: ReadonlySet<string>;
 };
@@ -48,8 +50,19 @@ export default function UnpickedPanel({
   partnerId,
   members,
   onCarry,
+  onAnnounce,
   mutatingItemIds,
 }: Props) {
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  // The row disappears once claimed; keep focus in the panel and say what
+  // happened rather than dropping a keyboard user at the top of the document.
+  async function claim(id: string, text: string) {
+    const saved = await onCarry(id, true);
+    if (!saved) return;
+    onAnnounce?.(`You have got this: ${text}`);
+    headingRef.current?.focus();
+  }
+
   // One clock for this screen, so ages cannot disagree across a boundary.
   const now = useClock();
 
@@ -82,7 +95,7 @@ export default function UnpickedPanel({
       <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
         Sitting on the board
       </p>
-      <h2 id="unpicked-title" className="mt-1 text-lg font-semibold">
+      <h2 id="unpicked-title" ref={headingRef} tabIndex={-1} className="mt-1 text-lg font-semibold focus:outline-none">
         Noticed, and not picked up yet
       </h2>
       <p className="mt-1 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
@@ -106,7 +119,7 @@ export default function UnpickedPanel({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => onCarry(item.id, true)}
+                onClick={() => void claim(item.id, item.text)}
                 aria-label={`I have got this: ${item.text}`}
                 data-testid={`unpicked-carry-${item.id}`}
                 className="min-h-11 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"

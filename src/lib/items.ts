@@ -105,8 +105,8 @@ export function useResponsibilityCarries(membership: Membership | null) {
    * declaration — see the carrying rule in AGENTS.md.
    */
   const setCarried = useCallback(
-    async (label: string, carrying: boolean) => {
-      if (!householdId || busyLabels.has(label)) return;
+    async (label: string, carrying: boolean): Promise<boolean> => {
+      if (!householdId || busyLabels.has(label)) return false;
       setActionError(null);
       setBusyLabels((previous) => new Set(previous).add(label));
       try {
@@ -115,6 +115,7 @@ export function useResponsibilityCarries(membership: Membership | null) {
           json("PATCH", { carrying }),
         );
         await refresh();
+        return true;
       } catch (requestError) {
         const typed = requestError as ApiError;
         diagnostics.record({
@@ -124,6 +125,7 @@ export function useResponsibilityCarries(membership: Membership | null) {
           code: typed.code,
         });
         setActionError(typed.message);
+        return false;
       } finally {
         setBusyLabels((previous) => {
           const next = new Set(previous);
@@ -578,8 +580,8 @@ export function useHouseholdItems(membership: Membership | null) {
    * tapping again, so the error is surfaced but never blocks the board.
    */
   const setCarriedBy = useCallback(
-    async (id: string, carrying: boolean) => {
-      if (id.startsWith("pending:") || mutatingRef.current.has(id)) return;
+    async (id: string, carrying: boolean): Promise<boolean> => {
+      if (id.startsWith("pending:") || mutatingRef.current.has(id)) return false;
       mutatingRef.current.add(id);
       setActionError(null);
       setMutatingItemIds((previous) => new Set(previous).add(id));
@@ -591,6 +593,7 @@ export function useHouseholdItems(membership: Membership | null) {
         setServerItems((previous) =>
           previous.map((item) => (item.id === id ? updated : item)),
         );
+        return true;
       } catch (requestError) {
         const typed = requestError as ApiError;
         diagnostics.record({
@@ -600,6 +603,7 @@ export function useHouseholdItems(membership: Membership | null) {
           code: typed.code,
         });
         setActionError(typed.message);
+        return false;
       } finally {
         mutatingRef.current.delete(id);
         setMutatingItemIds((previous) => {
