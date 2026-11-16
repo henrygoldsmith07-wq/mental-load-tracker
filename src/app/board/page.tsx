@@ -149,6 +149,9 @@ export default function BoardPage() {
   return (
     <div className="flex flex-1 flex-col items-center bg-zinc-50 px-6 py-10 dark:bg-black">
       <main className="flex w-full flex-col items-center gap-3">
+        {/* The board's visible headings are h2 sections; a screen reader still
+            needs a top-level heading to orient on. */}
+        <h1 className="sr-only">Your household board</h1>
         {membershipError && (
           <p
             role="status"
