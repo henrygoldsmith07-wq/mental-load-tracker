@@ -53,7 +53,6 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
   const [legacyCode, setLegacyCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   /**
    * Set the household up, now that the account exists.
@@ -125,7 +124,6 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
     e.preventDefault();
     if (submitting) return;
     setError(null);
-    setNotice(null);
     setSubmitting(true);
 
     if (mode === "sign-in") {
@@ -390,12 +388,6 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
           {error}
         </p>
       )}
-      {notice && (
-        <p role="status" className="text-sm text-emerald-800 dark:text-emerald-400">
-          {notice}
-        </p>
-      )}
-
       <button
         type="submit"
         disabled={submitting || !canSubmit}
