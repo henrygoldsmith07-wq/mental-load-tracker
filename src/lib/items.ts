@@ -13,6 +13,7 @@ import {
 import { createDiagnostics } from "./diagnostics.mjs";
 import {
   loadPendingWrites,
+  MAX_PENDING_WRITES,
   pendingWritesKey,
   savePendingWrites,
 } from "./pendingWrites.mjs";
@@ -186,22 +187,26 @@ export function useHouseholdItems(membership: Membership | null) {
    */
   const updatePending = useCallback(
     (next: PendingWrite[], pruneConfirmed = true) => {
-      pendingRef.current = next;
-      setPendingWrites(next);
+      // The durable queue is capped at the newest 100. Cap the in-memory copy
+      // too, or a long offline session shows unsaved rows that vanish on
+      // reload because localStorage never held them.
+      const bounded = next.length > MAX_PENDING_WRITES ? next.slice(-MAX_PENDING_WRITES) : next;
+      pendingRef.current = bounded;
+      setPendingWrites(bounded);
       if (pruneConfirmed) {
         setConfirmedNonces((previous) => {
           if (previous.size === 0) return previous;
-          const pruned = pruneConfirmedNonces(previous, next);
+          const pruned = pruneConfirmedNonces(previous, bounded);
           return pruned.size === previous.size ? previous : pruned;
         });
       }
       if (storageKey && typeof window !== "undefined") {
         const storage = browserStorage();
         const fullyPersisted = storage
-          ? savePendingWrites(storage, storageKey, next)
+          ? savePendingWrites(storage, storageKey, bounded)
           : false;
-        setDurabilityLimited(next.length > 0 && !fullyPersisted);
-      } else if (next.length === 0) {
+        setDurabilityLimited(bounded.length > 0 && !fullyPersisted);
+      } else if (bounded.length === 0) {
         setDurabilityLimited(false);
       }
     },
@@ -457,6 +462,13 @@ export function useHouseholdItems(membership: Membership | null) {
       color: membership?.color ?? "#6366f1",
     };
     setPending([...pendingRef.current, entry]);
+    if (flushingRef.current) {
+      // The serialized flush loop drains the queue and will POST this entry
+      // when it reaches it. Posting here as well sends the same nonce twice;
+      // the server's unique index turns the second into a 500 and a spurious
+      // "offline" flash on a healthy connection.
+      return true;
+    }
     try {
       const created = await api<Item>(`/api/households/${householdId}/items`, json("POST", { text: trimmed, clientNonce: nonce }));
       // The POST already returned the authoritative row. Show it before the

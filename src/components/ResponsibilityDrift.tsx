@@ -126,8 +126,9 @@ export default function ResponsibilityDrift({
                 type="button"
                 disabled={busy}
                 onClick={() => onCarry(observation.label, true)}
+                aria-label={`I have got this: ${observation.label}`}
                 data-testid={`drift-carry-${observation.id}`}
-                className="mt-2 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                className="mt-2 min-h-11 rounded-lg border border-zinc-300 px-3 py-1.5 text-sm font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
               >
                 {busy ? "Saving…" : "I have got this"}
               </button>

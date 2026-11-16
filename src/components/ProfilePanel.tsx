@@ -15,7 +15,7 @@ export default function ProfilePanel({ membership, onMembershipChanged }: Props)
   const [name, setName] = useState(membership.display_name);
   const [color, setColor] = useState(membership.color);
   const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const panelId = useId();
 
   function toggle() {
@@ -37,10 +37,10 @@ export default function ProfilePanel({ membership, onMembershipChanged }: Props)
     const result = await updateHouseholdProfile(membership.household_id, trimmed, color);
     setSaving(false);
     if (result.error) {
-      setNote(result.error);
+      setNote({ text: result.error, error: true });
       return;
     }
-    setNote("Saved.");
+    setNote({ text: "Saved.", error: false });
     await onMembershipChanged();
   }
 
@@ -60,11 +60,18 @@ export default function ProfilePanel({ membership, onMembershipChanged }: Props)
             <legend>Your colour</legend>
             <div className="mt-1 flex gap-2">
               {IDENTITY_COLORS.map(({ hex, name: colorName }) => (
-                <button key={hex} type="button" onClick={() => setColor(hex)} aria-label={`Choose ${colorName}`} aria-pressed={color === hex} style={{ backgroundColor: hex }} className="h-11 w-11 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100" />
+                <button key={hex} type="button" onClick={() => setColor(hex)} aria-label={`Choose ${colorName}`} aria-pressed={color === hex} style={{ backgroundColor: hex }} className={`h-11 w-11 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${color === hex ? "ring-2 ring-offset-2 ring-zinc-900 dark:ring-offset-black dark:ring-zinc-100" : ""}`} />
               ))}
             </div>
           </fieldset>
-          {note && <p role="status" className="text-xs text-zinc-600 dark:text-zinc-400">{note}</p>}
+          {note && (
+            <p
+              role={note.error ? "alert" : "status"}
+              className={`text-xs ${note.error ? "text-red-700 dark:text-red-400" : "text-zinc-600 dark:text-zinc-400"}`}
+            >
+              {note.text}
+            </p>
+          )}
           <button type="submit" disabled={saving || !name.trim()} className="min-h-11 self-start rounded-md border border-zinc-300 px-3 py-2 text-xs font-medium disabled:opacity-50 dark:border-zinc-700">
             {saving ? "Saving…" : "Save profile"}
           </button>
@@ -73,3 +80,4 @@ export default function ProfilePanel({ membership, onMembershipChanged }: Props)
     </section>
   );
 }
+

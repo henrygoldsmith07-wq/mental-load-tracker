@@ -70,7 +70,9 @@ export function loadPendingWrites(storage, key) {
       return [];
     }
 
-    const valid = parsed.filter(isPendingWrite).slice(0, MAX_PENDING_WRITES);
+    // Keep the NEWEST entries, matching savePendingWrites. Taking the oldest
+    // slice here would restore exactly the captures the cap was meant to keep.
+    const valid = parsed.filter(isPendingWrite).slice(-MAX_PENDING_WRITES);
     if (valid.length !== parsed.length) {
       if (valid.length) {
         storage.setItem(key, JSON.stringify(valid));

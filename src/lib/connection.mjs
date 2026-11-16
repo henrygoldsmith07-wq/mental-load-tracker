@@ -35,14 +35,13 @@ export function isRetryableWriteError(message, status) {
   }
 
   const text = String(message ?? "").toLowerCase();
-  return (
-    text.includes("fetch") ||
-    text.includes("network") ||
-    text.includes("timeout") ||
-    text.includes("timed out") ||
-    text.includes("failed to") ||
-    /\b5\d{2}\b/.test(text)
-  );
+  // No HTTP status means no response arrived — a transport failure. Browser
+  // error text varies ("Load failed", "Connection reset", a bare TypeError
+  // message), so a substring allowlist silently classified unknown ones as
+  // PERMANENT and dropped captures. Classify by the missing status instead,
+  // keeping a narrow escape for messages that can only mean validation.
+  if (/invalid|validation|too long|required|must be|not allowed/.test(text)) return false;
+  return true;
 }
 
 /**

@@ -614,7 +614,7 @@ export default function WeeklyReview({
 
       <div className="flex flex-col gap-2">
         <StepHeading number={6}>A conversation prompt</StepHeading>
-        <p className="text-base leading-7 text-zinc-800 dark:text-zinc-200">
+        <p className="text-base leading-7 text-zinc-700 dark:text-zinc-200">
           {conversation.sentence}
         </p>
         {redistribution && (
@@ -645,7 +645,7 @@ export default function WeeklyReview({
           to answer it is while the conversation is still fresh. */}
       <div className="flex flex-col gap-2" data-testid="next-week-change">
         <StepHeading number={7}>What should we change next week?</StepHeading>
-        <p className="text-base leading-7 text-zinc-800 dark:text-zinc-200">
+        <p className="text-base leading-7 text-zinc-700 dark:text-zinc-200">
           {nextWeek.sentence}
         </p>
         {nextWeek.candidates.length > 0 ? (

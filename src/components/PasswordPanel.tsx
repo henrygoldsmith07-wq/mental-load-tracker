@@ -8,7 +8,7 @@ export default function PasswordPanel() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [changing, setChanging] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const panelId = useId();
 
   async function submit(e: React.FormEvent) {
@@ -19,13 +19,13 @@ export default function PasswordPanel() {
     const result = await changeAccountPassword(currentPassword, nextPassword);
     setChanging(false);
     if (result.error || !result.data) {
-      setNote(result.error ?? "Could not change your password.");
+      setNote({ text: result.error ?? "Could not change your password.", error: true });
       return;
     }
     setCurrentPassword("");
     setNextPassword("");
     const others = Math.max(0, result.data.revokedSessions - 1);
-    setNote(others > 0 ? "Password changed. Other devices signed out." : "Password changed.");
+    setNote({ text: others > 0 ? "Password changed. Other devices signed out." : "Password changed.", error: false });
   }
 
   return (
@@ -45,7 +45,14 @@ export default function PasswordPanel() {
             <span>New password</span>
             <input type="password" value={nextPassword} onChange={(e) => setNextPassword(e.target.value)} autoComplete="new-password" minLength={10} required className="rounded-md border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700" />
           </label>
-          {note && <p role="status" className="text-xs text-zinc-600 dark:text-zinc-400">{note}</p>}
+          {note && (
+            <p
+              role={note.error ? "alert" : "status"}
+              className={`text-xs ${note.error ? "text-red-700 dark:text-red-400" : "text-zinc-600 dark:text-zinc-400"}`}
+            >
+              {note.text}
+            </p>
+          )}
           <button type="submit" disabled={changing || !currentPassword || nextPassword.length < 10} className="min-h-11 self-start rounded-md border border-zinc-300 px-3 py-2 text-xs font-medium disabled:opacity-50 dark:border-zinc-700">
             {changing ? "Changing…" : "Change password"}
           </button>

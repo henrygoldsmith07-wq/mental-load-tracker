@@ -47,8 +47,11 @@ test("offline capture recovery retries without a network transition", async () =
   const items = await fs.readFile(path.join(appRoot, "src/lib/items.ts"), "utf8");
 
   assert.match(items, /const storage = browserStorage\(\)/);
-  assert.match(items, /savePendingWrites\(storage, storageKey, next\)/);
+  assert.match(items, /savePendingWrites\(storage, storageKey, bounded\)/);
   assert.match(items, /loadPendingWrites\(storage, storageKey\)/);
+  // In-memory and durable queues share one cap: a long offline session must
+  // not show unsaved rows that localStorage never held.
+  assert.match(items, /next\.slice\(-MAX_PENDING_WRITES\)/);
   assert.match(items, /RESPONSIVE_POLL_MS/);
   assert.match(items, /setTimeout\(tick/);
   assert.match(items, /if \(pendingRef\.current\.length\) void flushPendingWrites\(\)/);

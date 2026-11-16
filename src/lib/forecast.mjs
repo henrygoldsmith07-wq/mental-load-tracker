@@ -89,7 +89,9 @@ export function forecastUpcomingWork(
     if (daysUntil === 0 && dated.some((entry) => dateKey(entry.date) === todayKey)) {
       daysUntil = 7;
     }
-    if (daysUntil > horizonDays) continue;
+    // A projection a full week out is the EIGHTH day when today already had
+    // one, which sits outside a seven-day horizon. `>` let it through.
+    if (daysUntil >= horizonDays) continue;
 
     const nextDate = addDays(today, daysUntil);
     forecast.push({

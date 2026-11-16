@@ -95,6 +95,29 @@ test("a failed invitation sign-up keeps the household intent", async () => {
   assert.match(page, /firstRun\.phase === "deferred" \|\| firstRun\.phase === "failed"/);
 });
 
+test("the review's two headline sentences are legible in the light theme", async () => {
+  const [review, css] = await Promise.all([
+    source("src/components/WeeklyReview.tsx"),
+    source("src/app/globals.css"),
+  ]);
+  // zinc-800 is aliased to --line (#dcdce1 in light mode) — a border colour.
+  // It made the conversation prompt and closing answer near-invisible on white.
+  assert.doesNotMatch(review, /text-zinc-800/);
+  assert.match(css, /--color-zinc-700: var\(--ink-2\)/);
+});
+
+test("settings forms distinguish a failed save from a success", async () => {
+  const panels = await Promise.all([
+    source("src/components/HouseholdNamePanel.tsx"),
+    source("src/components/ProfilePanel.tsx"),
+    source("src/components/PasswordPanel.tsx"),
+  ]);
+  for (const panel of panels) {
+    assert.match(panel, /role=\{note\.error \? "alert" : "status"\}/);
+    assert.match(panel, /note\.error \? "text-red-700/);
+  }
+});
+
 test("a revoked or accepted invitation retires the copyable link", async () => {
   const panel = await source("src/components/InvitePanel.tsx");
   assert.match(panel, /setInviteId\(result\.data\.invitationId\)/);
@@ -1394,6 +1417,22 @@ test("the quiet forecast projects recent rhythms without inventing deadlines", a
     capture(-7, "Future supplies"),
   ], now);
   assert.deepEqual(silent, []);
+
+  // A rhythm whose typical day is TODAY must not project a eighth-day item
+  // under a seven-day horizon. The "already captured today" branch used to
+  // set daysUntil = 7 and the `> horizon` guard let it through.
+  const sunday = new Date(2026, 7, 23, 12); // Sunday
+  const onSunday = (daysAgo, text) => {
+    const date = new Date(sunday);
+    date.setDate(date.getDate() - daysAgo);
+    return { text, created_at: date.toISOString() };
+  };
+  const sameDay = forecastUpcomingWork([
+    onSunday(0, "Put the bins out"),
+    onSunday(7, "Put the bins out"),
+    onSunday(14, "Put the bins out"),
+  ], sunday);
+  assert.deepEqual(sameDay, []);
 
   const [review, board, readme] = await Promise.all([
     source("src/components/WeeklyReview.tsx"),

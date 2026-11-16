@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   deleteHousehold,
   leaveHousehold,
@@ -55,6 +55,27 @@ export default function HouseholdSettings({
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
   const panelId = useId();
+  const confirmTitleId = useId();
+  const confirmTitleRef = useRef<HTMLParagraphElement | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+
+  // The confirmation is the last safeguard before deleting a shared board or
+  // removing a partner. A screen reader must be told WHICH action is being
+  // confirmed, and focus must not stay on the trigger behind the new content.
+  useEffect(() => {
+    if (!confirmation) return;
+    if (!returnFocusRef.current) {
+      returnFocusRef.current = document.activeElement as HTMLElement | null;
+    }
+    confirmTitleRef.current?.focus();
+  }, [confirmation]);
+
+  function cancelConfirmation() {
+    setConfirmation(null);
+    const trigger = returnFocusRef.current;
+    returnFocusRef.current = null;
+    trigger?.focus();
+  }
 
   const partner = useMemo(
     () => members.find((member) => member.user_id !== membership.user_id) ?? null,
@@ -285,10 +306,16 @@ export default function HouseholdSettings({
             <div
               role="alertdialog"
               aria-modal="false"
+              aria-labelledby={confirmTitleId}
               className="flex flex-col gap-3 rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-950 dark:bg-red-950"
             >
               <div>
-                <p className="font-medium text-red-900 dark:text-red-100">
+                <p
+                  id={confirmTitleId}
+                  ref={confirmTitleRef}
+                  tabIndex={-1}
+                  className="font-medium text-red-900 dark:text-red-100 focus:outline-none"
+                >
                   {confirmationCopy.title}
                 </p>
                 <p className="mt-1 text-xs text-red-800 dark:text-red-200">
@@ -307,7 +334,7 @@ export default function HouseholdSettings({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setConfirmation(null)}
+                  onClick={cancelConfirmation}
                   disabled={busy}
                   className="min-h-11 rounded-md border border-red-300 px-3 py-2 text-xs font-medium text-red-800 disabled:opacity-50 dark:border-red-900 dark:text-red-200"
                 >

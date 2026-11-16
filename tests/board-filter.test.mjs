@@ -79,6 +79,26 @@ test("'someone on it' means somebody has taken it on", () => {
   assert.deepEqual(filterBoardItems(BOARD, "", "carried", "u-sam").map((i) => i.id), ["supplies"]);
 });
 
+test("'someone on it' includes rows covered by a standing responsibility", () => {
+  // withResponsibilityCarries annotates this row and describeCarry renders it
+  // as "part of something you have got". A filter that hid it would make the
+  // same screen say both "someone has got this" and "nobody has" — the exact
+  // contradiction the resolution rule exists to prevent.
+  const standing = item({
+    id: "standing",
+    text: "Household supplies run",
+    responsibility_carried_by: "u-alex",
+  });
+  assert.deepEqual(filterBoardItems([standing], "", "carried", "u-alex").map((i) => i.id), [
+    "standing",
+  ]);
+  // "Someone on it" is not viewer-specific: the row is covered whether the
+  // reader is its carrier or their partner.
+  assert.deepEqual(filterBoardItems([standing], "", "carried", "u-sam").map((i) => i.id), [
+    "standing",
+  ]);
+});
+
 test("search and filter combine rather than one overriding the other", () => {
   assert.deepEqual(filterBoardItems(BOARD, "school", "done", "u-sam"), []);
   assert.deepEqual(filterBoardItems(BOARD, "buy", "carried", "u-sam").map((i) => i.id), [

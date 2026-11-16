@@ -8,7 +8,7 @@ export default function HouseholdNamePanel({ membership, onRenamed }: { membersh
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(membership.household_name);
   const [saving, setSaving] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const panelId = useId();
   const isOwner = membership.role === "owner";
 
@@ -21,10 +21,10 @@ export default function HouseholdNamePanel({ membership, onRenamed }: { membersh
     const result = await renameHousehold(membership.household_id, trimmed);
     setSaving(false);
     if (result.error) {
-      setNote(result.error);
+      setNote({ text: result.error, error: true });
       return;
     }
-    setNote("Saved.");
+    setNote({ text: "Saved.", error: false });
     await onRenamed();
   }
 
@@ -41,7 +41,14 @@ export default function HouseholdNamePanel({ membership, onRenamed }: { membersh
               <span>Name both of you see</span>
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required className="rounded-md border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700" />
             </label>
-            {note && <p role="status" className="text-xs text-zinc-600 dark:text-zinc-400">{note}</p>}
+            {note && (
+              <p
+                role={note.error ? "alert" : "status"}
+                className={`text-xs ${note.error ? "text-red-700 dark:text-red-400" : "text-zinc-600 dark:text-zinc-400"}`}
+              >
+                {note.text}
+              </p>
+            )}
             <button type="submit" disabled={saving || !name.trim()} className="min-h-11 self-start rounded-md border border-zinc-300 px-3 py-2 text-xs font-medium disabled:opacity-50 dark:border-zinc-700">
               {saving ? "Saving…" : "Save name"}
             </button>

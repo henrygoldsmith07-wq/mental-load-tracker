@@ -20,6 +20,13 @@ test("HTTP throttling and server failures keep captures queued", () => {
   assert.equal(isRetryableWriteError("Forbidden", 403), false);
   assert.equal(isRetryableWriteError("Failed to authorize", 403), false);
   assert.equal(isRetryableWriteError("Failed to validate", 400), false);
+
+  // A fetch rejection has NO status and its message varies by browser. All of
+  // these must stay queued; an unknown error is not evidence of a bad capture.
+  assert.equal(isRetryableWriteError("Load failed", undefined), true);
+  assert.equal(isRetryableWriteError("Connection reset", undefined), true);
+  assert.equal(isRetryableWriteError("TypeError", undefined), true);
+  assert.equal(isRetryableWriteError("The text is invalid", undefined), false);
 });
 
 test("hard-rejected captures are shown to the user, not silently dropped", async () => {
@@ -65,6 +72,9 @@ test("hard-rejected captures are shown to the user, not silently dropped", async
     2,
     "direct capture and queued flush both show the confirmed row first",
   );
+  // A capture made while a flush is in flight must not POST its own nonce:
+  // the flush loop already owns the queue and will send it once.
+  assert.match(items, /if \(flushingRef\.current\) \{[\s\S]{0,600}return true;/);
 });
 
 test("several things listed at once become several captures", async () => {

@@ -54,7 +54,11 @@ export function filterBoardItems(items, query, filter, userId) {
     if (filter === "open" && item.resolved) return false;
     if (filter === "done" && !item.resolved) return false;
     if (filter === "mine" && item.created_by !== userId) return false;
-    if (filter === "carried" && !item.carried_by_user_id) return false;
+    // The row may be covered by a standing responsibility instead of a
+    // direct carry. withResponsibilityCarries has already annotated it, and
+    // describeCarry rendered that as "someone has got this" — the filter must
+    // answer the same question or the board contradicts itself on one screen.
+    if (filter === "carried" && !item.carried_by_user_id && !item.responsibility_carried_by) return false;
     if (needle && !String(item.text ?? "").toLowerCase().includes(needle)) return false;
     return true;
   });

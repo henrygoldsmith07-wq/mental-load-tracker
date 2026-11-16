@@ -116,6 +116,16 @@ export default function OnboardingForm({
         >
           Join with invite
         </button>
+        <button
+          type="button"
+          onClick={() => setMode("legacy")}
+          aria-pressed={mode === "legacy"}
+          className={`flex-1 rounded-md py-2 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
+            mode === "legacy" ? "bg-white shadow-sm dark:bg-zinc-800" : "text-zinc-600 dark:text-zinc-400"
+          }`}
+        >
+          Migrate
+        </button>
       </div>
 
       {mode === "invite" && (
