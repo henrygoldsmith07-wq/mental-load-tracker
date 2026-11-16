@@ -45,8 +45,15 @@ export const AWARENESS_QUESTION_VERSION = "awareness-v3";
 /** Primary gate: minimum ANSWERED probes, split across two windows. */
 export const PRIMARY_MIN_PROBES = 4;
 export const PROBE_WINDOW_MIN = 2;
-/** Secondary descriptive summaries need this many answered self-reports. */
-export const SECONDARY_MIN_WEEKS = 3;
+/**
+ * Secondary descriptive summaries need this many answered self-reports.
+ *
+ * Four, not three: the halves are 2 and 2, so the late verdict rests on at
+ * least two weeks. With three, the late half was a single week and one
+ * anomalous answer decided the direction outright — the exact false pattern
+ * this layer exists to avoid.
+ */
+export const SECONDARY_MIN_WEEKS = 4;
 
 /**
  * Classify one week's evidence states. Missing stays missing:

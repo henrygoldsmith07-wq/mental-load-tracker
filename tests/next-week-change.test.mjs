@@ -132,6 +132,27 @@ test("putting something down is a candidate too", () => {
   assert.match(release.because, /has not come up in a while/i);
 });
 
+test("a recently finished occurrence still means the responsibility is coming up", () => {
+  // A standing responsibility returns as a NEW row that someone marks done.
+  // Looking only at open rows used to call a job that happened yesterday
+  // "not come up in a while" and tell its carrier to put it down.
+  const items = [
+    captured("a", "Put the bins out", 1, "Alex", {
+      resolved: true,
+      resolved_by_user_id: userIdFor("Alex"),
+      resolved_at: daysAgo(1),
+    }),
+  ];
+  const carried = [{ label: "Put the bins out", carried_by_user_id: userIdFor("Alex") }];
+  const result = change(items, carried, { viewerId: "u-alex" });
+
+  assert.equal(
+    result.candidates.some((candidate) => candidate.action === "release"),
+    false,
+    "the record shows it happened yesterday",
+  );
+});
+
 test("a release is never suggested for somebody else's carry", () => {
   const items = [captured("a", "Something else entirely", 2, "Alex")];
   const carried = [{ label: "Pool maintenance", carried_by_user_id: userIdFor("Sam") }];

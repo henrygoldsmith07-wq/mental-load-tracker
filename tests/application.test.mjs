@@ -322,6 +322,9 @@ test("categories are inferred locally from the item's own words", async () => {
 
   // Word boundaries hold: "redesign" is not "sign".
   assert.equal(inferCategory("Redesign the garden borders").id, "home");
+  // Both spellings are the same household keyword, not two different provinces.
+  assert.equal(inferCategory("mold in the bathroom").id, "home");
+  assert.equal(inferCategory("mould in the bathroom").id, "home");
 
   // Absence stays honest — no keyword, no category, never a guess.
   assert.equal(inferCategory("Call Marta on Saturday morning"), null);
@@ -950,6 +953,24 @@ test("the awareness quiz has deterministic ground truth or stays silent", async 
     }),
     null,
   );
+});
+
+test("three self-report weeks cannot produce a directional secondary verdict", async () => {
+  const study = await import("../src/lib/study.mjs");
+  const week = (offsetWeeks) =>
+    new Date(Date.UTC(2026, 6, 5 + offsetWeeks * 7, 12)).toISOString().slice(0, 10);
+  const at = new Date(Date.UTC(2026, 7, 16));
+  const records = [
+    { week: week(0), clarity: 1, followThrough: 1 },
+    { week: week(1), clarity: 1, followThrough: 1 },
+    { week: week(2), clarity: 3, followThrough: 3 },
+  ];
+
+  // With a minimum of three, splitHalves made the late half a SINGLE week, so
+  // one anomalous answer decided the direction — the false pattern the study
+  // layer exists to avoid.
+  const evidence = study.analyseEvidence(study.buildStudyTimeline(records, at));
+  assert.equal(evidence.subjectiveClarity.verdict, "earlyPatternOnly");
 });
 
 test("the study layer gates claims and exports without content leakage", async () => {

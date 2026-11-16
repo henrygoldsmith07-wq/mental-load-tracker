@@ -44,7 +44,7 @@ import {
 } from "./loadState.mjs";
 import { buildMonthlyReview } from "./patterns.mjs";
 import { buildRhythms, sameResponsibility, weekKeyOf, weekdayName } from "./rhythm.mjs";
-import { detectDrift } from "./responsibilities.mjs";
+import { detectDrift, RESPONSIBILITY_MAX_DAYS_SINCE } from "./responsibilities.mjs";
 import { summarizeWeek } from "./weekly.mjs";
 
 /** How many recurrences the review will name at most. */
@@ -337,9 +337,18 @@ export function buildNextWeekChange(items, carries = [], options = {}) {
   if (options.viewerId) {
     for (const carry of held) {
       if (carry.carried_by_user_id !== options.viewerId) continue;
-      const stillComing = list.some(
-        (item) => !item?.resolved && sameResponsibility(carry.label, String(item?.text ?? "")),
-      );
+      // A standing responsibility comes back as a NEW row each time, which is
+      // then marked done. Looking only at open rows therefore read a healthy,
+      // active job as "has not come up in a while" and offered to put it down.
+      // Judge by when it was last noticed, whatever its resolved state, using
+      // the same window the drift engine uses for a standing responsibility.
+      const windowMs = RESPONSIBILITY_MAX_DAYS_SINCE * 86_400_000;
+      const stillComing = list.some((item) => {
+        if (!sameResponsibility(carry.label, String(item?.text ?? ""))) return false;
+        const seen = new Date(item?.created_at ?? "");
+        if (Number.isNaN(seen.getTime())) return false;
+        return now.getTime() - seen.getTime() <= windowMs;
+      });
       if (stillComing) continue;
       candidates.push({
         id: `change:release:${carry.label}`,

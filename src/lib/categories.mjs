@@ -56,7 +56,7 @@ const CATEGORIES = [
     id: "home",
     label: "Home",
     pattern:
-      /\b(?:bins?|recycling|laundry|washing machines?|tumble dryers?|dishwashers?|hoover\w*|vacuums?|boilers?|heating|radiators?|lightbulbs?|smoke alarms?|batteries|gutters?|gardens?|lawns?|weeds?|mo[u]ld|damp|leaks?|drips?|filters?|doorbells?|locksmiths?|furniture|declutter\w*|ironing|bedding|towels?)\b/i,
+      /\b(?:bins?|recycling|laundry|washing machines?|tumble dryers?|dishwashers?|hoover\w*|vacuums?|boilers?|heating|radiators?|lightbulbs?|smoke alarms?|batteries|gutters?|gardens?|lawns?|weeds?|mou?ld|damp|leaks?|drips?|filters?|doorbells?|locksmiths?|furniture|declutter\w*|ironing|bedding|towels?)\b/i,
   },
 ];
 
