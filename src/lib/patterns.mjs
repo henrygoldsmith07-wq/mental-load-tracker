@@ -24,7 +24,7 @@ import {
   createDoerResolver,
   describeAttribution,
 } from "./attribution.mjs";
-import { balanceFromShares, buildRhythms } from "./rhythm.mjs";
+import { balanceFromShares, buildRhythms, CLOCK_SKEW_TOLERANCE_MS } from "./rhythm.mjs";
 
 /**
  * Re-exported, not redefined. This number was previously a byte-for-byte copy
@@ -511,7 +511,7 @@ export function findQuietForecast(items, now = new Date()) {
     if (item?.pending || !item?.created_at) continue;
     const createdMs = new Date(item.created_at).getTime();
     if (Number.isNaN(createdMs)) continue;
-    if (createdMs < cutoffMs || createdMs > nowMs) continue;
+    if (createdMs < cutoffMs || createdMs > nowMs + CLOCK_SKEW_TOLERANCE_MS) continue;
     recent.push(item);
   }
   if (recent.length < FORECAST_MIN_ITEMS) return null;

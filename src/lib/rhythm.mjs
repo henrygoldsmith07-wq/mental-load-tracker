@@ -54,6 +54,18 @@ export const RHYTHM_MIN_CAPTURES = 2;
 /** Default look-back: long enough for a monthly rhythm, short enough to stay current. */
 export const RHYTHM_DEFAULT_WINDOW_DAYS = 120;
 
+/**
+ * How far ahead of the reference clock a capture may be dated before it is
+ * treated as real clock skew rather than simply "now". A row stamped a few
+ * milliseconds before a later render's clock is ordinary, not a bad record;
+ * dropping it made whole panels contradict the board that showed it. This
+ * lives here so every reader of a household history — load, rhythms,
+ * longitudinal, forecast — uses the one value.
+ *
+ * Re-exported by `loadState.mjs`, which has always owned the public name.
+ */
+export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000;
+
 const DAY_MS = 86_400_000;
 
 const WEEKDAY_NAMES = [
@@ -263,7 +275,7 @@ export function buildRhythms(items, options = {}) {
     .filter((item) => item && !item.pending)
     .map((item) => ({ item, date: validDate(item?.created_at) }))
     .filter((entry) => entry.date !== null)
-    .filter(({ date }) => date.getTime() <= nowMs)
+    .filter(({ date }) => date.getTime() <= nowMs + CLOCK_SKEW_TOLERANCE_MS)
     .filter(({ date }) => date.getTime() >= oldestMs)
     .filter(({ item }) => isRecognisableText(item.text))
     .sort((a, b) => {

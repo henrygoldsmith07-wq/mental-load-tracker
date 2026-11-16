@@ -534,6 +534,27 @@ describe("responsibility carries are self-declared and cannot be assigned", () =
     deleteHousehold(db, owner.id, household.householdId);
     expect(count().n).toBe(0);
   });
+
+  it("clears a departing member's standing carry", async () => {
+    const { owner, partner, household } = await couple("depart");
+    setResponsibilityCarried(db, partner.id, household.householdId, "Groceries", true);
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(1);
+
+    removeMember(db, owner.id, household.householdId, partner.id);
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(0);
+  });
+
+  it("lets the remaining partner claim a responsibility the leaver held", async () => {
+    const { owner, partner, household } = await couple("reclaim");
+    setResponsibilityCarried(db, partner.id, household.householdId, "Groceries", true);
+    expect(() => setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true))
+      .toThrowError(/someone else has said they have this/i);
+
+    // Leaving clears the ghost row, so the survivor can now say they have it.
+    leaveHousehold(db, partner.id, household.householdId);
+    const claimed = setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+    expect(claimed).toMatchObject({ carried_by_user_id: owner.id });
+  });
 });
 
 describe("the invitation lifecycle cannot be sprayed or replayed", () => {

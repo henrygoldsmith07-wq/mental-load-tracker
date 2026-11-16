@@ -30,7 +30,12 @@
  * recorded nothing produces no trend at all rather than a trend about zero.
  */
 
-import { balanceFromShares, noticedIdentity, weekKeyOf } from "./rhythm.mjs";
+import {
+  balanceFromShares,
+  CLOCK_SKEW_TOLERANCE_MS,
+  noticedIdentity,
+  weekKeyOf,
+} from "./rhythm.mjs";
 
 /** How many weeks a longitudinal view covers. */
 export const LONGITUDINAL_WEEKS = 8;
@@ -86,7 +91,7 @@ function indexWeeks(items, now) {
     const date = validDate(item?.created_at);
     if (!date) continue;
     const ms = date.getTime();
-    if (ms > nowMs || ms < oldestMs) continue;
+    if (ms > nowMs + CLOCK_SKEW_TOLERANCE_MS || ms < oldestMs) continue;
 
     const key = weekKeyOf(date);
     const week = weeks.get(key) ?? {
@@ -131,6 +136,7 @@ function indexWeeks(items, now) {
         (a, b) => b.count - a.count || a.name.localeCompare(b.name),
       );
       const top = people[0] ?? null;
+      const topShare = top && week.captured > 0 ? top.count / week.captured : 0;
       return {
         key: week.key,
         label: week.label,
@@ -139,10 +145,11 @@ function indexWeeks(items, now) {
         handedOver: week.handedOver,
         open: week.open,
         people,
-        topShare: top && week.captured > 0 ? top.count / week.captured : 0,
+        topShare,
         // Evenness of the NOTICING only. Read the header before naming this a
-        // balance of anything else.
-        balance: balanceFromShares(top?.count ?? 0, Math.max(people.length, 1)),
+        // balance of anything else. It takes a SHARE, not the winner's raw
+        // count: passing the count clamps to 1 and calls every week one-sided.
+        balance: balanceFromShares(topShare, Math.max(people.length, 1)),
       };
     });
 }
@@ -423,7 +430,7 @@ export function describeNoticeBalance(balance, options = {}) {
         `${measure.value === 1 ? "was" : "were"} noticed by one of you and marked done by the other.`
       : null,
     observe: concentrating
-      ? `Compared with the weeks before, noticing has been more one-sided — ${concentrating.sharePhrase} went to one person in each of the last few weeks.`
+      ? `Compared with the weeks before, noticing has been more one-sided — ${concentrating.sharePhrase} went to one person across the last few weeks.`
       : spreading
         ? `Compared with the weeks before, noticing has been landing more evenly between you.`
         : null,

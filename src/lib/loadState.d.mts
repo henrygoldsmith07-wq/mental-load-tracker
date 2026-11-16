@@ -8,6 +8,8 @@
 
 export const STALE_OPEN_WEEKS: number;
 export const UNHELD_PREVIEW_LIMIT: number;
+/** Defined once in rhythm.mjs; re-exported here for existing callers. */
+export const CLOCK_SKEW_TOLERANCE_MS: number;
 
 export type OpenLooseEnd = {
   id: string | undefined;

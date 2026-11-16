@@ -48,6 +48,9 @@ export const RHYTHM_MATCH_THRESHOLD: number;
 export const RHYTHM_MIN_CAPTURES: number;
 export const RHYTHM_DEFAULT_WINDOW_DAYS: number;
 
+/** How far ahead of the reference clock a capture is still treated as "now". */
+export const CLOCK_SKEW_TOLERANCE_MS: number;
+
 export function sameResponsibility(left: string, right: string): boolean;
 export function isRecognisableText(value: string): boolean;
 export function representativeLabel(

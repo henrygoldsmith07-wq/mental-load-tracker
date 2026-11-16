@@ -30,7 +30,16 @@
  * Free of I/O and React so `node --test` can exercise it with a fixed clock.
  */
 
-import { sameResponsibility, weekKeyOf } from "./rhythm.mjs";
+import {
+  CLOCK_SKEW_TOLERANCE_MS,
+  sameResponsibility,
+  weekKeyOf,
+} from "./rhythm.mjs";
+
+// The tolerance is defined beside the week and identity rules it serves, so
+// every history reader shares one value. Keep the public name this module has
+// always exported.
+export { CLOCK_SKEW_TOLERANCE_MS };
 
 /** Open for at least this long and it is reported as "been open a while". */
 export const STALE_OPEN_WEEKS = 2;
@@ -45,20 +54,6 @@ export const STALE_OPEN_WEEKS = 2;
 export const UNHELD_PREVIEW_LIMIT = 3;
 
 const DAY_MS = 86_400_000;
-
-/**
- * How far ahead of the reference clock a capture may be dated before we stop
- * believing the record.
- *
- * Small negative elapsed time is not clock skew, it is simply now: a row
- * stamped the instant it was captured is legitimately a few milliseconds ahead
- * of whatever clock a later render happens to read. Treating that as skew made
- * the review answer "Nothing is open right now." about a thing noticed seconds
- * earlier, because the two clocks differed by ~200ms. Genuine skew — a client
- * whose clock is hours or days out — still fails this test and is still
- * dropped, which is the behaviour that guard exists for.
- */
-export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000;
 
 /** Whole days since a capture was made, never negative and never NaN. */
 export function daysOpen(item, now = new Date()) {

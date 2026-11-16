@@ -240,6 +240,27 @@ test("an offer never asserts a cause", () => {
   }
 });
 
+test("a week's evenness is measured from the share, not the winner's raw count", () => {
+  // Every week here is one capture each. balanceFromShares expects a share in
+  // [0,1]; passing the winner's count (1) instead clamps to a share of 1 and
+  // reports a perfectly even week as maximally one-sided.
+  const balance = buildNoticeBalance(evenHistory(), { now: NOW });
+  assert.ok(balance.weeks.length > 0);
+  for (const week of balance.weeks) {
+    assert.equal(week.topShare, 0.5);
+    assert.equal(week.balance, 1, `week ${week.key} must read as even`);
+  }
+});
+
+test("the pooled observation never claims the share held in every week", () => {
+  // The method says the share is pooled across the window. Pooled arithmetic
+  // cannot establish that the same person led in EACH week, so the narrative
+  // must not say it.
+  const narrative = describeNoticeBalance(buildNoticeBalance(movingHistory(), { now: NOW }));
+  assert.match(narrative.observe ?? "", /across the last few weeks/);
+  assert.doesNotMatch(narrative.observe ?? "", /in each of/i);
+});
+
 test("a row in the future or with no date is never counted", () => {
   const balance = buildNoticeBalance(
     [
