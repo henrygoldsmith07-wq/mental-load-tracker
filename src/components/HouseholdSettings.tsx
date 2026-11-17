@@ -220,7 +220,7 @@ export default function HouseholdSettings({
                 {members.map((member) => (
                   <div
                     key={member.user_id}
-                    className="flex items-center justify-between gap-3 rounded-md bg-zinc-50 px-3 py-2 dark:bg-zinc-900"
+                    className="flex items-center justify-between gap-3 rounded-md bg-zinc-50 px-3 py-2 dark:bg-zinc-950"
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <span

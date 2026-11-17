@@ -50,7 +50,7 @@ export default function LoadKinds({ items }: Props) {
   return (
     <section
       aria-labelledby="load-kinds-title"
-      className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+      className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-950"
     >
       <p className="text-xs font-semibold uppercase tracking-wide text-zinc-500">Kind of work</p>
       <h2 id="load-kinds-title" className="mt-1 text-lg font-semibold">

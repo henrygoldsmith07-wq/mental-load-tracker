@@ -189,7 +189,7 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
       </div>
 
       <div
-        className="flex rounded-lg bg-zinc-100 p-1 text-sm font-medium dark:bg-zinc-900"
+        className="flex rounded-lg bg-zinc-100 p-1 text-sm font-medium dark:bg-zinc-950"
         role="group"
         aria-label="Choose sign in or create account"
       >

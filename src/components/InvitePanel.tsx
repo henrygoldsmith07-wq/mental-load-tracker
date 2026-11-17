@@ -207,7 +207,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>
-              <div className="flex flex-col gap-2 rounded-md bg-zinc-50 p-3 dark:bg-zinc-900">
+              <div className="flex flex-col gap-2 rounded-md bg-zinc-50 p-3 dark:bg-zinc-950">
                 <p className="font-medium">Send it by email</p>
                 <p className="text-xs text-zinc-600 dark:text-zinc-400">
                   One link lets one person join this one household. It expires{" "}
@@ -250,7 +250,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
           {inviteUrl && !inviteUsable && (
             <p
               role="status"
-              className="rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:bg-zinc-900 dark:text-zinc-400"
+              className="rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-600 dark:bg-zinc-950 dark:text-zinc-400"
             >
               That link is no longer active. Create a new one if you still need
               to invite someone.

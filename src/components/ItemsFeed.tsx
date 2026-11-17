@@ -271,7 +271,7 @@ function ItemRow({
         pending
           ? "border-dashed border-amber-400 dark:border-amber-600"
           : retracted
-            ? "border-zinc-200 bg-zinc-50 opacity-70 dark:border-zinc-800 dark:bg-zinc-900/40"
+            ? "border-zinc-200 bg-zinc-50 opacity-70 dark:border-zinc-800 dark:bg-zinc-950/40"
             : "border-zinc-200 dark:border-zinc-800"
       }`}
     >

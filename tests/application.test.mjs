@@ -115,6 +115,23 @@ test("claiming a standing responsibility keeps focus and announces the change", 
   assert.match(items, /async \(label: string, carrying: boolean\): Promise<boolean>/);
 });
 
+test("no dark-mode surface resolves to the light-theme accent token", async () => {
+  // globals.css maps --color-zinc-900 to --accent, which FLIPS to near-white
+  // in dark mode. Using dark:bg-zinc-900 therefore painted cards white with
+  // grey text. Surfaces must use zinc-950 (--surface) instead.
+  const files = await Promise.all(
+    [
+      "Board.tsx", "AuthForm.tsx", "OnboardingForm.tsx", "InvitePanel.tsx",
+      "InvisibleWorkMemory.tsx", "HouseholdSettings.tsx", "UnpickedPanel.tsx",
+      "ResponsibilityDrift.tsx", "LongitudinalNoticeBalance.tsx", "LoadKinds.tsx",
+      "ItemsFeed.tsx",
+    ].map((name) => source(`src/components/${name}`)),
+  );
+  for (const file of files) {
+    assert.doesNotMatch(file, /dark:bg-zinc-900/);
+  }
+});
+
 test("the check-in's only controls are labelled once and thumb-sized", async () => {
   const pulse = await source("src/components/ReviewPulse.tsx");
   // The fieldset legend already says the question; repeating it in every

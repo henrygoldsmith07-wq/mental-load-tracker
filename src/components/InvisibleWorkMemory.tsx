@@ -58,7 +58,7 @@ function PatternList({ patterns }: { patterns: WorkMemoryPattern[] }) {
         {patterns.slice(0, 3).map((pattern) => (
           <li
             key={pattern.id}
-            className="flex items-start gap-3 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900/50"
+            className="flex items-start gap-3 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-950/50"
           >
             <span
               className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-emerald-500"
@@ -104,7 +104,7 @@ function RevealedReview({
 
   return (
     <div className="flex flex-col gap-4" aria-live="polite">
-      <div className="rounded-lg bg-zinc-50 px-4 py-3 dark:bg-zinc-900">
+      <div className="rounded-lg bg-zinc-50 px-4 py-3 dark:bg-zinc-950">
         <p className="text-base font-semibold">{heading}</p>
         <p className="mt-1 text-sm leading-6 text-zinc-600 dark:text-zinc-400">
           You remembered {rememberedCount} of {actual.length} of the things {partnerLabel} marked done.

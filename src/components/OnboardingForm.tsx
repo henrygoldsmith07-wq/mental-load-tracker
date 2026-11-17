@@ -92,7 +92,7 @@ export default function OnboardingForm({
       className="flex w-full max-w-md flex-col gap-6 rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-950"
     >
       <div
-        className="flex rounded-lg bg-zinc-100 p-1 text-sm font-medium dark:bg-zinc-900"
+        className="flex rounded-lg bg-zinc-100 p-1 text-sm font-medium dark:bg-zinc-950"
         role="group"
         aria-label="Choose how to set up your household"
       >

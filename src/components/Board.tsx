@@ -429,7 +429,7 @@ export default function Board({
       {unsavedCount > 0 && (
         <p
           role="status"
-          className="rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+          className="rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
         >
           {unsavedCount}{" "}
           {unsavedCount === 1 ? "capture is" : "captures are"} waiting to sync.
