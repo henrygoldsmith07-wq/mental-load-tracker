@@ -46,6 +46,11 @@ function safeHashEqual(actual: string, expected: string): boolean {
  */
 const DECOY_HASH = bcrypt.hashSync("noticed-timing-equaliser", BCRYPT_COST);
 
+/** One hash at the shared bcrypt cost, for the register/change/recovery paths. */
+export function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, BCRYPT_COST);
+}
+
 export async function registerUser(
   db: Database,
   emailInput: unknown,
@@ -54,7 +59,7 @@ export async function registerUser(
   const email = requireEmail(emailInput);
   const password = requirePassword(passwordInput);
   const user = { id: randomUUID(), email, created_at: new Date().toISOString() };
-  const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+  const passwordHash = await hashPassword(password);
   try {
     db.prepare("INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)")
       .run(user.id, email, passwordHash, user.created_at);
@@ -178,7 +183,7 @@ export async function changePassword(
     "Choose a password you have not used here before",
   );
 
-  const passwordHash = await bcrypt.hash(nextPassword, BCRYPT_COST);
+  const passwordHash = await hashPassword(nextPassword);
   const now = new Date().toISOString();
   return transaction(db, () => {
     db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(passwordHash, userId);

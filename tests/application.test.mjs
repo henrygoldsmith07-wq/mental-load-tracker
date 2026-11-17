@@ -193,6 +193,13 @@ test("the documented recovery-completion route is not treated as a recovery requ
   const recovery = route.match(/segments\[1\] === "recovery" &&[^\n]+method === "POST"/);
   assert.ok(recovery, "recovery request branch must still exist");
   assert.match(recovery[0], /segments\.length === 2/);
+
+  // Once enabled, completion must redeem the token rather than sending mail.
+  assert.match(route, /completePasswordRecovery\(db, input\.token, newPasswordHash\)/);
+  assert.match(route, /hashPassword\(requirePassword\(input\.newPassword\)\)/);
+  assert.match(route, /recovery-complete-token/);
+  const ops = await source("docs/operations.md");
+  assert.match(ops, /token, newPassword/);
 });
 
 test("the audit trail is write-protected and owner-readable only", async () => {

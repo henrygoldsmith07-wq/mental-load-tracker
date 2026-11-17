@@ -7,7 +7,7 @@ import { CLIENT_SIGNAL_NAMES, recordProductSignal } from "@/lib/server/signals";
 import { requireMember } from "@/lib/server/membership";
 import { apiRouteLabel, recordApiDiagnostic } from "@/lib/server/telemetry";
 import { listAuditEvents, listHouseholdHistory } from "@/lib/server/auditLog";
-import { SESSION_DAYS, authenticateSession, createSession, registerUser, revokeSession, verifyPassword } from "@/lib/server/auth";
+import { SESSION_DAYS, authenticateSession, createSession, hashPassword, registerUser, revokeSession, verifyPassword } from "@/lib/server/auth";
 import {
   acceptInvitation,
   createInvitation,
@@ -39,7 +39,7 @@ import {
   transferOwnership,
   updateMembershipProfile,
 } from "@/lib/server/noticed";
-import { requestPasswordRecovery, recoveryEnabled } from "@/lib/server/recovery";
+import { completePasswordRecovery, requestPasswordRecovery, recoveryEnabled } from "@/lib/server/recovery";
 import {
   listResponsibilityCarries,
   setResponsibilityCarried,
@@ -190,14 +190,31 @@ async function dispatch(request: NextRequest, context: Context) {
     const user = authenticateSession(db, request.cookies.get(SESSION_COOKIE)?.value);
     return okay({ session: user ? { user } : null });
   }
-  // Documented in docs/operations.md as deliberately unimplemented. Without
-  // this branch the prefix rule below would treat it as a recovery REQUEST and
-  // send a reset email once recovery is enabled — the opposite of the contract.
-  if (segments[0] === "auth" && segments[1] === "recovery" && segments[2] === "complete") {
-    return NextResponse.json(
-      { error: { code: "not_implemented", message: "Password recovery is not enabled" } },
-      { status: 501 },
+  // The completion endpoint is a distinct route, not a recovery REQUEST with
+  // extra segments. While recovery is off it answers 501; once an operator has
+  // configured a transport it consumes the emailed token and sets the new
+  // password. Without this branch the prefix rule below would email a reset
+  // link instead of redeeming it.
+  if (segments[0] === "auth" && segments[1] === "recovery" && segments[2] === "complete" && segments.length === 3) {
+    if (!recoveryEnabled()) {
+      return NextResponse.json(
+        { error: { code: "recovery_unavailable", message: "Password recovery is not configured on this server." } },
+        { status: 501 },
+      );
+    }
+    if (method !== "POST") return new NextResponse(null, { status: 404 });
+    const input = await body(request);
+    const fingerprint = requestFingerprint(request);
+    assertRateLimit(`recovery-complete:${fingerprint}`, 10, 60 * 60_000);
+    // rateLimitKey digests the value: the bearer token never enters a map key.
+    assertRateLimit(
+      rateLimitKey("recovery-complete-token", String(input.token ?? "")),
+      10,
+      60 * 60_000,
     );
+    const newPasswordHash = await hashPassword(requirePassword(input.newPassword));
+    await completePasswordRecovery(db, input.token, newPasswordHash);
+    return okay(true);
   }
   if (segments[0] === "auth" && segments[1] === "recovery" && segments.length === 2 && method === "POST") {
     const input = await body(request);

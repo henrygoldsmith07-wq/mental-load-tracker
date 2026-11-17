@@ -272,11 +272,10 @@ This is on purpose. A recovery flow that cannot send mail would be a dead
 end for anyone who has lost their password, which is worse than one that is
 visibly absent.
 
-Enabling it takes more than a transport and `NOTICED_RECOVERY_FROM`. The
-completion endpoint is still a 501 stub: `completePasswordRecovery()` is
-implemented but has no HTTP caller, so an operator who enables only the mail
-side would send reset links nobody can redeem. To turn recovery on, wire
-`POST /auth/recovery/complete` to that function (validate the new password,
-hash it, and call it), add tests for both endpoints, and only then register a
-transport and set the variable. Do not treat the environment variable alone
-as the switch.
+The flow is fully wired: `POST /auth/recovery` requests a token and
+`POST /auth/recovery/complete` (body `{ token, newPassword }`) consumes it,
+sets a freshly bcrypt-hashed password and revokes every existing session. Both
+endpoints answer 501 while recovery is off, so enabling it takes a real
+transport and `NOTICED_RECOVERY_FROM`. Tokens are single-use, expire in one
+hour, and are rate-limited by client and by token digest. Do not treat the
+environment variable alone as the switch — no transport means no mail.
