@@ -274,8 +274,9 @@ visibly absent.
 
 The flow is fully wired: `POST /auth/recovery` requests a token and
 `POST /auth/recovery/complete` (body `{ token, newPassword }`) consumes it,
-sets a freshly bcrypt-hashed password and revokes every existing session. Both
-endpoints answer 501 while recovery is off, so enabling it takes a real
-transport and `NOTICED_RECOVERY_FROM`. Tokens are single-use, expire in one
+sets a freshly bcrypt-hashed password and revokes every existing session. While
+recovery is off, the request still answers a uniform 202 (so the endpoint cannot
+be used to enumerate accounts) and only the completion endpoint answers 501.
+Enabling it takes a real transport and `NOTICED_RECOVERY_FROM`. Tokens are single-use, expire in one
 hour, and are rate-limited by client and by token digest. Do not treat the
 environment variable alone as the switch — no transport means no mail.
