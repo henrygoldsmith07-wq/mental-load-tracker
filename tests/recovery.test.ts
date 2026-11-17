@@ -89,4 +89,3 @@ describe("password recovery", () => {
     await expect(completePasswordRecovery(db, "not-the-token", "hash")).rejects.toThrowError(/no longer valid/i);
   });
 });
-
