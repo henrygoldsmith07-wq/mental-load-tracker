@@ -36,8 +36,8 @@ earlier session.
 |---|---|
 | `npm run lint` | clean |
 | `npm run type-check` | clean |
-| `npm run test:app` | **308/308** |
-| `npm run test:security` | **82/82** |
+| `npm run test:app` | **311/311** |
+| `npm run test:security` | **87/87** |
 | `npm run build` | exit 0 |
 | `npm run test:e2e -- --workers=1` | not run locally — Playwright browser binary unavailable |
 
