@@ -23,8 +23,8 @@ Read `AGENTS.md` **in full before writing any code** — it is the governing con
 
 ## 2. Current verified state
 
-Baseline refreshed 16 Nov 2026: upstream `main` is at `eaae239`, with two
-further local commits on `fix/stable-member-seats` pending review. A draft PR
+Baseline refreshed 17 Nov 2026: upstream `main` is at `eaae239`, with a long
+series of local commits on `fix/stable-member-seats` pending review. A draft PR
 **#28** ("Vyce Code (GLM 5.3 Flash) improvements") is still open upstream; its
 `memberSeatFor` hunk is superseded by the merged seat fix. Check `git log` and
 the PR list before acting — older sections of this document describe an
