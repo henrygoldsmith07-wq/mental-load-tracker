@@ -63,6 +63,25 @@ describe("password recovery", () => {
     await expect(completePasswordRecovery(db, token, "another-hash")).rejects.toThrowError(/no longer valid/i);
   });
 
+  it("rolls the whole redemption back if any write fails", async () => {
+    await account();
+    process.env.NOTICED_RECOVERY_FROM = "noticed@example.com";
+    const sent: string[] = [];
+    configureRecoveryTransport(async ({ token }) => {
+      sent.push(token);
+    });
+    await requestPasswordRecovery(db, "recovery@example.com");
+    const before = (db.prepare("SELECT password_hash FROM users").get() as { password_hash: string }).password_hash;
+    // Break the LAST write in the sequence. The token and password writes must
+    // be undone with it, or the owner is locked out with a spent link.
+    db.exec("DROP TABLE sessions");
+    await expect(completePasswordRecovery(db, sent[0]!, await hashPassword("new-password"))).rejects.toThrow();
+    const token = db.prepare("SELECT consumed_at FROM password_reset_tokens").get() as { consumed_at: string | null };
+    const after = (db.prepare("SELECT password_hash FROM users").get() as { password_hash: string }).password_hash;
+    expect(token.consumed_at).toBeNull();
+    expect(after).toBe(before);
+  });
+
   it("rejects an unknown token without touching any account", async () => {
     await account();
     process.env.NOTICED_RECOVERY_FROM = "noticed@example.com";

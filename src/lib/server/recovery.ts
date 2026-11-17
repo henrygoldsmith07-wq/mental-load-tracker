@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Database } from "./db";
 import { assert } from "./errors";
 import { sha256 } from "./auth";
+import { transaction } from "./db";
 
 /**
  * Password recovery — structured, not faked.
@@ -94,11 +95,16 @@ export async function completePasswordRecovery(
   assert(row, 400, "invalid_recovery_token", "That recovery link is no longer valid");
 
   const now = new Date().toISOString();
-  db.prepare("UPDATE password_reset_tokens SET consumed_at = ? WHERE id = ?").run(now, row.id);
-  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(newPasswordHash, row.user_id);
-  db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-    .run(now, row.user_id);
-  return true;
+  // All three writes must land together. A failure after consuming the token
+  // but before setting the password would lock the owner out with a spent
+  // link and no working credentials.
+  return transaction(db, () => {
+    db.prepare("UPDATE password_reset_tokens SET consumed_at = ? WHERE id = ?").run(now, row.id);
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(newPasswordHash, row.user_id);
+    db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+      .run(now, row.user_id);
+    return true;
+  });
 }
 
 export function tokensMatch(a: string, b: string): boolean {
