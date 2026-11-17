@@ -161,7 +161,7 @@ export default function ReviewPulse({
             <button
               type="button"
               onClick={() => setQuizAnswered(true)}
-              className="self-start text-xs text-zinc-500 underline hover:text-zinc-700 dark:hover:text-zinc-300"
+              className="min-h-11 self-start px-2 -mx-2 text-xs text-zinc-500 underline hover:text-zinc-700 dark:hover:text-zinc-300"
             >
               Prefer not to answer this one
             </button>
@@ -189,7 +189,7 @@ export default function ReviewPulse({
                           : followThrough) === value
                       }
                       onClick={() => answer(question.key, value)}
-                      aria-label={`${question.text} — ${label}`}
+                      aria-label={label}
                       className={`min-h-11 rounded-md border px-3 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100 ${
                         (question.key === "clarity" ? clarity : followThrough) === value
                           ? "border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900"
@@ -269,7 +269,7 @@ export default function ReviewPulse({
         <button
           type="button"
           onClick={copyHistory}
-          className="shrink-0 rounded-md border border-zinc-200 px-2 py-1 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
+          className="min-h-11 shrink-0 rounded-md border border-zinc-200 px-3 py-1 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 dark:border-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-900"
         >
           {copied ? "Copied" : "Copy history"}
         </button>

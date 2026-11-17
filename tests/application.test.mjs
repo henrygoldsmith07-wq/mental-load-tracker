@@ -115,6 +115,18 @@ test("claiming a standing responsibility keeps focus and announces the change", 
   assert.match(items, /async \(label: string, carrying: boolean\): Promise<boolean>/);
 });
 
+test("the check-in's only controls are labelled once and thumb-sized", async () => {
+  const pulse = await source("src/components/ReviewPulse.tsx");
+  // The fieldset legend already says the question; repeating it in every
+  // option's aria-label announced it twice.
+  assert.doesNotMatch(pulse, /aria-label=\{`\$\{question\.text\}/);
+  assert.match(pulse, /aria-label=\{label\}/);
+  // Both controls that can appear only on the quiz/summary paths escape the
+  // touch-target e2e fixture, so assert their size here.
+  assert.match(pulse, /onClick=\{\(\) => setQuizAnswered\(true\)\}[\s\S]{0,120}min-h-11/);
+  assert.match(pulse, /onClick=\{copyHistory\}[\s\S]{0,120}min-h-11/);
+});
+
 test("the review's two headline sentences are legible in the light theme", async () => {
   const [review, css] = await Promise.all([
     source("src/components/WeeklyReview.tsx"),
