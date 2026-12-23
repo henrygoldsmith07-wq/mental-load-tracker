@@ -1737,3 +1737,20 @@ test("a withdrawn capture's row stops reading as open", async () => {
     /item\.retracted_at \|\| \(!item\.carried_by_user_id && !item\.responsibility_carried_by\)/,
   );
 });
+
+test("weekly review engagement joins opens to the member-week that captured", async () => {
+  const metrics = await source("src/lib/server/productMetrics.ts");
+
+  // The numerator used to count every weekly_review_opened row, while the
+  // denominator counted only member-weeks where that member captured — so an
+  // open by someone who did not capture that week pushed the "proportion"
+  // above 1 (a household where one person captures and the other opens the
+  // review scored 2.0). The open must be joined to the same member-week.
+  assert.match(
+    metrics,
+    /r\.name = 'weekly_review_opened' AND r\.member_seat IS NOT NULL\s+AND EXISTS \(/,
+  );
+  assert.match(metrics, /capture\.household_id = r\.household_id/);
+  assert.match(metrics, /capture\.member_seat = r\.member_seat/);
+  assert.match(metrics, /capture\.week_key = r\.week_key/);
+});

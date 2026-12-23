@@ -261,7 +261,12 @@ function withCutoff(db: Database, now: Date, days: number, metric: MetricName): 
  * had at least one capture that week. Not "all member-weeks ever": a week with
  * nothing on the board has no review worth opening, and counting it would
  * punish the design.
- * Numerator: `weekly_review_opened` rows in that week.
+ * Numerator: `weekly_review_opened` rows for those same member-weeks — joined
+ * on (household, seat, week), the join migration 006 describes. Counting every
+ * open instead let a member who opened the review in a week they did not
+ * capture add to the numerator without adding to the denominator, so the
+ * "proportion" could exceed 1: a household where one person captures and the
+ * other opens the review scored 2.0.
  *
  * Counted per member seat, so two people opening the review in one household
  * is two engaged member-weeks — which is what "did both people engage?" needs.
@@ -274,7 +279,14 @@ export function weeklyReviewEngagement(db: Database): Ratio {
         db
           .prepare(
             `SELECT COUNT(*) AS n FROM product_signals r
-             WHERE r.name = 'weekly_review_opened' AND r.member_seat IS NOT NULL`,
+             WHERE r.name = 'weekly_review_opened' AND r.member_seat IS NOT NULL
+               AND EXISTS (
+                 SELECT 1 FROM product_signals capture
+                 WHERE capture.household_id = r.household_id
+                   AND capture.member_seat = r.member_seat
+                   AND capture.week_key = r.week_key
+                   AND capture.name IN ('first_capture', 'capture_created')
+               )`,
           )
           .get() as { n: number } | undefined
       )?.n ?? 0),
