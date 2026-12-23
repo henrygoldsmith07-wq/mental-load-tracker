@@ -140,3 +140,46 @@ test("the review's week label starts on the same Sunday the engine does", async 
     "the week label must not compute its own Sunday",
   );
 });
+
+test("the review's pulse and progress follow the screen clock, not a second one", async () => {
+  const [pulse, review] = await Promise.all([
+    source("src/components/ReviewPulse.tsx"),
+    source("src/components/WeeklyReview.tsx"),
+  ]);
+
+  // AGENTS.md: "No surface may read the clock for itself. `new Date()` inside a
+  // component is a second clock, and the board and the review are on the same
+  // screen." The pulse and the review's progress record are both keyed on the
+  // week, so a second clock could stamp the check-in or the prune against a
+  // different week than the one the review is showing.
+  assert.match(pulse, /import \{ useClock \} from "@\/lib\/ClockProvider";/);
+  assert.match(pulse, /const now = useClock\(\);/);
+  assert.doesNotMatch(pulse, /new Date\(\s*\)/, "the pulse must not read the clock for itself");
+  assert.doesNotMatch(pulse, /Date\.now\(\)/, "the pulse must not read the clock for itself");
+  assert.match(pulse, /recordReviewOpened\(storage, now, storageKey\)/);
+  assert.match(pulse, /needsPulse\(records, now\)/);
+  assert.match(pulse, /skipCheckIn\(window\.localStorage, now, storageKey\)/);
+  assert.match(pulse, /submitCheckIn\([\s\S]*?\bnow,\s*storageKey,?\s*\)/);
+
+  assert.match(review, /pruneReviewProgress\(stored, now\)/);
+  assert.doesNotMatch(review, /new Date\(\s*\)/, "the review must not read the clock for itself");
+  assert.doesNotMatch(review, /Date\.now\(\)/, "the review must not read the clock for itself");
+});
+
+test("the check-in's week follows the clock it is given, not the real one", async () => {
+  const pulse = await import("../src/lib/reviewPulse.mjs");
+  const store = new Map();
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  const saturdayLate = local(2026, 8, 29, 23, 59);
+  const sundayEarly = local(2026, 8, 30, 0, 1);
+
+  // Opened in the old week: the new week's check-in is not offered until the
+  // review for that week is opened. A component reading its own clock would
+  // ask the new week's question while the old week is still on screen.
+  const records = pulse.recordReviewOpened(storage, saturdayLate);
+  assert.equal(pulse.needsPulse(records, saturdayLate), true);
+  assert.equal(pulse.needsPulse(records, sundayEarly), false);
+});

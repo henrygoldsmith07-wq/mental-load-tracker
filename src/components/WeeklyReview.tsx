@@ -303,7 +303,7 @@ export default function WeeklyReview({
     try {
       const storage = window.localStorage;
       const stored = readReviewProgress(storage, progressKey);
-      const pruned = pruneReviewProgress(stored, new Date());
+      const pruned = pruneReviewProgress(stored, now);
       // Browser-only storage read; must happen after hydration. No signal here:
       // a mount is not engagement.
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -312,6 +312,10 @@ export default function WeeklyReview({
       setProgress({});
     }
     setProgressReady(true);
+    // `now` is read once at mount on purpose: pruning is a mount-time cleanup,
+    // and re-running on every clock tick would re-read storage over in-memory
+    // progress.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progressKey]);
 
   // Derived, not stored: the week boundary is the only thing that decides
