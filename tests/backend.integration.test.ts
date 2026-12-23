@@ -51,6 +51,35 @@ describe("local authentication", () => {
   });
 });
 
+describe("capture idempotency", () => {
+  it("treats an empty or blank client nonce as absent instead of a shared key", async () => {
+    const owner = await user("nonce-owner@example.com");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+
+    // An API client that serialises an optional nonce as "" must not have its
+    // second capture silently swallowed by the first: "" is not a nonce.
+    const first = createItem(db, owner.id, household.householdId, "Book the dentist", "");
+    const second = createItem(db, owner.id, household.householdId, "Pay the water bill", "");
+    expect(second.id).not.toBe(first.id);
+    expect(first.client_nonce).toBeNull();
+    expect(second.client_nonce).toBeNull();
+    expect(
+      listItems(db, owner.id, household.householdId).map((item) => item.text).sort(),
+    ).toEqual(["Book the dentist", "Pay the water bill"]);
+
+    const blank = createItem(db, owner.id, household.householdId, "Call the plumber", "   ");
+    expect(blank.id).not.toBe(first.id);
+    expect(blank.client_nonce).toBeNull();
+
+    // A real nonce still makes a retry idempotent.
+    const real = createItem(db, owner.id, household.householdId, "Chase the form", "nonce-real");
+    expect(
+      createItem(db, owner.id, household.householdId, "Chase the form", "nonce-real").id,
+    ).toBe(real.id);
+    expect(listItems(db, owner.id, household.householdId)).toHaveLength(4);
+  });
+});
+
 describe("household isolation", () => {
   it("shares through one-time hashed invitations without exposing the token", async () => {
     const owner = await user("owner@example.com");

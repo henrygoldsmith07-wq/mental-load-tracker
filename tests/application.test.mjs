@@ -839,6 +839,25 @@ test("quiet hand-offs are recognised and upcoming load is parsed conservatively"
   assert.deepEqual(horizon, [{ text: "Bins go out tomorrow", label: "tomorrow", daysAhead: 1 }]);
 });
 
+test("an empty client nonce is treated as absent, not as a shared idempotency key", async () => {
+  const [items, validation] = await Promise.all([
+    source("src/lib/server/items.ts"),
+    source("src/lib/server/validation.ts"),
+  ]);
+
+  // `optionalNonce` existed but was never used, and returned "" unchanged; the
+  // inline copy in `createItem` did the same. A capture sent with
+  // `clientNonce: ""` was stored with `client_nonce = ''`, and every later
+  // capture with the same empty string returned that first row instead of
+  // being saved — silent data loss for any client that serialises an optional
+  // nonce as an empty string.
+  assert.match(items, /import \{ optionalNonce \} from "\.\/validation"/);
+  assert.match(items, /const nonce = optionalNonce\(nonceInput\)/);
+  assert.match(items, /if \(nonce\) \{/);
+  assert.match(validation, /return value\.trim\(\)\.length > 0 \? value : null;/);
+  assert.doesNotMatch(items, /typeof nonceInput === "string" && nonceInput\.length <= 100/);
+});
+
 test("the check-in is atomic: missing never becomes zero, skip is durable", async () => {
   const pulse = await import("../src/lib/reviewPulse.mjs");
   const study = await import("../src/lib/study.mjs");
