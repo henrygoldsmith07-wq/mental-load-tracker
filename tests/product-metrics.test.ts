@@ -28,10 +28,18 @@ import {
   abandonedOnboarding,
   healthySharedHousehold,
   oneSidedHousehold,
+  place,
   reviewEngagedHousehold,
   reviewIgnoredHousehold,
   shortLivedHousehold,
 } from "./fixtures/productScenarios";
+import {
+  acceptInvitation,
+  createHousehold,
+  createInvitation,
+  createItem,
+  registerUser,
+} from "../src/lib/server/noticed";
 
 let db: Database;
 beforeEach(() => {
@@ -278,6 +286,53 @@ describe("product metrics", () => {
     const completion = weeklyReviewCompletion(db);
     expect(completion.rate).toBeGreaterThan(0);
     expect(completion.rate).toBeLessThanOrEqual(1);
+  });
+
+  it("counts a review open only in the member-week that captured, so the rate cannot exceed 1", async () => {
+    const owner = await registerUser(db, "engagement-owner@example.com", "correct-horse-battery-staple");
+    const partner = await registerUser(db, "engagement-partner@example.com", "correct-horse-battery-staple");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    const invite = createInvitation(db, owner.id, household.householdId);
+    acceptInvitation(db, partner.id, invite.token, "Partner", "#ec4899");
+
+    const origin = new Date(2026, 8, 6, 10, 0, 0, 0);
+    const week2 = new Date(origin.getTime() + 7 * 86_400_000);
+
+    // Signals in creation order: household_created, partner_invited,
+    // partner_joined, first_capture (owner), capture_created (owner),
+    // weekly_review_opened (partner, week 1), weekly_review_opened (partner,
+    // week 2), weekly_review_opened (owner, week 2).
+    createItem(db, owner.id, household.householdId, "Bins go out tonight", "nonce-1");
+    createItem(db, owner.id, household.householdId, "Bins go out tonight", "nonce-2");
+    recordProductSignal(db, {
+      householdId: household.householdId,
+      name: "weekly_review_opened",
+      userId: partner.id,
+      now: origin,
+    });
+    recordProductSignal(db, {
+      householdId: household.householdId,
+      name: "weekly_review_opened",
+      userId: partner.id,
+      now: week2,
+    });
+    recordProductSignal(db, {
+      householdId: household.householdId,
+      name: "weekly_review_opened",
+      userId: owner.id,
+      now: week2,
+    });
+    place(db, household.householdId, "signals", origin, [0, 0, 0, 0, 7, 0, 7, 7]);
+
+    const engagement = weeklyReviewEngagement(db);
+    // Denominator: the owner captured in two member-weeks (weeks 1 and 2).
+    expect(engagement.denominator).toBe(2);
+    // Numerator: only the owner's open in week 2 belongs to a member-week that
+    // captured. The partner opened the review twice without capturing, and
+    // those opens used to be counted too — pushing the rate to 3/2 = 1.5.
+    expect(engagement.numerator).toBe(1);
+    expect(engagement.rate).toBe(0.5);
+    expect(engagement.rate).toBeLessThanOrEqual(1);
   });
 
   it("reports null rates rather than fake zeros when there is nothing to judge", () => {
