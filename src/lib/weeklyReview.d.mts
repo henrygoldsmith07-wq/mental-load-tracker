@@ -114,6 +114,7 @@ export function buildWhatWasInvisible(
   items: Array<Record<string, unknown>>,
   members?: Array<{ user_id: string; display_name: string }> | null,
   now?: Date,
+  carries?: ResponsibilityCarryLike[],
 ): WhatWasInvisible;
 export function buildWhatComesBack(
   items: Array<Record<string, unknown>>,

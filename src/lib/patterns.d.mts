@@ -11,6 +11,8 @@
  * made the trend's inputs invisible to the type system entirely.
  */
 
+import type { ResponsibilityCarryLike } from "./loadState.mjs";
+
 export type Member = {
   user_id: string;
   display_name: string;
@@ -110,6 +112,7 @@ export function findRecurringOpen(
   items: Array<Record<string, unknown>>,
   endMs: number,
   now?: Date,
+  carries?: ResponsibilityCarryLike[],
 ): RecurringOpen[];
 
 export function parseUpcomingDay(text: string, now?: Date): number | null;
@@ -143,6 +146,7 @@ export function buildMonthlyReview(
   items: Array<Record<string, unknown>>,
   now?: Date,
   members?: Member[] | null,
+  carries?: ResponsibilityCarryLike[],
 ): MonthlyReview;
 
 export function makeAwarenessQuestion(
