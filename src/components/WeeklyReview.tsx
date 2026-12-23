@@ -233,7 +233,10 @@ export default function WeeklyReview({
   const now = useClock();
   const happened = useMemo(() => buildWhatHappened(items, now), [items, now]);
   const stillOpen = useMemo(() => buildWhatIsStillOpen(visibleItems, now, carries), [carries, now, visibleItems]);
-  const invisible = useMemo(() => buildWhatWasInvisible(visibleItems, members, now), [members, visibleItems, now]);
+  const invisible = useMemo(
+    () => buildWhatWasInvisible(visibleItems, members, now, carries),
+    [carries, members, visibleItems, now],
+  );
   const comingBack = useMemo(() => buildWhatComesBack(visibleItems, now), [visibleItems, now]);
   const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems, now), [visibleItems, now]);
   const conversation = useMemo(
@@ -263,10 +266,12 @@ export default function WeeklyReview({
   // insight and the awareness probe never fires — while step 3 on this same
   // screen, which does receive members, prints the attribution sentence. One
   // screen, two verdicts about one household. Both now derive from the same
-  // roster and the same clock.
+  // roster and the same clock. `carries` reaches it for the same reason: a
+  // responsibility somebody has already said is on them is settled, so the
+  // monthly patterns and step 3 must not call it unresolved.
   const review = useMemo(
-    () => buildMonthlyReview(visibleItems, now, members),
-    [members, visibleItems, now],
+    () => buildMonthlyReview(visibleItems, now, members, carries),
+    [carries, members, visibleItems, now],
   );
   const quiz = useMemo(
     () => makeAwarenessQuestion(review, currentName, currentUserId) as AwarenessQuiz,

@@ -104,13 +104,17 @@ export function buildWhatHappened(items, now = new Date()) {
  * when the household attributed enough items to two people. Everything else in
  * this step describes the shape of the week, never a verdict about a person.
  */
-export function buildWhatWasInvisible(items, members = null, now = new Date()) {
+export function buildWhatWasInvisible(items, members = null, now = new Date(), carries = []) {
   // `now` was previously hardcoded to the real clock, which made the exported
   // `buildWeeklyReview(items, now, members)` not a function of its `now`
   // argument and this step untestable with a fixed clock — the one thing the
   // module header promises. It also made step 3 disagree with step 4 about
   // the same history whenever they crossed a month boundary.
-  const review = buildMonthlyReview(items, now, members);
+  // Carries reach the monthly review for the same reason they reach the
+  // conversation prompt: a responsibility somebody has already said is on them
+  // is settled, so step 3 must not call it unresolved while step 2 counts it
+  // as carried.
+  const review = buildMonthlyReview(items, now, members, carries);
   const attribution = attributionEvidence(items, createDoerResolver(members));
   const attributionSummary = describeAttribution(attribution);
 
@@ -400,7 +404,7 @@ export function buildWeeklyReview(items, now = new Date(), members = null, optio
   const carries = options.carries ?? [];
   const happened = buildWhatHappened(items, now);
   const stillOpen = buildWhatIsStillOpen(items, now, carries);
-  const invisible = buildWhatWasInvisible(items, members, now);
+  const invisible = buildWhatWasInvisible(items, members, now, carries);
   const comingBack = buildWhatComesBack(items, now);
   const nextUp = buildWhatMaySurfaceNext(items, now);
   const conversation = buildConversationPrompt(items, now, carries);

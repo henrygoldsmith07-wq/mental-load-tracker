@@ -24,7 +24,12 @@ import {
   createDoerResolver,
   describeAttribution,
 } from "./attribution.mjs";
-import { balanceFromShares, buildRhythms, CLOCK_SKEW_TOLERANCE_MS } from "./rhythm.mjs";
+import {
+  balanceFromShares,
+  buildRhythms,
+  CLOCK_SKEW_TOLERANCE_MS,
+  sameResponsibility,
+} from "./rhythm.mjs";
 
 /**
  * Re-exported, not redefined. This number was previously a byte-for-byte copy
@@ -212,13 +217,22 @@ function aggregateThemes(items, startMs, endMs) {
  * multiple notices. Both are the signature of a responsibility with no clear
  * shared expectation yet.
  */
-export function findRecurringOpen(items, endMs, now = new Date()) {
+export function findRecurringOpen(items, endMs, now = new Date(), carries = []) {
   // Grouping comes from the shared rhythm engine, so a responsibility this
   // panel calls recurring is the same one the forecast projects. An exact
   // normalized-wording match would disagree with the engine on near-identical
   // phrasings, which is exactly the contradiction the engine exists to remove.
+  //
+  // A responsibility somebody has already said is on them is settled, so it is
+  // not "still unresolved" and must not be called a loose end here. Matched
+  // through `sameResponsibility`, the one matcher the load panel, the drift
+  // engine and the conversation prompt use.
+  const claimed = (Array.isArray(carries) ? carries : []).filter(
+    (carry) => carry && typeof carry.label === "string" && carry.carried_by_user_id,
+  );
   const recurring = [];
   for (const rhythm of buildRhythms(items, { now, minCaptures: 2 })) {
+    if (claimed.some((carry) => sameResponsibility(carry.label, rhythm.label))) continue;
     const ordered = [...rhythm.items].sort(
       (a, b) =>
         new Date(a.created_at ?? 0).getTime() -
@@ -578,7 +592,7 @@ export function findQuietForecast(items, now = new Date()) {
  *   insights: Array,
  * }}
  */
-export function buildMonthlyReview(items, now = new Date(), members = null) {
+export function buildMonthlyReview(items, now = new Date(), members = null, carries = []) {
   const list = Array.isArray(items) ? items : [];
   const thisStart = monthStart(now);
   const nextStart = monthStart(now, -1);
@@ -597,7 +611,7 @@ export function buildMonthlyReview(items, now = new Date(), members = null) {
     theme.previousBalance = prior?.balance ?? null;
   }
 
-  const recurringOpen = findRecurringOpen(list, nextStart.getTime(), now);
+  const recurringOpen = findRecurringOpen(list, nextStart.getTime(), now, carries);
 
   // Who actually did the work is only knowable where the household said so.
   // Everything above counts captures and done-marks, which are facts; nothing
