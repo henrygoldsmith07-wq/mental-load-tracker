@@ -378,11 +378,18 @@ test("a capture can be withdrawn, restored, and is never offered on someone else
   await pageA.getByRole("button", { name: "That wasn't right" }).first().click();
   await expect(pageA.getByText("withdrawn")).toBeVisible({ timeout: 20_000 });
 
+  // A withdrawn capture is not open load: its row stops offering the done mark
+  // and the carry control until it is put back.
+  await expect(pageA.getByRole("button", { name: "Mark as done" })).toHaveCount(0);
+  await expect(pageA.getByRole("button", { name: "I have got this" })).toHaveCount(0);
+
   // A retraction is a correction, not a verdict, so it is undoable by the same
   // person — and the row is still there to undo.
   await pageA.getByRole("button", { name: "Put this back" }).first().click();
   await expect(pageA.getByText("withdrawn")).not.toBeVisible({ timeout: 20_000 });
   await expect(pageA.getByRole("button", { name: "That wasn't right" }).first()).toBeVisible();
+  await expect(pageA.getByRole("button", { name: "Mark as done" })).toBeVisible();
+  await expect(pageA.getByRole("button", { name: "I have got this" })).toBeVisible();
 
   // Once marked done it is part of the record and the control is gone: a closed
   // item is the review's memory of work that happened.

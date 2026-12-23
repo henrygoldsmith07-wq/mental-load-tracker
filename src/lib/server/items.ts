@@ -148,6 +148,15 @@ export function setItemResolved(
   const item = db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow | undefined;
   assert(item, 404, "item_not_found", "Item not found");
   const member = requireMember(db, item.household_id, userId);
+  // A withdrawn capture is not open load: its capturer has said it should not
+  // have existed. Marking it done would assert work happened on something the
+  // record has withdrawn, so the row has to be put back first.
+  assert(
+    !item.retracted_at,
+    409,
+    "item_retracted",
+    "A withdrawn capture cannot be marked done. Put it back first.",
+  );
   db.prepare(`UPDATE items
       SET resolved = ?, resolved_by = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_scope = NULL,
           carried_by_user_id = NULL, carried_at = NULL
@@ -249,6 +258,16 @@ export function setItemCarriedBy(
   const item = db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow | undefined;
   assert(item, 404, "item_not_found", "Item not found");
   requireMember(db, item.household_id, userId);
+  // Carrying is present tense about something the household is still holding.
+  // A withdrawn capture is excluded from every derived surface, so a carry on
+  // it would be a fact no panel could ever count — and the row would claim
+  // somebody is on something its capturer said was not right.
+  assert(
+    !item.retracted_at,
+    409,
+    "item_retracted",
+    "A withdrawn capture cannot be carried. Put it back first.",
+  );
   assert(
     !item.resolved,
     409,

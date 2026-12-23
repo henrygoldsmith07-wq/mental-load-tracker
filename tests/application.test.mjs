@@ -1712,3 +1712,28 @@ test("no row separates a suffix from its text with a margin alone", async () => 
     `these spans are separated by a margin and not by a space: ${offenders.join(", ")}`,
   );
 });
+
+test("a withdrawn capture's row stops reading as open", async () => {
+  const [feed, filter] = await Promise.all([
+    source("src/components/ItemsFeed.tsx"),
+    source("src/lib/boardFilter.mjs"),
+  ]);
+
+  // A withdrawn capture is excluded from every derived surface, so its own row
+  // must not keep saying "this exists", "open for N weeks", or offer the done
+  // mark and the carry control — those would treat it as open load again.
+  assert.match(feed, /if \(retracted\) return "";/);
+  assert.match(feed, /!resolved && !pending && !retracted \? openAgePhrase\(item, now\) : null/);
+  assert.match(feed, /disabled=\{pending \|\| saving \|\| retracted\}/);
+  assert.match(feed, /onCarry && !retracted/);
+  assert.match(feed, /"Withdrawn \\u2014 put it back first"/);
+
+  // And the board filters agree: neither "Still open" nor "Done" nor "Someone
+  // on it" may count a withdrawn row.
+  assert.match(filter, /filter === "open" && \(item\.resolved \|\| item\.retracted_at\)/);
+  assert.match(filter, /filter === "done" && \(!item\.resolved \|\| item\.retracted_at\)/);
+  assert.match(
+    filter,
+    /item\.retracted_at \|\| \(!item\.carried_by_user_id && !item\.responsibility_carried_by\)/,
+  );
+});

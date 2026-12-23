@@ -426,6 +426,29 @@ describe("retraction withdraws a capture without erasing the record", () => {
     expect(restored.text).toBe("Typo: bins rota");
   });
 
+  it("a withdrawn capture is not open: it cannot be marked done or carried until put back", async () => {
+    const { owner, partner, household } = await couple("not-open");
+    const item = createItem(db, owner.id, household.householdId, "Typo: bins rota", "n-retract-8");
+    setItemRetracted(db, owner.id, item.id, true);
+
+    // A withdrawn capture is excluded from every derived surface, so a carry
+    // on it would be a fact no panel could count, and a done mark would assert
+    // work happened on something the capturer said was not right.
+    expect(() => setItemResolved(db, owner.id, item.id, true)).toThrowError(BackendError);
+    expect(() => setItemCarriedBy(db, owner.id, item.id, true)).toThrowError(BackendError);
+    expect(() => setItemCarriedBy(db, partner.id, item.id, true)).toThrowError(BackendError);
+
+    const withdrawn = listItems(db, owner.id, household.householdId)[0];
+    expect(withdrawn.resolved).toBe(false);
+    expect(withdrawn.carried_by_user_id).toBeNull();
+    expect(withdrawn.retracted_at).toBeTruthy();
+
+    // Putting it back restores the ordinary open-item controls.
+    setItemRetracted(db, owner.id, item.id, false);
+    expect(setItemCarriedBy(db, owner.id, item.id, true).carried_by_user_id).toBe(owner.id);
+    expect(setItemResolved(db, owner.id, item.id, true).resolved).toBe(true);
+  });
+
   it("rejects anything that is not an explicit boolean", async () => {
     const { owner, household } = await couple("shape2");
     const item = createItem(db, owner.id, household.householdId, "Book the boiler service", "n-retract-5");
