@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 
 import {
   NEXT_WEEK_LIMIT,
+  buildConversationPrompt,
   buildNextWeekChange,
   buildWeeklyReview,
 } from "../src/lib/weeklyReview.mjs";
@@ -342,4 +343,77 @@ test("the whole review carries the closing step", () => {
   assert.ok(review.nextWeek);
   assert.equal(review.nextWeek.question, "What should we change next week?");
   assert.equal(review.hasReflection, true);
+});
+
+// ------------------------------------------------ conversation prompt ---
+
+const weekly = (id, text, days, resolved, who = "Alex") =>
+  captured(id, text, days, who, {
+    resolved,
+    resolved_by: resolved ? who : null,
+    resolved_by_user_id: resolved ? userIdFor(who) : null,
+    resolved_at: resolved ? daysAgo(days - 0.5) : null,
+  });
+
+test("a settled responsibility is not the review's conversation prompt", () => {
+  // A household that has said "the bins are mine" has already answered "what
+  // would make it stick?". The prompt ignored the carries and asked it anyway,
+  // two lines above step 7, which excludes the same responsibility as agreed.
+  const items = [
+    weekly("a", "Put the bins out", 15, true),
+    weekly("b", "Put the bins out", 8, true),
+    weekly("c", "Put the bins out", 1, false),
+  ];
+  const carried = [{ label: "Put the bins out", carried_by_user_id: userIdFor("Alex") }];
+
+  const unclaimed = buildConversationPrompt(items, NOW);
+  assert.match(
+    unclaimed.sentence,
+    /keeps coming back without sticking/,
+    "the fixture must trigger the loose-end prompt before carries are applied",
+  );
+
+  const claimed = buildConversationPrompt(items, NOW, carried);
+  assert.equal(claimed.id, "prompt:week");
+  assert.doesNotMatch(claimed.sentence, /bins/i);
+  assert.doesNotMatch(claimed.sentence, /stick/i);
+
+  const review = buildWeeklyReview(items, NOW, TWO, {
+    carries: carried,
+    viewerId: userIdFor("Alex"),
+  });
+  assert.equal(review.conversation.id, "prompt:week");
+  assert.equal(
+    review.nextWeek.candidates.some((candidate) => /bins/i.test(candidate.label)),
+    false,
+  );
+});
+
+test("a claimed responsibility does not silence a different unclaimed rhythm", () => {
+  const items = [
+    weekly("a", "Put the bins out", 15, true),
+    weekly("b", "Put the bins out", 8, true),
+    weekly("c", "Put the bins out", 1, false),
+    weekly("d", "School forms", 9, false, "Sam"),
+    weekly("e", "School forms", 2, false, "Sam"),
+  ];
+  const carried = [{ label: "Put the bins out", carried_by_user_id: userIdFor("Alex") }];
+
+  const prompt = buildConversationPrompt(items, NOW, carried);
+  assert.notEqual(prompt.id, "prompt:week");
+  assert.doesNotMatch(prompt.sentence, /bins/i);
+  assert.match(prompt.sentence, /School forms/i);
+});
+
+test("the review component passes its carries to the conversation prompt", () => {
+  const source = readFileSync(
+    new URL("../src/components/WeeklyReview.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(
+    source,
+    /buildConversationPrompt\(\s*\w+\s*,\s*now\s*,\s*carries\s*\)/,
+    "the carries prop must reach buildConversationPrompt",
+  );
 });

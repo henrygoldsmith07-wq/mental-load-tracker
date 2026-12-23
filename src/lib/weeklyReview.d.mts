@@ -126,6 +126,7 @@ export function buildWhatMaySurfaceNext(
 export function buildConversationPrompt(
   items: Array<Record<string, unknown>>,
   now?: Date,
+  carries?: ResponsibilityCarryLike[],
 ): ConversationPrompt;
 
 /**
