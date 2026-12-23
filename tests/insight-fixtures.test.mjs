@@ -211,14 +211,18 @@ test("an offline-heavy history reads like any other once the queue drains", () =
 
 test("the recurring-work memory detects repeats without grading anyone", () => {
   const rows = repeatingResponsibilitiesHousehold();
-  const patterns = detectRecurringWork(rows);
+  // Pinned to the fixture clock like every other call in this file. The
+  // default `new Date()` made this pass only while the fixture sat inside the
+  // rhythm engine's 120-day window; once the calendar moved past it the test
+  // went red on main with no code change, and every PR inherited the failure.
+  const patterns = detectRecurringWork(rows, NOW);
   assert.ok(patterns.length > 0, "repeating responsibilities must be detectable");
   for (const pattern of patterns) {
     assert.ok(pattern.count >= 2, "recurrence means more than one");
     assertWordingSafe([pattern.label, pattern.typicalDay ?? ""]);
   }
 
-  const sparsePatterns = detectRecurringWork(sparseHousehold());
+  const sparsePatterns = detectRecurringWork(sparseHousehold(), NOW);
   assert.deepEqual(sparsePatterns, [], "sparse history must not fabricate recurrences");
 });
 

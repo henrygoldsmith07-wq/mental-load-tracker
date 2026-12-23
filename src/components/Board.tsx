@@ -644,11 +644,14 @@ export default function Board({
           made visible. Sits directly after the standing-responsibility panel
           because both are observations about the whole record rather than one
           week, and before the longitudinal panel, which is the longer view of
-          the same data. */}
+          the same data. Carries are passed for the same reason the drift panel
+          gets them: a row covered by a standing agreement is held, not
+          unpicked, and this panel must not contradict the feed about it. */}
       {!loading ? (
         <UnpickedPanel
           items={confirmedItems}
           membership={membership}
+          carries={responsibilityCarries}
           partnerId={partnerId}
           members={roster.members}
           onCarry={setCarriedBy}

@@ -85,6 +85,62 @@ test("resolved, retracted, pending, and carried items are all excluded", () => {
   assert.equal(buildUnpicked([item({ carried_by_user_id: "u-alex" })], TWO_PEOPLE, NOW), null);
 });
 
+test("a claimed standing responsibility covers the open rows underneath it", () => {
+  // The same rule `openLooseEnds` applies: a household that has said
+  // "household supplies are mine" must not be told this week's supply run is
+  // sitting there with nobody on it. Before this, the feed and the review
+  // counted the row as held while this panel counted it as unpicked.
+  const supplies = item({ id: "s1", text: "Household supplies run", created_by: "u-sam" });
+  const carries = [{ label: "Household supplies run", carried_by_user_id: "u-alex" }];
+
+  assert.equal(buildUnpicked([supplies], TWO_PEOPLE, NOW)?.total, 1, "unpicked without the carry");
+  assert.equal(buildUnpicked([supplies], TWO_PEOPLE, NOW, carries), null);
+});
+
+test("a standing carry for one responsibility leaves unrelated rows unpicked", () => {
+  // The guard against overreach: a carry must not hide the whole open pile.
+  const supplies = item({ id: "s1", text: "Household supplies run", created_by: "u-sam" });
+  const other = item({ id: "o1", text: "Something nobody agreed on", created_by: "u-sam" });
+  const result = buildUnpicked([supplies, other], TWO_PEOPLE, NOW, [
+    { label: "Household supplies run", carried_by_user_id: "u-alex" },
+  ]);
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0].id, "o1");
+  assert.equal(result.concentration?.userId, "u-sam");
+});
+
+test("standing carries match through the shared responsibility matcher", () => {
+  // "Grocery shopping" and "Groceries" are one responsibility to the rhythm
+  // engine; comparing strings directly would split them and let the panel
+  // contradict the feed about the same standing thing.
+  const groceries = item({ id: "g1", text: "Groceries", created_by: "u-sam" });
+  const result = buildUnpicked([groceries], TWO_PEOPLE, NOW, [
+    { label: "Grocery shopping", carried_by_user_id: "u-alex" },
+  ]);
+  assert.equal(result, null);
+});
+
+test("a row annotated with a standing carry is excluded even without the carries list", () => {
+  // Callers that pass `withResponsibilityCarries` output get the same answer
+  // as callers that pass raw rows plus carries.
+  const annotated = item({
+    id: "s1",
+    text: "Household supplies run",
+    responsibility_carried_by: "u-alex",
+  });
+  assert.equal(buildUnpicked([annotated], TWO_PEOPLE, NOW), null);
+});
+
+test("a carry with no carrier does not hide a row", () => {
+  // Only a claimed responsibility covers anything; a malformed or released
+  // carry must not silence the insight.
+  const supplies = item({ id: "s1", text: "Household supplies run" });
+  const result = buildUnpicked([supplies], TWO_PEOPLE, NOW, [
+    { label: "Household supplies run", carried_by_user_id: "" },
+  ]);
+  assert.equal(result?.total, 1);
+});
+
 test("a retracted item must not inflate another person's count", () => {
   // The version of this that mattered: a single withdrawn row counted on its own
   // and then, worse, could dominate the "concentration" claim.
