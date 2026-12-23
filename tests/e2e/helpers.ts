@@ -129,6 +129,12 @@ export async function capture(page: Page, text: string) {
   await page.getByLabel("Add what you noticed this week").fill(text);
   await page.getByRole("button", { name: "Log it" }).click();
   await expect(page.getByText(text, { exact: true })).toBeVisible({ timeout: 20_000 });
+  // The row appears before the POST and its confirmation announcement finish.
+  // Wait for the form to leave its "Saving…" state, which happens after
+  // `onCaptured` has fired, so a test that acts next cannot have the capture
+  // announcement land on top of the next one (the review-open race that made
+  // review.spec.ts flaky under CI load).
+  await expect(page.getByRole("button", { name: "Log it" })).toBeVisible({ timeout: 20_000 });
 }
 
 export function testSuffix() {
