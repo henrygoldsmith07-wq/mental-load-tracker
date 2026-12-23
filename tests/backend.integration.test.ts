@@ -517,6 +517,53 @@ describe("responsibility carries are self-declared and cannot be assigned", () =
     expect(listResponsibilityCarries(db, partner.id, household.householdId)).toHaveLength(1);
   });
 
+  it("matches a responsibility through the shared matcher, not exact wording", async () => {
+    const { owner, partner, household } = await couple("phrasing");
+    setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+
+    // "Grocery shopping" and "Groceries" are one responsibility to the rhythm
+    // engine, so the partner cannot claim it under the other phrasing — that
+    // used to insert a second row and leave two people holding one job.
+    expect(() =>
+      setResponsibilityCarried(db, partner.id, household.householdId, "Grocery shopping", true),
+    ).toThrowError(/someone else has said they have this/i);
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(1);
+
+    // And the holder can put it down under either phrasing.
+    expect(
+      setResponsibilityCarried(db, owner.id, household.householdId, "Grocery shopping", false),
+    ).toBeNull();
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(0);
+  });
+
+  it("re-asserting the same responsibility under another phrasing updates one row", async () => {
+    const { owner, household } = await couple("reassert");
+    const first = setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+    const again = setResponsibilityCarried(
+      db,
+      owner.id,
+      household.householdId,
+      "Grocery shopping",
+      true,
+    );
+    expect(again?.id).toBe(first?.id);
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(1);
+  });
+
+  it("still keeps genuinely different responsibilities apart", async () => {
+    const { owner, partner, household } = await couple("distinct");
+    setResponsibilityCarried(db, owner.id, household.householdId, "Groceries", true);
+    const other = setResponsibilityCarried(
+      db,
+      partner.id,
+      household.householdId,
+      "School letters",
+      true,
+    );
+    expect(other?.carried_by_user_id).toBe(partner.id);
+    expect(listResponsibilityCarries(db, owner.id, household.householdId)).toHaveLength(2);
+  });
+
   it("gives a non-member the same denial as any other surface, not an empty list", async () => {
     const { owner, household } = await couple("scope");
     const outsider = await user(`resp-outsider-${"x"}@example.com`);
