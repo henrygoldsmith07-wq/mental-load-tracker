@@ -18,8 +18,16 @@
  *     noticed it may simply not have had a chance to pick it up yet — and this
  *     must never read as a scolding.
  *
+ * A row covered by a standing responsibility carry is not unpicked either: the
+ * household has already said somebody has the standing thing, and the feed and
+ * the review both count the row as held. Matching goes through
+ * `sameResponsibility`, the same matcher `openLooseEnds` uses, so the three
+ * surfaces cannot disagree about one arrangement.
+ *
  * Pure logic, no network or storage, so `node --test` can exercise it directly.
  */
+
+import { sameResponsibility } from "./rhythm.mjs";
 
 /** Grace period before an unpicked item is worth mentioning, in days. */
 export const UNPICKED_MIN_AGE_DAYS = 3;
@@ -48,14 +56,22 @@ const DAY_MS = 86_400_000;
  * @param {Item[]} items
  * @param {Array<{ user_id: string; display_name?: string }>} members
  * @param {Date} [now]
+ * @param {Array<{ label: string; carried_by_user_id: string }>} [carries]
+ *   Standing responsibilities somebody has said are on them. A row whose
+ *   responsibility is claimed is held, not unpicked — the same resolution
+ *   `openLooseEnds` applies. Defaulted to empty so existing callers keep
+ *   working and the module has no opinion until a surface supplies carries.
  * @returns {Unpicked | null}
  */
-export function buildUnpicked(items, members, now = new Date()) {
+export function buildUnpicked(items, members, now = new Date(), carries = []) {
   // A solo household has no imbalance to surface.
   if (!Array.isArray(members) || members.length < 2) return null;
   if (!Array.isArray(items)) return null;
 
   const cutoff = now.getTime() - UNPICKED_MIN_AGE_DAYS * DAY_MS;
+  const claimed = (Array.isArray(carries) ? carries : []).filter(
+    (carry) => carry && typeof carry.label === "string" && carry.carried_by_user_id,
+  );
 
   const unpicked = items.filter((item) => {
     if (!item) return false;
@@ -67,6 +83,13 @@ export function buildUnpicked(items, members, now = new Date()) {
     // Still queued locally: not yet a fact about the household.
     if (item.pending) return false;
     if (item.carried_by_user_id) return false; // someone's already on it
+    // A standing responsibility carry covers the rows underneath it. Without
+    // this the panel said "nobody's picked up yet" about a row the feed and
+    // the review both count as held. The annotation check covers callers that
+    // pass `withResponsibilityCarries` output; the matcher check covers raw
+    // rows plus carries, through the one shared matcher.
+    if (item.responsibility_carried_by) return false;
+    if (claimed.some((carry) => sameResponsibility(carry.label, String(item.text ?? "")))) return false;
     const created = new Date(item.created_at).getTime();
     if (!Number.isFinite(created)) return false;
     return created <= cutoff; // past the grace period

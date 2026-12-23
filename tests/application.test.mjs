@@ -115,6 +115,19 @@ test("claiming a standing responsibility keeps focus and announces the change", 
   assert.match(items, /async \(label: string, carrying: boolean\): Promise<boolean>/);
 });
 
+test("the unpicked panel reads the same standing carries as the feed and the review", async () => {
+  const [board, panel] = await Promise.all([
+    source("src/components/Board.tsx"),
+    source("src/components/UnpickedPanel.tsx"),
+  ]);
+  // A row covered by a standing responsibility is held, not unpicked. The
+  // feed and the review already read the carries; the panel must too, or one
+  // screen says "nobody's picked up yet" about an arrangement the panel above
+  // says somebody has got.
+  assert.match(board, /<UnpickedPanel[\s\S]*?carries=\{responsibilityCarries\}[\s\S]*?\/>/);
+  assert.match(panel, /buildUnpicked\(items, gate, now, carries\)/);
+});
+
 test("no dark-mode surface resolves to the light-theme accent token", async () => {
   // globals.css maps --color-zinc-900 to --accent, which FLIPS to near-white
   // in dark mode. Using dark:bg-zinc-900 therefore painted cards white with

@@ -9,6 +9,12 @@ import { useClock } from "@/lib/ClockProvider";
 export type Props = {
   items: Item[];
   membership: Membership | null;
+  /**
+   * The standing responsibilities somebody has said is on them. A row covered
+   * by one is held, not unpicked — the feed and the review already say so, and
+   * this panel must not contradict them about the same arrangement.
+   */
+  carries?: Array<{ label: string; carried_by_user_id: string }>;
   /** The partner's id, derived from the record as the board already derives it. */
   partnerId: string | null;
   /**
@@ -47,6 +53,7 @@ export type Props = {
 export default function UnpickedPanel({
   items,
   membership,
+  carries = [],
   partnerId,
   members,
   onCarry,
@@ -72,7 +79,10 @@ export default function UnpickedPanel({
     return [];
   }, [members, membership, partnerId]);
 
-  const unpicked = useMemo(() => buildUnpicked(items, gate, now), [gate, items, now]);
+  const unpicked = useMemo(
+    () => buildUnpicked(items, gate, now, carries),
+    [carries, gate, items, now],
+  );
 
   const viewerId = membership?.user_id ?? null;
 
