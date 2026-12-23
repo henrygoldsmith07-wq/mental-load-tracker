@@ -237,13 +237,19 @@ function ItemRow({
   // Who actually did it is a separate, optional answer.
   const stateLabel = pending
     ? "Not saved yet"
-    : saving
-      ? "Saving change"
-      : resolved
-        ? "Marked done \u2014 mark as not done"
-        : "Mark as done";
+    : retracted
+      ? "Withdrawn \u2014 put it back first"
+      : saving
+        ? "Saving change"
+        : resolved
+          ? "Marked done \u2014 mark as not done"
+          : "Mark as done";
 
   const whoText = (() => {
+    // A withdrawn capture is not open load: the capturer said it should not
+    // have existed. "this exists" and an open age would contradict the
+    // withdrawn pill on the same row.
+    if (retracted) return "";
     if (!resolved) return "this exists \u00b7 ";
     if (scope === "together") return "done by both of you \u00b7 ";
     if (scope === "unsure") return "done by someone, not recorded \u00b7 ";
@@ -262,7 +268,7 @@ function ItemRow({
   // "since this week" is already implied by the section heading above, so it
   // is not repeated on the row.
   const openAge =
-    !resolved && !pending ? openAgePhrase(item, now) : null;
+    !resolved && !pending && !retracted ? openAgePhrase(item, now) : null;
   const ageSuffix = openAge && openAge !== "since this week" ? openAge : null;
 
   return (
@@ -284,8 +290,10 @@ function ItemRow({
           baseline, so nothing on the row shifts. */}
       <button
         type="button"
-        onClick={() => !pending && (item.resolved ? onReopen(item.id) : onResolve(item.id))}
-        disabled={pending || saving}
+        onClick={() =>
+          !pending && !retracted && (item.resolved ? onReopen(item.id) : onResolve(item.id))
+        }
+        disabled={pending || saving || retracted}
         aria-label={stateLabel}
         aria-pressed={resolved}
         aria-busy={saving}
@@ -368,29 +376,31 @@ function ItemRow({
             somebody puts it back. It now meets the same 44px as the rest of
             the board, and sits beside the carry control rather than below it,
             so making it reachable did not cost the row any height. */}
-        {!resolved && !pending && (onCarry || (onRetract && item.created_by === currentUserId)) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {onCarry && (
-              <CarryButton
-                item={item}
-                onCarry={onCarry}
-                currentUserId={currentUserId}
-                partnerName={partnerName}
-                disabled={saving}
-              />
-            )}
-            {onRetract && item.created_by === currentUserId && (
-              <button
-                type="button"
-                onClick={() => onRetract(item.id, !item.retracted_at)}
-                disabled={saving}
-                className="min-h-11 px-1 text-xs text-zinc-400 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:text-zinc-500 dark:focus-visible:outline-zinc-100"
-              >
-                {item.retracted_at ? "Put this back" : "That wasn't right"}
-              </button>
-            )}
-          </div>
-        )}
+        {!resolved &&
+          !pending &&
+          ((onCarry && !retracted) || (onRetract && item.created_by === currentUserId)) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+              {onCarry && !retracted && (
+                <CarryButton
+                  item={item}
+                  onCarry={onCarry}
+                  currentUserId={currentUserId}
+                  partnerName={partnerName}
+                  disabled={saving}
+                />
+              )}
+              {onRetract && item.created_by === currentUserId && (
+                <button
+                  type="button"
+                  onClick={() => onRetract(item.id, !item.retracted_at)}
+                  disabled={saving}
+                  className="min-h-11 px-1 text-xs text-zinc-400 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 disabled:opacity-50 dark:text-zinc-500 dark:focus-visible:outline-zinc-100"
+                >
+                  {item.retracted_at ? "Put this back" : "That wasn't right"}
+                </button>
+              )}
+            </div>
+          )}
       </div>
     </li>
   );

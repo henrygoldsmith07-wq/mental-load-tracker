@@ -19,7 +19,7 @@ test("item resolution has a single-flight saving state", async () => {
   assert.match(items, /mutatingRef\.current\.has\(id\)/);
   assert.match(items, /mutatingRef\.current\.add\(id\)/);
   assert.match(items, /mutatingRef\.current\.delete\(id\)/);
-  assert.match(feed, /disabled=\{pending \|\| saving\}/);
+  assert.match(feed, /disabled=\{pending \|\| saving \|\| retracted\}/);
   assert.match(feed, /aria-busy=\{saving\}/);
   assert.match(feed, /Saving change/);
 });

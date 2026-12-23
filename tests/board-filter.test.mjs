@@ -112,6 +112,37 @@ test("a capture with no text does not throw when searched", () => {
   assert.deepEqual(filterBoardItems([blank], "", "all", "u-sam"), [blank]);
 });
 
+test("a withdrawn capture is neither open nor done, and cannot be carried", () => {
+  const withdrawn = item({
+    id: "withdrawn",
+    text: "Typo: bins rota",
+    created_by: "u-sam",
+    retracted_at: "2026-12-20T10:00:00.000Z",
+    carried_by_user_id: "u-sam",
+  });
+  const board = [...BOARD, withdrawn];
+
+  assert.deepEqual(
+    filterBoardItems(board, "", "open", "u-sam").map((i) => i.id),
+    ["school", "supplies"],
+  );
+  assert.deepEqual(filterBoardItems(board, "", "done", "u-sam").map((i) => i.id), ["tablets"]);
+  assert.deepEqual(
+    filterBoardItems(board, "", "carried", "u-sam").map((i) => i.id),
+    ["supplies"],
+  );
+  // It stays on the board and under its capturer's own captures so it can be
+  // put back.
+  assert.deepEqual(
+    filterBoardItems(board, "", "all", "u-sam").map((i) => i.id),
+    ["school", "tablets", "supplies", "withdrawn"],
+  );
+  assert.deepEqual(
+    filterBoardItems(board, "", "mine", "u-sam").map((i) => i.id),
+    ["school", "withdrawn"],
+  );
+});
+
 test("a whitespace-only search is not an active filter", () => {
   // Otherwise the board would report "Nothing matches" on a search box that
   // has only ever contained a stray space.
