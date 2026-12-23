@@ -30,7 +30,7 @@ import type { Database } from "./db";
 import { assert } from "./errors";
 import { requireMember } from "./membership";
 import { recordProductSignal } from "./signals";
-import { isRecognisableText } from "../rhythm.mjs";
+import { isRecognisableText, sameResponsibility } from "../rhythm.mjs";
 
 export type ResponsibilityCarryRow = {
   id: string;
@@ -129,13 +129,23 @@ export function setResponsibilityCarried(
     "That is not enough to name a responsibility",
   );
 
-  const existing = db
+  // Match through the rhythm engine's own matcher, not string equality. The
+  // household's phrasing drifts ("Groceries" vs "Grocery shopping"), and every
+  // other surface treats those as one responsibility; an exact lookup let two
+  // partners hold the same responsibility under two labels, and made a
+  // release under a different phrasing a silent no-op. An exact
+  // case-insensitive match wins if legacy rows ever left two phrasings.
+  const carries = db
     .prepare(
       `SELECT id, household_id, label, carried_by_user_id, carried_at, created_at
          FROM responsibility_carries
-        WHERE household_id = ? AND label = ? COLLATE NOCASE`,
+        WHERE household_id = ?
+        ORDER BY created_at ASC, id ASC`,
     )
-    .get(householdId, label) as ResponsibilityCarryRow | undefined;
+    .all(householdId) as ResponsibilityCarryRow[];
+  const existing =
+    carries.find((carry) => carry.label.toLowerCase() === label.toLowerCase()) ??
+    carries.find((carry) => sameResponsibility(carry.label, label));
 
   if (!carryingInput) {
     if (!existing) return null;
