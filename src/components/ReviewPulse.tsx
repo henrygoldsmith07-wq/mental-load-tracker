@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useClock } from "@/lib/ClockProvider";
 import {
   PULSE_SCALE,
   formatPulseHistory,
@@ -57,6 +58,10 @@ export default function ReviewPulse({
   // Local-only until BOTH self-reports exist — missing stays null, never 0.
   const [clarity, setClarity] = useState<number | null>(null);
   const [followThrough, setFollowThrough] = useState<number | null>(null);
+  // The screen's clock, the same Date object the review around this panel
+  // reads. The pulse is keyed on the week, so a second clock could stamp the
+  // check-in or the skip against a different week than the one on screen.
+  const now = useClock();
   const storageKey = useMemo(
     () => reviewPulseStorageKey(householdId, userId),
     [householdId, userId],
@@ -65,7 +70,7 @@ export default function ReviewPulse({
   useEffect(() => {
     try {
       const storage = window.localStorage;
-      recordReviewOpened(storage, new Date(), storageKey);
+      recordReviewOpened(storage, now, storageKey);
       // Browser-only storage read; must happen after hydration.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setRecords(readPulseRecords(storage, storageKey) as PulseRecords);
@@ -78,11 +83,16 @@ export default function ReviewPulse({
     // renders whenever the board does. "Weekly review opened" is recorded at
     // the review's own entry control instead (see WeeklyReview).
     setReady(true);
+    // `now` is read once at mount on purpose: "the review was opened" is a
+    // mount-time fact for the week the screen is showing. Re-running on every
+    // clock tick would stamp a new week as opened while the review is still
+    // the old week's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 
   const ask = useMemo(
-    () => ready && !dismissed && needsPulse(records),
-    [ready, dismissed, records],
+    () => ready && !dismissed && needsPulse(records, now),
+    [ready, dismissed, records, now],
   );
   const summary = useMemo(() => summarizePulse(records), [records]);
 
@@ -100,7 +110,7 @@ export default function ReviewPulse({
   function deferWeek() {
     try {
       setRecords(
-        skipCheckIn(window.localStorage, new Date(), storageKey) as PulseRecords,
+        skipCheckIn(window.localStorage, now, storageKey) as PulseRecords,
       );
     } catch {
       setDismissed(true);
@@ -225,7 +235,7 @@ export default function ReviewPulse({
                               version: quiz?.questionVersion,
                             },
                     },
-                    new Date(),
+                    now,
                     storageKey,
                   );
                   setRecords(next as PulseRecords);
