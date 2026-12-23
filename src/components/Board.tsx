@@ -29,7 +29,8 @@ import { withResponsibilityCarries } from "@/lib/responsibilities.mjs";
 import LongitudinalNoticeBalance from "./LongitudinalNoticeBalance";
 import { readStudyConsent } from "@/lib/studyConsent.mjs";
 import { useHouseholdMembers } from "@/lib/members";
-import { ClockProvider } from "@/lib/ClockProvider";
+import { ClockProvider, useClock } from "@/lib/ClockProvider";
+import { weekKeyOf } from "@/lib/rhythm.mjs";
 import type { Membership } from "@/lib/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -49,7 +50,15 @@ type Props = {
 
 type ConsentStatus = "granted" | "declined" | "undecided";
 
-export default function Board({
+export default function Board(props: Props) {
+  return (
+    <ClockProvider>
+      <BoardContent {...props} />
+    </ClockProvider>
+  );
+}
+
+function BoardContent({
   membership,
   onSignOut,
   signingOut = false,
@@ -248,6 +257,16 @@ export default function Board({
     () => items.filter((item) => !item.pending && !item.retracted_at),
     [items],
   );
+  // The memory check is about THIS week, so it reads the screen's clock like
+  // every panel below. It used to call `markedDoneByOtherThisWeek` with no
+  // clock and memoise on the item list alone, so the hidden set was frozen at
+  // the real time of the last item change: a board left open across Sunday
+  // midnight kept last week's partner-done rows hidden behind a memory check
+  // that had already moved on to the new week. Keyed on the week string, not
+  // the ticking Date, because the week is the only part of the clock it reads.
+  const now = useClock();
+  const currentWeek = weekKeyOf(now);
+
   // Items the partner MARKED DONE this week. The pre-reveal memory ritual
   // hides these so the recall test is not given away by the board itself.
   // Named for the stored fact: who marked it, not who did the work.
@@ -257,8 +276,9 @@ export default function Board({
         confirmedItems,
         membership.user_id,
         membership.display_name,
+        new Date(`${currentWeek}T00:00:00`),
       ),
-    [confirmedItems, membership.display_name, membership.user_id],
+    [confirmedItems, currentWeek, membership.display_name, membership.user_id],
   );
   const studyActive = consentStatus === "granted";
   const memoryExperienceEnabled =
@@ -515,7 +535,7 @@ export default function Board({
   );
 
   return (
-    <ClockProvider>
+    <>
       <div className="flex w-full max-w-2xl flex-col gap-6">
       {/* The board's answers, spoken. One region for the whole screen, so a
           screen-reader user hears what the board did rather than watching it
@@ -757,6 +777,6 @@ export default function Board({
         />
       </Disclosure>
       </div>
-    </ClockProvider>
+    </>
   );
 }

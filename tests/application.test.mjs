@@ -1472,6 +1472,45 @@ test("the invisible-work memory ritual detects rhythms and keeps the reveal gate
   assert.match(readme, /invisible-work memory panel/);
 });
 
+test("the memory check reads the screen's week and never wipes a half-typed answer", async () => {
+  const [board, panel] = await Promise.all([
+    source("src/components/Board.tsx"),
+    source("src/components/InvisibleWorkMemory.tsx"),
+  ]);
+
+  // The memory check is about THIS week, so the board must read the same
+  // screen clock as every panel below it. Board used to render the provider
+  // as its own child and call `markedDoneByOtherThisWeek` with no clock at
+  // all, memoised on the item list alone — so the hidden set stayed frozen at
+  // the real time of the last item change. A tab left open across Sunday
+  // midnight kept hiding last week's partner-done rows behind a memory check
+  // that had already moved on to the new week. The provider now sits above
+  // the body that calls `useClock()`.
+  assert.match(board, /<ClockProvider>/);
+  assert.match(board, /<BoardContent/);
+  assert.match(board, /function BoardContent\(/);
+  assert.match(board, /useClock\(\)/);
+  assert.match(
+    board,
+    /markedDoneByOtherThisWeek\(\s*confirmedItems,\s*membership\.user_id,\s*membership\.display_name,\s*new Date\(/,
+  );
+  assert.match(board, /\[confirmedItems, currentWeek, membership\.display_name, membership\.user_id\]/);
+
+  // The hydration effect used to depend on `actual`, whose identity changed
+  // on every fifteen-second clock tick (a new Date object) and every poll
+  // that changed the board, and each run reset `guess` from storage —
+  // erasing a half-written memory answer mid-sentence. It now runs only when
+  // the week (or the viewer) changes, and the revealed comparison is derived.
+  const hydrationStart = panel.indexOf("useEffect(");
+  assert.ok(hydrationStart >= 0, "the hydration effect must be present");
+  const hydration = panel.slice(hydrationStart, panel.indexOf("function revealReview"));
+  assert.match(hydration, /setGuess\(stored\?\.guess \?\? ""\)/);
+  assert.match(hydration, /\}, \[onReviewChange, storageKey\]\);/);
+  assert.doesNotMatch(hydration, /\[actual, onReviewChange, storageKey\]/);
+  assert.match(panel, /const result = useMemo\(/);
+  assert.doesNotMatch(panel, /setResult\(/);
+});
+
 test("the quiet forecast projects recent rhythms without inventing deadlines", async () => {
   const { forecastUpcomingWork, formatForecastWhen } = await import(
     "../src/lib/forecast.mjs"
