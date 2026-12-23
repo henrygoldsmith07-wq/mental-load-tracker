@@ -84,5 +84,11 @@ export function optionalNonce(value: unknown): string | null {
     "invalid_nonce",
     "Client nonce is invalid",
   );
-  return typeof value === "string" ? value : null;
+  // An empty or whitespace-only string is not a nonce. Treating it as one made
+  // every capture sent with `clientNonce: ""` share a single idempotency key:
+  // the first was stored with `client_nonce = ''`, and every later capture
+  // returned that first row instead of being saved. Absent is the honest
+  // reading, and it keeps the retry contract for real nonces intact.
+  if (typeof value !== "string") return null;
+  return value.trim().length > 0 ? value : null;
 }

@@ -5,6 +5,7 @@ import { recordEvent } from "./audit";
 import { requireMember } from "./membership";
 import { recordProductSignal } from "./signals";
 import { isResolutionScope } from "../attribution.mjs";
+import { optionalNonce } from "./validation";
 
 /**
  * Captures and the mark that one is done.
@@ -72,18 +73,11 @@ export function createItem(
     "invalid_item",
     "Item text must be between 1 and 280 characters",
   );
-  assert(
-    nonceInput === null ||
-      nonceInput === undefined ||
-      (typeof nonceInput === "string" && nonceInput.length <= 100),
-    400,
-    "invalid_nonce",
-    "Client nonce is invalid",
-  );
+  const nonce = optionalNonce(nonceInput);
 
-  if (typeof nonceInput === "string") {
+  if (nonce) {
     const existing = db.prepare("SELECT * FROM items WHERE created_by = ? AND client_nonce = ?")
-      .get(userId, nonceInput) as ItemRow | undefined;
+      .get(userId, nonce) as ItemRow | undefined;
     if (existing) {
       assert(
         existing.household_id === householdId,
@@ -111,7 +105,7 @@ export function createItem(
       member.display_name,
       member.color,
       userId,
-      nonceInput ?? null,
+      nonce,
       now,
     );
   // Signal only that a capture happened — never what it said. The first
