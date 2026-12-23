@@ -182,9 +182,21 @@ export function buildWhatMaySurfaceNext(items, now = new Date()) {
  * a loose end the household keeps rediscovering, that is the most useful thing
  * to talk about. Otherwise the prompt is about the week itself — which is
  * always true and never overreaches.
+ *
+ * A responsibility somebody has already said is on them is settled, so it is
+ * neither a loose end nor something to ask about sharing. Without the carries
+ * this prompt asked "what would make it stick?" about the very responsibility
+ * the closing step excludes as agreed — two verdicts about one arrangement,
+ * two lines apart on the same screen. Matched through `sameResponsibility`,
+ * the one matcher the load panel and the drift engine use.
  */
-export function buildConversationPrompt(items, now = new Date()) {
-  const comingBack = buildWhatComesBack(items, now);
+export function buildConversationPrompt(items, now = new Date(), carries = []) {
+  const claimed = (Array.isArray(carries) ? carries : []).filter(
+    (carry) => carry && typeof carry.label === "string" && carry.carried_by_user_id,
+  );
+  const comingBack = buildWhatComesBack(items, now).filter(
+    (rhythm) => !claimed.some((carry) => sameResponsibility(carry.label, rhythm.label)),
+  );
   const looseEnd = comingBack.find((rhythm) => rhythm.stillOpen > 0 && rhythm.bounced);
 
   if (looseEnd) {
@@ -391,7 +403,7 @@ export function buildWeeklyReview(items, now = new Date(), members = null, optio
   const invisible = buildWhatWasInvisible(items, members, now);
   const comingBack = buildWhatComesBack(items, now);
   const nextUp = buildWhatMaySurfaceNext(items, now);
-  const conversation = buildConversationPrompt(items, now);
+  const conversation = buildConversationPrompt(items, now, carries);
   const redistribution = buildRedistribution(items, now, carries);
   // The closing step, and the only one that asks for a decision rather than
   // reporting a finding. It needs the carries because a responsibility somebody

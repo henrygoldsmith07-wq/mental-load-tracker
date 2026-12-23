@@ -236,7 +236,10 @@ export default function WeeklyReview({
   const invisible = useMemo(() => buildWhatWasInvisible(visibleItems, members, now), [members, visibleItems, now]);
   const comingBack = useMemo(() => buildWhatComesBack(visibleItems, now), [visibleItems, now]);
   const nextUp = useMemo(() => buildWhatMaySurfaceNext(visibleItems, now), [visibleItems, now]);
-  const conversation = useMemo(() => buildConversationPrompt(visibleItems, now), [visibleItems, now]);
+  const conversation = useMemo(
+    () => buildConversationPrompt(visibleItems, now, carries),
+    [carries, now, visibleItems],
+  );
   const redistribution = useMemo(() => buildRedistribution(visibleItems, now, carries), [carries, now, visibleItems]);
   // The closing step. It needs `carries` for two reasons, both of which were
   // broken while this passed `[]`: a responsibility somebody has already said
