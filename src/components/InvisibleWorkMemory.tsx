@@ -11,6 +11,7 @@ import {
   type RecallResult,
   type WorkMemoryPattern,
 } from "@/lib/memory";
+import { weekKeyOf } from "@/lib/rhythm.mjs";
 import type { Item } from "@/lib/types";
 
 type Props = {
@@ -159,15 +160,29 @@ export default function InvisibleWorkMemory({
   onReviewChange,
 }: Props) {
   const patterns = useMemo(() => detectRecurringWork(items, now), [items, now]);
+  // Both questions below only read the week from the clock, so they key on
+  // the week string rather than on the ticking Date. A new Date every fifteen
+  // seconds gave `actual` a new identity on every tick, which re-ran the
+  // hydration effect beneath and reset whatever was half-written in the box.
+  const currentWeek = weekKeyOf(now);
+  const week = useMemo(() => new Date(`${currentWeek}T00:00:00`), [currentWeek]);
   const actual = useMemo(
-    () => markedDoneByOtherThisWeek(items, userId, currentName, now),
-    [currentName, items, now, userId],
+    () => markedDoneByOtherThisWeek(items, userId, currentName, week),
+    [currentName, items, userId, week],
   );
   const [guess, setGuess] = useState("");
-  const [result, setResult] = useState<RecallResult | null>(null);
+  const [savedGuess, setSavedGuess] = useState<string | null>(null);
   const [hydratedReview, setHydratedReview] = useState(false);
 
-  const storageKey = useMemo(() => reviewStorageKey(householdId, userId, now), [householdId, now, userId]);
+  const storageKey = useMemo(() => reviewStorageKey(householdId, userId, week), [householdId, userId, week]);
+
+  // What the household already revealed is derived from the saved answer and
+  // the record as it stands, so it keeps up with new rows without touching
+  // what is being typed.
+  const result = useMemo(
+    () => (savedGuess === null ? null : scoreRecallGuess(savedGuess, actual)),
+    [actual, savedGuess],
+  );
 
   useEffect(() => {
     let stored: StoredReview | null = null;
@@ -185,18 +200,21 @@ export default function InvisibleWorkMemory({
       stored = null;
     }
 
-    // Browser-only review state is restored after hydration.
+    // Browser-only review state is restored after hydration, once per week
+    // and account — NOT whenever `actual` gets a new identity. Depending on
+    // `actual` meant every clock tick and every poll that changed the board
+    // set `guess` back to the saved value, erasing a half-typed answer
+    // mid-sentence.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setGuess(stored?.guess ?? "");
-    setResult(stored ? scoreRecallGuess(stored.guess, actual) : null);
+    setSavedGuess(stored?.guess ?? null);
     setHydratedReview(true);
     onReviewChange?.(Boolean(stored));
-  }, [actual, onReviewChange, storageKey]);
+  }, [onReviewChange, storageKey]);
 
   function revealReview(event: React.FormEvent) {
     event.preventDefault();
-    const nextResult = scoreRecallGuess(guess, actual);
-    setResult(nextResult);
+    setSavedGuess(guess);
     try {
       window.localStorage.setItem(storageKey, JSON.stringify({ guess } satisfies StoredReview));
     } catch {
