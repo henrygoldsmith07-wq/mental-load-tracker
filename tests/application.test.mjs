@@ -186,7 +186,7 @@ test("settings forms distinguish a failed save from a success", async () => {
 test("a revoked or accepted invitation retires the copyable link", async () => {
   const panel = await source("src/components/InvitePanel.tsx");
   assert.match(panel, /setInviteId\(result\.data\.invitationId\)/);
-  assert.match(panel, /invitationStatus\(shownInvite\)/);
+  assert.match(panel, /invitationStatus\(shownInvite, now\)/);
   assert.match(panel, /inviteUrl && inviteUsable && \(/);
   assert.match(panel, /inviteUrl && !inviteUsable/);
 });

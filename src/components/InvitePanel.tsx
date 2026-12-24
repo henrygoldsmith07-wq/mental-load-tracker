@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
+import { useClock } from "@/lib/ClockProvider";
 import {
   createHouseholdInvitation,
   listHouseholdInvitations,
@@ -43,10 +44,10 @@ export function buildInviteEmail(
   return { subject, body };
 }
 
-function invitationStatus(invitation: HouseholdInvitation) {
+function invitationStatus(invitation: HouseholdInvitation, now: Date) {
   if (invitation.revoked_at) return "Revoked";
   if (invitation.accepted_at) return "Accepted";
-  if (new Date(invitation.expires_at).getTime() <= Date.now()) return "Expired";
+  if (new Date(invitation.expires_at).getTime() <= now.getTime()) return "Expired";
   return "Active";
 }
 
@@ -62,6 +63,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const panelId = useId();
+  const now = useClock();
 
   async function loadInvitations() {
     const result = await listHouseholdInvitations(householdId);
@@ -149,7 +151,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
     ? invitations.find((invitation) => invitation.invitation_id === inviteId)
     : null;
   const inviteUsable = Boolean(
-    inviteUrl && shownInvite && invitationStatus(shownInvite) === "Active",
+    inviteUrl && shownInvite && invitationStatus(shownInvite, now) === "Active",
   );
 
   return (
@@ -261,7 +263,7 @@ export default function InvitePanel({ householdId, householdName }: Props) {
             <div className="flex flex-col gap-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
               <p className="font-medium">Invitation history</p>
               {invitations.map((invitation) => {
-                const status = invitationStatus(invitation);
+                const status = invitationStatus(invitation, now);
                 return (
                   <div
                     key={invitation.invitation_id}

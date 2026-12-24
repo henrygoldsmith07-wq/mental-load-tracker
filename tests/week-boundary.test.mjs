@@ -166,6 +166,55 @@ test("the review's pulse and progress follow the screen clock, not a second one"
   assert.doesNotMatch(review, /Date\.now\(\)/, "the review must not read the clock for itself");
 });
 
+test("no component reads the clock for itself", async () => {
+  // AGENTS.md: "No surface may read the clock for itself. `new Date()` inside
+  // a component is a second clock, and the board and the review are on the
+  // same screen." The provider is the only place a clock is read; every
+  // component takes its time from `useClock()`. Parsing a stored timestamp
+  // (`new Date(iso)`) is not a clock read and is allowed.
+  const files = await sourceFiles(path.join(root, "src/components"));
+  for (const file of files) {
+    const relative = path.relative(root, file).split(path.sep).join("/");
+    const text = await fs.readFile(file, "utf8");
+    assert.doesNotMatch(text, /new Date\(\s*\)/, `${relative} must not read the clock for itself`);
+    assert.doesNotMatch(text, /Date\.now\(\)/, `${relative} must not read the clock for itself`);
+  }
+});
+
+test("the invite panel, activation nudge and recapture chips follow the screen clock", async () => {
+  const [invite, nudge, board] = await Promise.all([
+    source("src/components/InvitePanel.tsx"),
+    source("src/components/WaitingForPartner.tsx"),
+    source("src/components/Board.tsx"),
+  ]);
+
+  // The invite status decides whether the prominent "Copy this link now"
+  // block is shown. It used to compare against `Date.now()`, so an invitation
+  // that expired while the panel was open stayed "Active" until an unrelated
+  // re-render — and the panel disagreed with the rest of the screen about
+  // what time it was.
+  assert.match(invite, /import \{ useClock \} from "@\/lib\/ClockProvider";/);
+  assert.match(invite, /const now = useClock\(\);/);
+  assert.match(invite, /invitationStatus\(shownInvite, now\)/);
+  assert.match(invite, /invitationStatus\(invitation, now\)/);
+
+  // The nudge's fortnight-long decline is read and written against the
+  // screen's clock, not a second one.
+  assert.match(nudge, /import \{ useClock \} from "@\/lib\/ClockProvider";/);
+  assert.match(nudge, /const now = useClock\(\);/);
+  assert.match(
+    nudge,
+    /isNudgeDismissed\(readNudgeDismissal\(window\.localStorage, storageKey\), now\)/,
+  );
+  assert.match(nudge, /dismissNudge\(window\.localStorage, storageKey, now\)/);
+
+  // Recapture chips are memoised on the item list; without the clock in the
+  // call and the dependency list they were frozen at the real time of the
+  // last item change, so a chip whose rhythm went stale stayed offered.
+  assert.match(board, /recaptureSuggestionsFor\(confirmedItems, \{ now \}\)/);
+  assert.match(board, /\[confirmedItems, now\],/);
+});
+
 test("the check-in's week follows the clock it is given, not the real one", async () => {
   const pulse = await import("../src/lib/reviewPulse.mjs");
   const store = new Map();

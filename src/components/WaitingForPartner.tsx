@@ -24,6 +24,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useClock } from "@/lib/ClockProvider";
 import { createHouseholdInvitation } from "@/lib/household";
 import {
   dismissNudge,
@@ -39,6 +40,7 @@ type Props = {
 };
 
 export default function WaitingForPartner({ householdId, waiting }: Props) {
+  const now = useClock();
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -63,13 +65,13 @@ export default function WaitingForPartner({ householdId, waiting }: Props) {
   const storageKey = useMemo(() => nudgeDismissalStorageKey(householdId), [householdId]);
   const [dismissed, setDismissed] = useState(() => {
     if (typeof window === "undefined") return false;
-    return isNudgeDismissed(readNudgeDismissal(window.localStorage, storageKey));
+    return isNudgeDismissed(readNudgeDismissal(window.localStorage, storageKey), now);
   });
 
   function handleDismiss() {
     setDismissed(true);
     try {
-      dismissNudge(window.localStorage, storageKey);
+      dismissNudge(window.localStorage, storageKey, now);
     } catch {
       // The panel is gone for now either way; if the browser will not keep the
       // record, it comes back on the next visit and the invitation is still in

@@ -514,10 +514,12 @@ function BoardContent({
 
   // Responsibilities the household has captured before and that are plausibly
   // due again. Derived on-device from the shared rhythm engine — no request,
-  // and nothing is created until someone actually taps one.
+  // and nothing is created until someone actually taps one. Reads the screen's
+  // clock like every other panel, so a chip retires when its rhythm goes stale
+  // instead of staying frozen at the real time of the last item change.
   const recaptureSuggestions = useMemo(
-    () => recaptureSuggestionsFor(confirmedItems),
-    [confirmedItems],
+    () => recaptureSuggestionsFor(confirmedItems, { now }),
+    [confirmedItems, now],
   );
 
   // Finding one capture in a long board is a reading problem, not a household
