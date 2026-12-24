@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
 import {
   deleteHousehold,
   leaveHousehold,
@@ -210,9 +211,10 @@ export default function HouseholdSettings({
       {open && (
         <div id={panelId} className="mt-4 flex flex-col gap-4 text-sm">
           {loading ? (
-            <p role="status" className="text-zinc-500 dark:text-zinc-400">
-              Loading household settings…
-            </p>
+            <div role="status" className="flex w-full flex-col gap-3">
+              <span className="sr-only">Loading household settings…</span>
+              <LoadingSkeleton rows={2} />
+            </div>
           ) : (
             <>
               <div className="flex flex-col gap-2">

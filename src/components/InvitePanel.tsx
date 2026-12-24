@@ -173,9 +173,8 @@ export default function InvitePanel({ householdId, householdName }: Props) {
       {open && (
         <div id={panelId} className="mt-4 flex flex-col gap-4 text-sm">
           <p className="text-zinc-600 dark:text-zinc-400">
-            One link lets one person join this one household as a member. It
-            expires 7 days after creation and can be revoked here — the email
-            draft below explains the expiry.
+            One link lets one person join this one household. It expires after
+            7 days.
           </p>
           <button
             type="button"

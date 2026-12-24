@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Board from "@/components/Board";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
 import { useAuth } from "@/lib/auth";
 import { useCurrentMembership } from "@/lib/membership";
 
@@ -97,9 +98,10 @@ export default function BoardPage() {
   if (!urlLoaded || authLoading || (session && membershipLoading)) {
     return (
       <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
-        <p role="status" className="text-sm text-zinc-500 dark:text-zinc-400">
-          Opening your household…
-        </p>
+        <div role="status" className="flex w-full max-w-md flex-col gap-3">
+          <span className="sr-only">Opening your household…</span>
+          <LoadingSkeleton rows={2} />
+        </div>
       </div>
     );
   }

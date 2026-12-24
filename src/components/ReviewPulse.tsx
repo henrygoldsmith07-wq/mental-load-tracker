@@ -253,14 +253,12 @@ export default function ReviewPulse({
             </button>
             {!bothAnswered && (
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Answer both to record this check-in. The week is finished by
-                the button at the end of the review, not by this.
+                Answer both to record this check-in.
               </p>
             )}
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Stays on this device and is kept separate for this household
-              account. Noticed records only that a check-in happened — never
-              your answers, and never anything about the captures themselves.
+              Stays on this device. Noticed records only that a check-in
+              happened.
             </p>
           </>
         )}

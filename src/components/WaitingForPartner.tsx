@@ -134,10 +134,8 @@ export default function WaitingForPartner({ householdId, waiting }: Props) {
         Noticed works with two people
       </h2>
       <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-        You can use this board on your own, and it will keep what you notice.
-        What it cannot do alone is show you the part that lives in someone
-        else&apos;s head — who keeps bringing a thing up, and whether anyone has
-        ever said it is theirs.
+        You can use this board on your own. Invite your partner to see what you
+        are both carrying.
       </p>
 
       {!open ? (
@@ -183,9 +181,7 @@ export default function WaitingForPartner({ householdId, waiting }: Props) {
             </button>
           </div>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            One link, one person, this household. It expires after 7 days and
-            stops working once it is used. You can make another any time from
-            Household and settings.
+            Expires after 7 days and stops working once used.
           </p>
           <button
             type="button"

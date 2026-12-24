@@ -57,8 +57,7 @@ export default function LoadKinds({ items }: Props) {
         Not what it was about — what it took
       </h2>
       <p className="mt-1 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
-        Anticipating and keeping track leave nothing behind to point at. Deciding and working
-        something out do. Read from the words already on the board.
+        Read from the words already on the board.
       </p>
 
       {!breakdown.ready ? (

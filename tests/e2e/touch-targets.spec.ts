@@ -80,9 +80,9 @@ test("every control on the board is reachable with a thumb", async ({ page }) =>
 
   await record("board with captures");
 
-  // Carrying a row reveals the carry control and its "only you can say this"
-  // note; resolving one reveals the attribution chips and the finished-row
-  // toggle. Both are states a household reaches within a minute of arriving.
+  // Carrying a row reveals the carry control; resolving one reveals the
+  // attribution chips and the finished-row toggle. Both are states a household
+  // reaches within a minute of arriving.
   await page.getByRole("button", { name: "I have got this" }).first().click();
   await page.waitForTimeout(400);
   await record("after carrying");
