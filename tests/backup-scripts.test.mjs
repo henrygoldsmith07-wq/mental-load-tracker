@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, statSync, truncateSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +55,37 @@ test("backup creates a restorable file and verify rejects a corrupt one", async 
     truncateSync(backup, Math.floor(size / 2));
     const rejected = run("verify-backup.mjs", [backup], {});
     assert.equal(rejected.status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify rejects a backup that predates a shipped migration", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "noticed-backup-migration-"));
+  const { openDatabase } = await import("../src/lib/server/db.ts");
+  try {
+    // A database migrated only as far as the previous release: every table
+    // and column the verifier checks exists, but the audit table's CHECK
+    // constraint predates the latest migration, so the first rename or
+    // password change after a restore would fail. Verification must refuse it
+    // rather than call it restorable.
+    const migrations = path.join(dir, "migrations");
+    mkdirSync(migrations);
+    const shipped = readdirSync(path.join(root, "backend", "migrations"))
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+    const latest = shipped.at(-1);
+    for (const name of shipped.filter((entry) => entry < latest)) {
+      copyFileSync(path.join(root, "backend", "migrations", name), path.join(migrations, name));
+    }
+    const dbPath = path.join(dir, "old.db");
+    const db = openDatabase(dbPath, migrations);
+    db.close();
+
+    const rejected = run("verify-backup.mjs", [dbPath], {});
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /missing migrations: /);
+    assert.ok(rejected.stderr.includes(latest), `expected ${latest} in: ${rejected.stderr}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
