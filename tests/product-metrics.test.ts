@@ -335,6 +335,60 @@ describe("product metrics", () => {
     expect(engagement.rate).toBeLessThanOrEqual(1);
   });
 
+  it("counts a first capture within 24 hours even when it lands on the next calendar day", async () => {
+    const owner = await registerUser(db, "speed-owner@example.com", "correct-horse-battery-staple");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    createItem(db, owner.id, household.householdId, "Book the dentist", "nonce-1");
+
+    // Created at 10:00, captured at 08:00 the next day: 22 hours later, but a
+    // different calendar date. The SQL compared the stored ISO timestamp (with
+    // "T") against SQLite's datetime() output (with a space), and "T" sorts
+    // after " ", so every capture on the next calendar day was excluded.
+    const origin = new Date(2026, 8, 6, 10, 0, 0, 0);
+    place(db, household.householdId, "signals", origin, [0, 0]);
+    const capture = new Date(origin.getTime() + 22 * 3_600_000);
+    db.prepare(
+      "UPDATE product_signals SET created_at = ? WHERE household_id = ? AND name = 'first_capture'",
+    ).run(capture.toISOString(), household.householdId);
+
+    const speed = firstCaptureRate(db);
+    expect(speed.numerator).toBe(1);
+    expect(speed.denominator).toBe(1);
+    expect(speed.rate).toBe(1);
+  });
+
+  it("judges retention against the exact day boundary, not the calendar date", async () => {
+    const owner = await registerUser(db, "retention-owner@example.com", "correct-horse-battery-staple");
+    const household = createHousehold(db, owner.id, "Owner", "#6366f1");
+    createItem(db, owner.id, household.householdId, "Book the dentist", "nonce-1");
+
+    const origin = new Date(2026, 8, 6, 10, 0, 0, 0);
+    place(db, household.householdId, "signals", origin, [0, 0]);
+    // A capture two hours BEFORE the seven-day mark, on the same calendar
+    // date. The old text comparison read "T" > " " and counted it as retained.
+    const early = new Date(origin.getTime() + 7 * 86_400_000 - 2 * 3_600_000);
+    db.prepare(
+      "UPDATE product_signals SET created_at = ? WHERE household_id = ? AND name = 'first_capture'",
+    ).run(early.toISOString(), household.householdId);
+
+    // Two hours before the household is eight days old it is not yet eligible
+    // to be judged; the old comparison counted it as eligible a day early.
+    const beforeEligible = new Date(origin.getTime() + 8 * 86_400_000 - 2 * 3_600_000);
+    expect(d7Retention(db, beforeEligible).denominator).toBe(0);
+
+    const eligible = new Date(origin.getTime() + 8 * 86_400_000);
+    const d7 = d7Retention(db, eligible);
+    expect(d7.denominator).toBe(1);
+    expect(d7.numerator).toBe(0);
+
+    // A signal at the seven-day mark itself is a return.
+    const atMark = new Date(origin.getTime() + 7 * 86_400_000);
+    db.prepare(
+      "UPDATE product_signals SET created_at = ? WHERE household_id = ? AND name = 'first_capture'",
+    ).run(atMark.toISOString(), household.householdId);
+    expect(d7Retention(db, eligible).numerator).toBe(1);
+  });
+
   it("reports null rates rather than fake zeros when there is nothing to judge", () => {
     for (const metric of productMetrics(db)) {
       expect(metric.denominator).toBe(0);

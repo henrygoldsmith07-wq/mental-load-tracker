@@ -147,10 +147,13 @@ export function firstCaptureRate(db: Database): Ratio {
     "first_capture_rate",
     countHouseholds(
       db,
+      // julianday() on both sides, not a text comparison: the stored ISO
+      // timestamp ("T") sorts after SQLite's datetime() output (" "), which
+      // dropped every capture on the next calendar day even inside 24 hours.
       `s.name = 'first_capture' AND EXISTS (
          SELECT 1 FROM product_signals s3
          WHERE s3.household_id = s.household_id AND s3.name = 'first_capture'
-           AND s3.created_at <= datetime(${HOUSEHOLD_BORN}, '+1 day'))`,
+           AND julianday(s3.created_at) <= julianday(${HOUSEHOLD_BORN}, '+1 day'))`,
     ),
     countHouseholds(db, "s.name = 'household_created'"),
   );
@@ -229,11 +232,14 @@ export function d28Retention(db: Database, now = new Date()): Ratio {
 }
 
 function withCutoff(db: Database, now: Date, days: number, metric: MetricName): Ratio {
+  // julianday() on both sides for the same reason as firstCaptureRate: a text
+  // comparison against datetime() put same-date timestamps on the wrong side
+  // of the boundary, making households eligible early and early signals count.
   const eligible = (
     db
       .prepare(
         `SELECT COUNT(DISTINCT household_id) AS n FROM product_signals
-         WHERE name = 'household_created' AND datetime(created_at, '+${days + 1} day') <= ?`,
+         WHERE name = 'household_created' AND julianday(created_at, '+${days + 1} day') <= julianday(?)`,
       )
       .get(now.toISOString()) as { n: number } | undefined
   )?.n ?? 0;
@@ -242,11 +248,11 @@ function withCutoff(db: Database, now: Date, days: number, metric: MetricName): 
       .prepare(
         `SELECT COUNT(DISTINCT household_id) AS n FROM product_signals
          WHERE name = 'household_created'
-           AND datetime(created_at, '+${days + 1} day') <= ?
+           AND julianday(created_at, '+${days + 1} day') <= julianday(?)
            AND EXISTS (
              SELECT 1 FROM product_signals s3
              WHERE s3.household_id = product_signals.household_id
-               AND s3.created_at >= datetime(product_signals.created_at, '+${days} day'))`,
+               AND julianday(s3.created_at) >= julianday(product_signals.created_at, '+${days} day'))`,
       )
       .get(now.toISOString()) as { n: number } | undefined
   )?.n ?? 0;
