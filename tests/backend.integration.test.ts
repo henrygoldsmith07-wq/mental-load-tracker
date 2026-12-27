@@ -969,6 +969,28 @@ describe("privacy-safe API diagnostics", () => {
       .toBe("household-member");
     expect(apiRouteLabel(["items", "item-secret", "resolved"], "PATCH"))
       .toBe("item-resolved");
+    // Every route the API actually serves has a label; none of these may fall
+    // through to the generic "unknown" fallback.
+    expect(apiRouteLabel(["items", "item-secret", "attribution"], "PATCH"))
+      .toBe("item-attribution");
+    expect(apiRouteLabel(["items", "item-secret", "attribution"], "DELETE"))
+      .toBe("item-attribution");
+    expect(apiRouteLabel(["households", "household-secret", "responsibilities"], "GET"))
+      .toBe("household-responsibilities");
+    expect(
+      apiRouteLabel(
+        ["households", "household-secret", "responsibilities", "Groceries", "carrying"],
+        "PATCH",
+      ),
+    ).toBe("household-responsibility-carrying");
+    expect(apiRouteLabel(["households", "household-secret", "export"], "GET"))
+      .toBe("household-export");
+    expect(apiRouteLabel(["auth", "recovery", "complete"], "POST"))
+      .toBe("auth-recovery-complete");
+    expect(apiRouteLabel(["auth", "recovery"], "POST")).toBe("auth-recovery");
+    expect(apiRouteLabel(["auth", "recovery-status"], "GET")).toBe("auth-recovery-status");
+    expect(apiRouteLabel(["auth", "password"], "POST")).toBe("auth-password");
+    expect(apiRouteLabel(["auth", "account"], "DELETE")).toBe("auth-account");
   });
 
   it("formats diagnostics without accepting request payload or dynamic route ids", () => {
