@@ -13,7 +13,7 @@
     "type-check": "tsc --noEmit",
     "test": "npm run test:app && npm run test:security",
     "test:app": "node --test tests/*.test.mjs",
-    "test:security": "vitest run tests/backend.integration.test.ts tests/migrations.db.test.ts tests/migration-upgrade.db.test.ts",
+    "test:security": "vitest run",
     "test:e2e": "playwright test",
     "backup": "node scripts/backup.mjs",
     "backup:verify": "node scripts/verify-backup.mjs",

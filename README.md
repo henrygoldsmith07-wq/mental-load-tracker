@@ -44,7 +44,7 @@ npm run test:e2e
 
 `npm test` is a shortcut for the two fast suites (`test:app` + `test:security`). The browser journey (`test:e2e`) needs Playwright browsers and a dev server, so CI runs it separately.
 
-`test:security` uses a fresh in-memory SQLite database and verifies password/session hashing, invitation consumption, household isolation, idempotent writes, resolution provenance, audit visibility, deletion-trail survival, and stable study assignment.
+`test:security` runs every TypeScript suite under `tests/` (the browser specs in `tests/e2e` are excluded by `vitest.config.mts`). The suites use a fresh in-memory SQLite database (plus one temp-file upgrade check) and verify password/session hashing, invitation consumption, household isolation, idempotent writes, resolution provenance, audit visibility, deletion-trail survival, stable study assignment, password recovery, and the product metrics.
 
 ## Self-host with Docker
 
