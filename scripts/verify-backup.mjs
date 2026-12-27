@@ -1,5 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import nodePath from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+
+const root = nodePath.resolve(nodePath.dirname(fileURLToPath(import.meta.url)), "..");
+const migrationsDirectory = nodePath.join(root, "backend", "migrations");
 
 /**
  * Prove that a backup file is actually restorable, rather than merely present.
@@ -117,6 +122,30 @@ if (!path) {
       );
       if (!carryTables.has("responsibility_carries")) {
         fail("missing table: responsibility_carries — this backup predates migration 010");
+      }
+
+      // Migration completeness: every migration the running code ships must
+      // already be recorded in the backup. The table and column checks above
+      // catch a backup missing a schema change they name, but a migration can
+      // also widen a CHECK constraint without adding a table or column —
+      // migration 012 added `household_renamed` and `account_password_changed`
+      // to the audit action set. A backup from before it passed every check
+      // above and then failed the first rename or password change after
+      // restore. An older backup failing here is the documented behaviour:
+      // start the app so migrations catch it up, then verify a new backup.
+      if (!present.has("_migrations")) {
+        fail("missing table: _migrations — this backup predates the migration tracker");
+      } else {
+        const shipped = readdirSync(migrationsDirectory)
+          .filter((entry) => entry.endsWith(".sql"))
+          .sort();
+        const applied = new Set(
+          db.prepare("SELECT name FROM _migrations").all().map((row) => String(row.name)),
+        );
+        const pending = shipped.filter((name) => !applied.has(name));
+        if (pending.length > 0) {
+          fail(`missing migrations: ${pending.join(", ")} — this backup predates them`);
+        }
       }
 
       if (process.exitCode !== 1) {

@@ -54,10 +54,14 @@ npm run backup:verify -- path/to/backup.db # integrity_check + expected schema
 blocking writers, and refuses to overwrite an existing backup.
 
 `npm run backup:verify` is the step people skip. It re-opens the file, runs
-`integrity_check`, and asserts that the tables **and columns** the running
-code expects are present. That last part matters: a backup taken before a
-migration opens perfectly happily and then fails at the first request after a
-restore. Verification should run on a schedule, against the newest backup,
+`integrity_check`, asserts that the tables **and columns** the running code
+expects are present, and checks that every migration shipped in
+`backend/migrations/` is recorded in the backup's `_migrations` table. That
+last part matters: a backup taken before a migration opens perfectly happily
+and then fails at the first request after a restore — including a migration
+that only widens a CHECK constraint (012 added the `household_renamed` and
+`account_password_changed` audit actions), which leaves every table and column
+in place. Verification should run on a schedule, against the newest backup,
 not once after setup.
 
 A reasonable schedule: hourly backups, keep 24 hourly and 7 daily, and copy
