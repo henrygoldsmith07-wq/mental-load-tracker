@@ -136,15 +136,21 @@ export function removeMember(
   targetUserId: string,
 ) {
   requireOwner(db, householdId, ownerId);
-  const result = db.prepare(
-    "DELETE FROM household_memberships WHERE household_id = ? AND user_id = ? AND role = 'member'",
-  ).run(householdId, targetUserId);
-  if (result.changes) {
-    clearCarriesForMember(db, householdId, targetUserId);
-    recordEvent(db, householdId, "member_removed", ownerId, targetUserId);
-    revokeSessionsFor(db, targetUserId);
-  }
-  return result.changes === 1;
+  // One transaction: the membership delete, the carry clear, the audit event
+  // and the session revocation are one fact. A failure part-way through must
+  // not leave a removed partner with a live session, a stale carry on the
+  // board, or an audit trail that says they left while the row is still there.
+  return transaction(db, () => {
+    const result = db.prepare(
+      "DELETE FROM household_memberships WHERE household_id = ? AND user_id = ? AND role = 'member'",
+    ).run(householdId, targetUserId);
+    if (result.changes) {
+      clearCarriesForMember(db, householdId, targetUserId);
+      recordEvent(db, householdId, "member_removed", ownerId, targetUserId);
+      revokeSessionsFor(db, targetUserId);
+    }
+    return result.changes === 1;
+  });
 }
 
 export function transferOwnership(
