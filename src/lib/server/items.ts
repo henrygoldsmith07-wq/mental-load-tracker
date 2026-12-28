@@ -202,11 +202,13 @@ export function setItemResolutionScope(
   );
   // The single product question "is attribution used at all?" — recorded as a
   // count with the acting seat, never as which answer was chosen.
-  recordProductSignal(db, {
-    householdId: item.household_id,
-    name: "attribution_used",
-    userId,
-  });
+  if (item.resolution_scope === null) {
+    recordProductSignal(db, {
+      householdId: item.household_id,
+      name: "attribution_used",
+      userId,
+    });
+  }
   return serializeItem(db.prepare("SELECT * FROM items WHERE id = ?").get(itemId) as ItemRow);
 }
 
@@ -276,11 +278,13 @@ export function setItemCarriedBy(
     // Only the fact that carrying is used at all. Never whose, never about what:
     // a per-person count of this would turn the column into a fairness meter,
     // which is precisely what this feature must not become.
-    recordProductSignal(db, {
-      householdId: item.household_id,
-      name: "item_carried",
-      userId,
-    });
+    if (item.carried_by_user_id !== userId) {
+      recordProductSignal(db, {
+        householdId: item.household_id,
+        name: "item_carried",
+        userId,
+      });
+    }
   } else {
     db.prepare(
       "UPDATE items SET carried_by_user_id = NULL, carried_at = NULL WHERE id = ?",
