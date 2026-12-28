@@ -162,7 +162,7 @@ export function setItemResolved(
       resolvedInput ? new Date().toISOString() : null,
       itemId,
     );
-  if (resolvedInput) {
+  if (resolvedInput && item.resolved !== 1) {
     recordProductSignal(db, {
       householdId: item.household_id,
       name: "capture_resolved",
