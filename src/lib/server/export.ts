@@ -162,9 +162,10 @@ export function buildHouseholdExport(
   requireMember(db, householdId, userId);
   const { household, members, items, carries } = readHouseholdRows(db, householdId);
 
-  // Stamped once per export so two downloads of an unchanged household produce
-  // byte-identical files, which is what makes the export checkable.
-  const exportedAt = new Date().toISOString();
+  // The stamp is the newest timestamp the record itself contains, not the
+  // clock: two downloads of an unchanged household are then byte-identical,
+  // which is what makes an export diffable, and the file says how current it is.
+  const exportedAt = newestTimestamp({ household, members, items, carries });
   const filename = `noticed-household-${exportId(householdId)}.${
     format === "csv" ? "csv" : "json"
   }`;
@@ -194,6 +195,28 @@ export function buildHouseholdExport(
     contentType: "application/json; charset=utf-8",
     filename,
   };
+}
+
+/**
+ * The newest timestamp in the exported record.
+ *
+ * Every table the export reads records its own `*_at` columns, so the latest
+ * of them is the moment the record last changed. Using it as the export stamp
+ * instead of the clock is what makes two downloads of an unchanged household
+ * identical files, and what makes a diff of two exports mean "the household
+ * changed" rather than "the file was downloaded twice".
+ */
+function newestTimestamp(parts: Array<Record<string, unknown> | Record<string, unknown>[] | null>): string {
+  let newest = "";
+  for (const part of parts) {
+    const rows = Array.isArray(part) ? part : part ? [part] : [];
+    for (const row of rows) {
+      for (const [key, value] of Object.entries(row)) {
+        if (key.endsWith("_at") && typeof value === "string" && value > newest) newest = value;
+      }
+    }
+  }
+  return newest || new Date().toISOString();
 }
 
 /**
