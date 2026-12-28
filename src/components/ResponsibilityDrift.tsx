@@ -112,8 +112,7 @@ export default function ResponsibilityDrift({
         Things that keep coming back
       </h2>
       <p className="mt-1 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
-        A standing job nobody has put their name to. Read from what has been
-        noticed, not from what has been done.
+        A standing job nobody has put their name to.
       </p>
 
       <ul className="mt-4 space-y-4">

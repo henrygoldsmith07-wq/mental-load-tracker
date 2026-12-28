@@ -14,6 +14,7 @@ import HouseholdNamePanel from "@/components/HouseholdNamePanel";
 import HouseholdSettings from "@/components/HouseholdSettings";
 import InvitePanel from "@/components/InvitePanel";
 import ItemsFeed from "@/components/ItemsFeed";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
 import LiveAnnouncer, { type Announcement } from "@/components/LiveAnnouncer";
 import PasswordPanel from "@/components/PasswordPanel";
 import ProfilePanel from "@/components/ProfilePanel";
@@ -442,8 +443,8 @@ function BoardContent({
           role="status"
           className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200"
         >
-          Noticed cannot sync right now. Captures stay on this device and
-          retry automatically when syncing is available again.
+          Offline. Captures stay on this device and retry when syncing is
+          back.
         </p>
       )}
       {unsavedCount > 0 && (
@@ -472,10 +473,7 @@ function BoardContent({
           {/* Direct failures show their text in CaptureBar; failures from a
               queued retry have no such component, so the text is surfaced here
               rather than silently dropped under a banner that promised it. */}
-          <p>
-            That capture was not saved. The text is shown below so you can try
-            again.
-          </p>
+          <p>That capture was not saved.</p>
           {rejectedText && (
             <p className="mt-1 select-all whitespace-pre-wrap font-medium">
               {rejectedText}
@@ -488,8 +486,7 @@ function BoardContent({
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          That change was not confirmed. We are refreshing the household so
-          the item stays accurate; you can try again.
+          That change was not confirmed. Try again.
         </p>
       )}
       {responsibilityActionError && (
@@ -505,8 +502,7 @@ function BoardContent({
           role="alert"
           className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300"
         >
-          Noticed could not refresh this household. Check your connection, or
-          sign in again if your household access changed.
+          Could not refresh this household. Check your connection.
         </p>
       )}
     </>
@@ -605,9 +601,10 @@ function BoardContent({
           What the household has noticed
         </h2>
         {loading ? (
-          <p className="text-sm text-zinc-500" role="status">
-            Loading board…
-          </p>
+          <div role="status" className="flex w-full flex-col gap-3">
+            <span className="sr-only">Loading board…</span>
+            <LoadingSkeleton rows={3} />
+          </div>
         ) : (
           <>
             <ItemsFeed
@@ -716,10 +713,7 @@ function BoardContent({
         />
       </section>
 
-      <Disclosure
-        title="Household and settings"
-        hint="Invite your partner, take a copy of your record, change names, or manage your account"
-      >
+      <Disclosure title="Household and settings">
         <HouseholdNamePanel membership={membership} onRenamed={onMembershipChanged} />
         <ProfilePanel membership={membership} onMembershipChanged={onMembershipChanged} />
         {membership.role === "owner" && (
@@ -740,9 +734,7 @@ function BoardContent({
             Take a copy of this household
           </h3>
           <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Every capture you have written down, in a file you keep. No
-            passwords, no email addresses, and nothing belonging to anyone
-            else.
+            Every capture in this household, in a file you keep.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <a

@@ -51,9 +51,6 @@ function PatternList({ patterns }: { patterns: WorkMemoryPattern[] }) {
         <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400 dark:text-zinc-500">
           Rhythms showing up
         </p>
-        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-          Noticed only calls something a rhythm after it has appeared in more than one week.
-        </p>
       </div>
       <ul className="flex flex-col gap-2">
         {patterns.slice(0, 3).map((pattern) => (
@@ -254,7 +251,9 @@ export default function InvisibleWorkMemory({
             </h2>
           </div>
         </div>
-        <span className="pill">Week of {weekLabel(now)}</span>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          Week of {weekLabel(now)}
+        </span>
       </div>
 
       {actual.length > 0 ? (

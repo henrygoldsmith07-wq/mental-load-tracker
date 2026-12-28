@@ -47,8 +47,7 @@ export default function LongitudinalNoticeBalance({ items }: Props) {
         What the record actually shows
       </h2>
       <p className="mt-1 max-w-xl text-sm text-zinc-600 dark:text-zinc-400">
-        Counted first, compared second, and only ever offered as a question.
-        Nothing here is a score, and nothing compares the two of you.
+        Counted first, compared second, offered as a question.
       </p>
 
       <FactRow fact={first!} />

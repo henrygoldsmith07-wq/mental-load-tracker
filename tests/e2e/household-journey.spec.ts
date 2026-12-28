@@ -171,11 +171,9 @@ test("a thing can be taken on by one person and put back down, and never by the 
 
   await capture(pageA, text);
 
-  // The carry control is offered on the OPEN item, one tap, and the row says
-  // plainly that only this person can claim it.
+  // The carry control is offered on the OPEN item, one tap.
   const ownCarry = pageA.getByRole("button", { name: "I have got this" }).first();
   await expect(ownCarry).toBeVisible({ timeout: 20_000 });
-  await expect(pageA.getByText("only you can say this").first()).toBeVisible();
 
   await ownCarry.click();
   await expect(pageA.getByRole("button", { name: "You have this" }).first()).toBeVisible({

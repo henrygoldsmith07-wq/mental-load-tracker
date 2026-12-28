@@ -1278,12 +1278,11 @@ test("the board is an inbox and the weekly review is the product", async () => {
   assert.doesNotMatch(itemsFeed, /inferCategory/);
   assert.match(itemsFeed, /Empty board — add what you noticed this week/);
 
-  // The board names itself as the inbox; the review is the product.
+  // The board names itself as the inbox; the review is the product. The
+  // tagline that said so was cut (unslop rule 2: the heading already says it).
   assert.match(itemsFeed, /aria-label="Inbox"/);
-  assert.match(
-    itemsFeed,
-    /The board is just the inbox — the weekly review is the product/,
-  );
+  assert.match(itemsFeed, /Inbox\s*<\/h2>/);
+  assert.doesNotMatch(itemsFeed, /the weekly review is the product/);
 
   // Categories still exist — but only derived in the review, never picked.
   const weekly = await source("src/lib/weekly.mjs");

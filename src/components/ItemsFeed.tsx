@@ -118,9 +118,6 @@ function AttributionChips({
           );
         })}
       </div>
-      {current === null && (
-        <span className="text-zinc-400 dark:text-zinc-500">optional</span>
-      )}
     </div>
   );
 }
@@ -189,11 +186,6 @@ function CarryButton({
       >
         {self.self ? "You have this" : "I have got this"}
       </button>
-      {!self.self && (
-        <span className="text-zinc-400 dark:text-zinc-500">
-          only you can say this
-        </span>
-      )}
     </div>
   );
 }
@@ -498,19 +490,6 @@ export default function ItemsFeed({
             Empty board — add what you noticed this week.
           </p>
         )}
-        {!filterActive && (
-          <>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Anything you noticed that would otherwise rattle around in one
-              person&apos;s head belongs here — “School form needs signing”,
-              “We&apos;re nearly out of washing tablets”. Not jobs for anyone,
-              just things both of you can see.
-            </p>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              The board is just the inbox — the weekly review is the product.
-            </p>
-          </>
-        )}
       </section>
     );
   }
@@ -537,14 +516,9 @@ export default function ItemsFeed({
 
   return (
     <section aria-label="Inbox" className="flex w-full flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
-          Inbox
-        </h2>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          The board is just the inbox — the weekly review is the product.
-        </p>
-      </div>
+      <h2 className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
+        Inbox
+      </h2>
       {filterBar}
       {hiddenNotice}
       {(() => {

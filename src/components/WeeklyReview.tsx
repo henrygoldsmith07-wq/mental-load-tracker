@@ -441,7 +441,9 @@ export default function WeeklyReview({
         >
           Weekly review
         </h2>
-        <span className="pill">{weekOfLabel(now)}</span>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          {weekOfLabel(now)}
+        </span>
       </div>
 
       {!reviewEntered ? (

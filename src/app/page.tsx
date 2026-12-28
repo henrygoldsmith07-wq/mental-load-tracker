@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import AuthForm, { type FirstRunState } from "@/components/AuthForm";
+import LoadingSkeleton from "@/components/LoadingSkeleton";
 import OnboardingForm from "@/components/OnboardingForm";
 import { useAuth } from "@/lib/auth";
 import { useCurrentMembership } from "@/lib/membership";
@@ -108,9 +109,10 @@ export default function Home() {
   if (settingUp) {
     return (
       <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
-        <p role="status" className="text-sm text-zinc-500 dark:text-zinc-400">
-          Setting up your household…
-        </p>
+        <div role="status" className="flex w-full max-w-md flex-col gap-3">
+          <span className="sr-only">Setting up your household…</span>
+          <LoadingSkeleton rows={2} />
+        </div>
       </div>
     );
   }
@@ -118,9 +120,12 @@ export default function Home() {
   if (!urlLoaded || authLoading || (session && membershipLoading) || (session && membership)) {
     return (
       <div className="flex flex-1 items-center justify-center bg-zinc-50 px-6 py-16 dark:bg-black">
-        <p role="status" className="text-sm text-zinc-500 dark:text-zinc-400">
-          {session ? "Opening your household…" : "Loading Noticed…"}
-        </p>
+        <div role="status" className="flex w-full max-w-md flex-col gap-3">
+          <span className="sr-only">
+            {session ? "Opening your household…" : "Loading Noticed…"}
+          </span>
+          <LoadingSkeleton rows={2} />
+        </div>
       </div>
     );
   }
@@ -202,11 +207,7 @@ function Brand() {
       <Image src="/logo.svg" alt="" width={48} height={48} className="rounded-xl" aria-hidden="true" />
       <h1 className="text-3xl font-semibold tracking-tight">Noticed</h1>
       <p className="max-w-sm text-zinc-600 dark:text-zinc-400">
-        A shared board for two people running a household. Notice what needs
-        doing — “School form needs signing”, “We&apos;re nearly out of
-        washing tablets” — and both of you see the same record. Not a chore
-        rota and not a to-do list: the weekly review turns what you noticed
-        into a conversation about what you&apos;re both carrying.
+        A shared board for two people running a household.
       </p>
     </div>
   );
