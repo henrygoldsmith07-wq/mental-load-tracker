@@ -165,7 +165,7 @@ export function buildHouseholdExport(
   // The stamp is the newest timestamp the record itself contains, not the
   // clock: two downloads of an unchanged household are then byte-identical,
   // which is what makes an export diffable, and the file says how current it is.
-  const exportedAt = newestTimestamp({ household, members, items, carries });
+  const exportedAt = newestTimestamp([household, members, items, carries]);
   const filename = `noticed-household-${exportId(householdId)}.${
     format === "csv" ? "csv" : "json"
   }`;
