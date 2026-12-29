@@ -128,7 +128,7 @@ body {
   display: flex;
   align-items: baseline;
   gap: 0.75rem;
-  padding: 0.5rem 1.25rem;
+  padding: 0.25rem 1.25rem;
   border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--surface);
@@ -152,7 +152,7 @@ body {
 }
 
 .anchor-numeral {
-  font-size: 2.5rem;
+  font-size: 1.75rem;
   line-height: 1;
   font-weight: 600;
   letter-spacing: -0.04em;
@@ -164,7 +164,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 0.875rem;
+  line-height: 1.2;
+  font-size: 0.8125rem;
   color: var(--ink-2);
 }
 
