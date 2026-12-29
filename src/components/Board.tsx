@@ -6,6 +6,7 @@ import BoardFilterBar, {
   type BoardFilter,
 } from "@/components/BoardFilter";
 import CaptureBar from "@/components/CaptureBar";
+import BoardHeadline from "@/components/BoardHeadline";
 import DeleteAccountPanel from "@/components/DeleteAccountPanel";
 import Disclosure from "@/components/Disclosure";
 import DisplayPanel from "@/components/DisplayPanel";
@@ -557,6 +558,8 @@ function BoardContent({
         </p>
       )}
       <div className="flex flex-col gap-3">{syncNotices}</div>
+
+      {!loading && <BoardHeadline items={confirmedItems} />}
 
       {/*
         Three levels, in the order the product actually works:
