@@ -116,3 +116,59 @@ body {
   --line: #6f6f79;
 }
 
+
+/* ---- design bar (29 Dec 2026) ---------------------------------------------
+   One visual anchor per screen, big numerals, one accent colour, real
+   materials and soft shadows. The board's anchor is its headline count; the
+   numeral is the single accent colour on the screen (--speak), and the card
+   carries the soft shadow plus, in dark mode, the thin light top edge that
+   makes it read as lit from above (dark-mode rule 8). */
+.anchor-card {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.anchor-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dark .anchor-card::before,
+:root[data-theme="dark"] .anchor-card::before {
+  opacity: 1;
+}
+
+.anchor-numeral {
+  font-size: 3.25rem;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--speak);
+}
+
+.anchor-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.anchor-done {
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
