@@ -51,6 +51,7 @@ async function fillAccountForm(page: Page, address: string, label: string) {
     .getByRole("group", { name: "Choose sign in or create account" })
     .getByRole("button", { name: "Create account" })
     .click();
+  await page.getByRole("button", { name: "Who ends up doing it" }).click();
   await page.getByLabel("Your name").fill(label);
   await page.getByLabel("Email").fill(address);
   await page.getByLabel("Password").fill("correct-horse-battery-staple");

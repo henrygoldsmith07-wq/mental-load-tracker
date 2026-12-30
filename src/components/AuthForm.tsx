@@ -35,8 +35,32 @@ type Props = {
   onFirstRun: (state: FirstRunState) => void;
 };
 
+/**
+ * The first question, asked before the sign-up form (Bevel playbook, Henry
+ * 29 Dec: ask what is wrong before selling, and let every answer name the
+ * screen it unlocks).
+ */
+const START_ANSWERS = [
+  {
+    id: "carrying",
+    label: "Who ends up doing it",
+    payoff: "Every capture will show who noticed it and who is carrying it.",
+  },
+  {
+    id: "undone",
+    label: "What never gets done",
+    payoff: "Unpicked will show what nobody has taken on, before it ages.",
+  },
+  {
+    id: "balance",
+    label: "How much I am carrying",
+    payoff: "The weekly review counts what each of you noticed and carried.",
+  },
+] as const;
+
 export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }: Props) {
   const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
+  const [answer, setAnswer] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -215,8 +239,27 @@ export default function AuthForm({ hasInvitation, invitationToken, onFirstRun }:
         </button>
       </div>
 
-      {mode === "sign-up" && (
+      {mode === "sign-up" && !answer && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm font-medium">What is hardest to see right now?</p>
+          {START_ANSWERS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => setAnswer(option.id)}
+              className="min-h-11 rounded-md border border-zinc-300 px-3 py-2 text-left text-sm font-medium transition hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900 dark:border-zinc-700 dark:hover:bg-zinc-900"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {mode === "sign-up" && answer && (
         <>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+            {START_ANSWERS.find((option) => option.id === answer)?.payoff}
+          </p>
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">Your name</span>
             <input
