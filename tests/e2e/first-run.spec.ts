@@ -18,6 +18,7 @@ test("a new household captures something in one form and one submission", async 
     .getByRole("group", { name: "Choose sign in or create account" })
     .getByRole("button", { name: "Create account" })
     .click();
+  await page.getByRole("button", { name: "Who ends up doing it" }).click();
   await expect(page.getByLabel("Your name")).toBeVisible();
   await expect(page.getByLabel("Email")).toBeVisible();
   await expect(page.getByLabel("Password")).toBeVisible();
@@ -46,6 +47,7 @@ test("the first run never asks for a second screen before the board", async ({ p
     .getByRole("group", { name: "Choose sign in or create account" })
     .getByRole("button", { name: "Create account" })
     .click();
+  await page.getByRole("button", { name: "Who ends up doing it" }).click();
 
   // The household setup form is the old second screen. It must not be on the
   // page while the account is being created.
@@ -63,6 +65,7 @@ test("somebody waiting for an invitation is never given a household of their own
     .getByRole("group", { name: "Choose sign in or create account" })
     .getByRole("button", { name: "Create account" })
     .click();
+  await page.getByRole("button", { name: "Who ends up doing it" }).click();
   await page.getByLabel("Your name").fill("Waiting");
   await page.getByLabel("Email").fill(`waiting-${suffix}@example.com`);
   await page.getByLabel("Password").fill("correct-horse-battery-staple");
