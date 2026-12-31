@@ -98,16 +98,18 @@ export default function LongitudinalNoticeBalance({ items }: Props) {
 /** One counted fact. Deliberately no bar, no share and no percentage. */
 function FactRow({ fact }: { fact: NoticeBalance["facts"][number] }) {
   return (
-    <div className="mt-3 flex items-baseline justify-between gap-3" data-testid="longitudinal-fact">
+    <div className="mt-3 flex items-start justify-between gap-4" data-testid="longitudinal-fact">
       <div className="min-w-0">
-        <p className="text-sm">
+        <p className="text-sm leading-5">
           <span className="font-medium">{fact.label}</span>
           {fact.detail ? (
             <span className="text-zinc-600 dark:text-zinc-400"> — {fact.detail}</span>
           ) : null}
         </p>
       </div>
-      <span className="shrink-0 text-sm tabular-nums text-zinc-500">{fact.value}</span>
+      <span className="shrink-0 text-xl font-semibold leading-none tabular-nums tracking-tight">
+        {fact.value}
+      </span>
     </div>
   );
 }
