@@ -151,6 +151,10 @@ export function setItemResolved(
     "item_retracted",
     "A withdrawn capture cannot be marked done. Put it back first.",
   );
+  // Already done: a repeat is a stale tab or a retried request, not a second
+  // completion. Re-writing the row would overwrite who marked it done, when,
+  // and the attribution answer recorded against that resolution.
+  if (resolvedInput && item.resolved === 1) return serializeItem(item);
   db.prepare(`UPDATE items
       SET resolved = ?, resolved_by = ?, resolved_by_user_id = ?, resolved_at = ?, resolution_scope = NULL,
           carried_by_user_id = NULL, carried_at = NULL
